@@ -31,10 +31,9 @@ class DayView extends StatefulWidget {
   State<DayView> createState() => _DayViewState();
 }
 
-class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
+class _DayViewState extends State<DayView> {
   late DateTime _currentDay;
   bool _showTodayTasks = true;
-  late final AnimationController _schedulePulseController;
   Timer? _scheduleClockTimer;
   DateTime _scheduleNow = DateTime.now();
 
@@ -64,28 +63,14 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
   void initState() {
     super.initState();
     _currentDay = widget.initialDate ?? DateTime.now();
-    _schedulePulseController = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1800));
     _scheduleClockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() => _scheduleNow = DateTime.now());
     });
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _schedulePulseController.stop();
-      _schedulePulseController.value = 0;
-    } else if (!_schedulePulseController.isAnimating) {
-      _schedulePulseController.repeat(reverse: true);
-    }
-  }
-
-  @override
   void dispose() {
     _scheduleClockTimer?.cancel();
-    _schedulePulseController.dispose();
     super.dispose();
   }
 
@@ -709,31 +694,15 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
         color: theme.surface,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: theme.primary.withValues(alpha: 0.14)),
-        boxShadow: [
-          BoxShadow(
-              color: theme.primary.withValues(alpha: theme.dark ? 0.16 : 0.06),
-              blurRadius: 18,
-              offset: const Offset(0, 10))
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Center(
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0.0, end: matrix['totalHours'] ?? 0.0),
-              duration: const Duration(milliseconds: 650),
-              curve: Curves.easeOutCubic,
-              builder: (context, value, _) => Text(
-                'Total hours recorded: ${value.toStringAsFixed(1)}',
-                style: TextStyle(
-                    color: theme.textPrimary,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 15),
-              ),
-            ),
+          Text(
+            'Total hours recorded: ${(matrix['totalHours'] ?? 0).toStringAsFixed(1)}',
+            style: Theme.of(context).textTheme.titleMedium,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
               final cardWidth = (constraints.maxWidth - 12) / 2;
@@ -741,49 +710,35 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                 spacing: 12,
                 runSpacing: 12,
                 children: [
-                  _matrixSummaryCard(
-                      width: cardWidth,
-                      emoji: '📈',
-                      label: 'Score',
-                      value: productivityScore,
-                      suffix: '%',
-                      decimals: 0,
-                      color: const Color(0xFF8E8CFF),
-                      theme: theme),
                   _matrixSummaryTextCard(
-                      width: cardWidth,
-                      emoji: '💪',
-                      label: 'Rating',
-                      value: _productivityRating(productivityScore),
-                      color: const Color(0xFF7E57C2),
-                      theme: theme),
-                  _matrixSummaryCard(
-                      width: cardWidth,
-                      emoji: '⭐',
-                      label: 'Points',
-                      value: totalPoints,
-                      suffix: ' / 1600',
-                      decimals: 0,
-                      color: const Color(0xFFFF9800),
-                      theme: theme),
-                  _matrixSummaryCard(
-                      width: cardWidth,
-                      emoji: '🎯',
-                      label: 'Focus',
-                      value: focusedHours,
-                      suffix: ' hrs',
-                      decimals: 1,
-                      color: const Color(0xFF2196F3),
-                      theme: theme),
+                    width: cardWidth,
+                    label: 'Score',
+                    value: '${productivityScore.round()}%',
+                  ),
+                  _matrixSummaryTextCard(
+                    width: cardWidth,
+                    label: 'Rating',
+                    value: _productivityRating(productivityScore),
+                  ),
+                  _matrixSummaryTextCard(
+                    width: cardWidth,
+                    label: 'Points',
+                    value: '${totalPoints.round()} / 1600',
+                  ),
+                  _matrixSummaryTextCard(
+                    width: cardWidth,
+                    label: 'Focus',
+                    value: '${focusedHours.toStringAsFixed(1)} hrs',
+                  ),
                 ],
               );
             },
           ),
           const SizedBox(height: 18),
-          Text('Daily Productivity Matrix',
+          Text('Daily productivity matrix',
               style: TextStyle(
                   color: theme.textPrimary,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   fontSize: 17)),
           const SizedBox(height: 4),
           Text(
@@ -804,8 +759,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                 children: [
                   _matrixQuadrantCard(
                       width: cardWidth,
-                      emoji: '🔥',
-                      title: 'Both',
+                      title: 'Important and urgent',
                       rate: '100 pts/hr',
                       keyPrefix: 'ui',
                       color: const Color(0xFFE91E63),
@@ -813,8 +767,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                       theme: theme),
                   _matrixQuadrantCard(
                       width: cardWidth,
-                      emoji: '💙',
-                      title: 'Important Only',
+                      title: 'Important only',
                       rate: '80 pts/hr',
                       keyPrefix: 'ni',
                       color: const Color(0xFF2196F3),
@@ -822,8 +775,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                       theme: theme),
                   _matrixQuadrantCard(
                       width: cardWidth,
-                      emoji: '⚡',
-                      title: 'Urgent Only',
+                      title: 'Urgent only',
                       rate: '50 pts/hr',
                       keyPrefix: 'uu',
                       color: const Color(0xFFFFC107),
@@ -831,7 +783,6 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                       theme: theme),
                   _matrixQuadrantCard(
                       width: cardWidth,
-                      emoji: '🌫️',
                       title: 'Neither',
                       rate: '10 pts/hr',
                       keyPrefix: 'nu',
@@ -890,12 +841,6 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
         color: theme.surface,
         border: Border.all(color: theme.primary.withOpacity(0.18)),
         borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-              color: theme.primary.withOpacity(theme.dark ? 0.16 : 0.08),
-              blurRadius: 16,
-              offset: const Offset(0, 8))
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -907,7 +852,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                       style: TextStyle(
                           color: theme.textPrimary,
                           fontSize: 18,
-                          fontWeight: FontWeight.w900))),
+                          fontWeight: FontWeight.w600))),
               Text(
                   '${_currentDay.month}/${_currentDay.day}/${_currentDay.year}',
                   style: TextStyle(
@@ -917,7 +862,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
           const SizedBox(height: 6),
           Text('$completionRate% Complete',
               style:
-                  TextStyle(color: theme.primary, fontWeight: FontWeight.w900)),
+                  TextStyle(color: theme.primary, fontWeight: FontWeight.w600)),
           const SizedBox(height: 12),
           _unscheduledTaskPlanner(theme, unscheduledTasks),
           const SizedBox(height: 14),
@@ -1080,7 +1025,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                     Text('Pending Tasks (Not Scheduled)',
                         style: TextStyle(
                             color: theme.textPrimary,
-                            fontWeight: FontWeight.w900)),
+                            fontWeight: FontWeight.w600)),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -1122,7 +1067,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  color: theme.textPrimary, fontWeight: FontWeight.w900)),
+                  color: theme.textPrimary, fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
           Text('${task.category} • ${task.priority}',
               maxLines: 1,
@@ -1139,7 +1084,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
           Text('$duration min',
               style: TextStyle(
                   color: theme.primary,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   fontSize: 12)),
         ],
       ),
@@ -1162,138 +1107,119 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
     final color = _scheduleStatusColor(status, theme);
     final active = status == _DayScheduleStatus.active;
 
-    final tile = AnimatedBuilder(
-      animation: _schedulePulseController,
-      builder: (context, child) {
-        final pulse =
-            active ? 0.35 + (_schedulePulseController.value * 0.35) : 0.20;
-        return InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => _editTask(task),
-          child: Container(
-            padding: EdgeInsets.all(compact ? 4 : 12),
-            decoration: BoxDecoration(
-              color: color.withOpacity(active
-                  ? 0.28
-                  : status == _DayScheduleStatus.missed
-                      ? 0.10
-                      : 0.15),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                  color: color.withOpacity(active ? pulse : 0.36),
-                  width: active ? 2 : 1),
-              boxShadow: active
-                  ? [
-                      BoxShadow(
-                          color: color.withOpacity(pulse),
-                          blurRadius: 18,
-                          spreadRadius: 1)
-                    ]
-                  : null,
-            ),
-            child: child,
+    final tile = InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _editTask(task),
+      child: Container(
+        padding: EdgeInsets.all(compact ? 4 : 12),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: active ? 0.24 : 0.12),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: color.withValues(alpha: active ? 0.76 : 0.36),
+            width: active ? 2 : 1,
           ),
-        );
-      },
-      child: compact
-          ? Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${toTitleCase(task.task)} • ${_scheduleStatusLabel(status)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: theme.textPrimary,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 12),
+        ),
+        child: compact
+            ? Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${toTitleCase(task.task)} • ${_scheduleStatusLabel(status)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: theme.textPrimary,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12),
+                    ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Edit time',
-                  onPressed: () =>
-                      _editScheduledStart(task, entry.startMinutes),
-                  icon: const Icon(Icons.schedule, size: 18),
-                  visualDensity: VisualDensity.compact,
-                  constraints:
-                      const BoxConstraints.tightFor(width: 32, height: 32),
-                  padding: EdgeInsets.zero,
-                ),
-              ],
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!compact)
-                  SizedBox(
-                      width: 72,
-                      child: Text(_formatScheduleTime(entry.startMinutes),
-                          style: TextStyle(
-                              color: theme.textMuted,
-                              fontWeight: FontWeight.w900))),
-                Expanded(
-                  child: ClipRect(
-                    child: SingleChildScrollView(
-                      physics: const NeverScrollableScrollPhysics(),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (active)
-                            Container(
-                              margin: const EdgeInsets.only(bottom: 6),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                  color: color,
-                                  borderRadius: BorderRadius.circular(999)),
-                              child: Text('Active Now',
-                                  style: TextStyle(
-                                      color: AppThemeColors.readableTextOn(
-                                          color, theme),
-                                      fontWeight: FontWeight.w900,
-                                      fontSize: 11)),
-                            ),
-                          Text(toTitleCase(task.task),
-                              style: TextStyle(
-                                  color: theme.textPrimary,
-                                  fontWeight: FontWeight.w900)),
-                          if (!compact) ...[
-                            const SizedBox(height: 3),
-                            Text(
-                                '${_formatScheduleTime(entry.startMinutes)} - ${_formatScheduleTime(entry.endMinutes)}',
+                  IconButton(
+                    tooltip: 'Edit time',
+                    onPressed: () =>
+                        _editScheduledStart(task, entry.startMinutes),
+                    icon: const Icon(Icons.schedule, size: 18),
+                    visualDensity: VisualDensity.compact,
+                    constraints:
+                        const BoxConstraints.tightFor(width: 32, height: 32),
+                    padding: EdgeInsets.zero,
+                  ),
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!compact)
+                    SizedBox(
+                        width: 72,
+                        child: Text(_formatScheduleTime(entry.startMinutes),
+                            style: TextStyle(
+                                color: theme.textMuted,
+                                fontWeight: FontWeight.w600))),
+                  Expanded(
+                    child: ClipRect(
+                      child: SingleChildScrollView(
+                        physics: const NeverScrollableScrollPhysics(),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (active)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 6),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                    color: color,
+                                    borderRadius: BorderRadius.circular(999)),
+                                child: Text('Active Now',
+                                    style: TextStyle(
+                                        color: AppThemeColors.readableTextOn(
+                                            color, theme),
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 11)),
+                              ),
+                            Text(toTitleCase(task.task),
                                 style: TextStyle(
-                                    color: theme.textMuted,
-                                    fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 3),
+                                    color: theme.textPrimary,
+                                    fontWeight: FontWeight.w600)),
+                            if (!compact) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                  '${_formatScheduleTime(entry.startMinutes)} - ${_formatScheduleTime(entry.endMinutes)}',
+                                  style: TextStyle(
+                                      color: theme.textMuted,
+                                      fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 3),
+                            ],
+                            Text(_scheduleStatusLabel(status),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: color, fontWeight: FontWeight.w600)),
+                            if (!compact)
+                              TextButton.icon(
+                                onPressed: () => _editScheduledStart(
+                                    task, entry.startMinutes),
+                                icon: const Icon(Icons.schedule, size: 16),
+                                label: const Text('Edit time'),
+                                style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 4)),
+                              ),
+                            if ((entry.endMinutes - entry.startMinutes) >=
+                                120) ...[
+                              const SizedBox(height: 4),
+                              _durationResizeControls(theme, task, entry),
+                            ],
                           ],
-                          Text(_scheduleStatusLabel(status),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  color: color, fontWeight: FontWeight.w900)),
-                          if (!compact)
-                            TextButton.icon(
-                              onPressed: () =>
-                                  _editScheduledStart(task, entry.startMinutes),
-                              icon: const Icon(Icons.schedule, size: 16),
-                              label: const Text('Edit time'),
-                              style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 4)),
-                            ),
-                          if ((entry.endMinutes - entry.startMinutes) >=
-                              120) ...[
-                            const SizedBox(height: 4),
-                            _durationResizeControls(theme, task, entry),
-                          ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+      ),
     );
     return Draggable<Task>(
       data: task,
@@ -1381,83 +1307,22 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
     );
   }
 
-  Widget _matrixSummaryCard({
-    required double width,
-    required String emoji,
-    required String label,
-    required double value,
-    required String suffix,
-    required int decimals,
-    required Color color,
-    required DashboardThemeStyle theme,
-  }) {
-    return SizedBox(
-      width: width,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0.0, end: value),
-        duration: const Duration(milliseconds: 750),
-        curve: Curves.easeOutCubic,
-        builder: (context, animatedValue, _) => Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: color.withOpacity(0.10),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: color.withOpacity(0.18)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('$emoji  $label',
-                  style: TextStyle(
-                      color: theme.textMuted,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 12)),
-              const SizedBox(height: 7),
-              Text('${animatedValue.toStringAsFixed(decimals)}$suffix',
-                  style: TextStyle(
-                      color: theme.textPrimary,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 19)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _matrixSummaryTextCard({
     required double width,
-    required String emoji,
     required String label,
     required String value,
-    required Color color,
-    required DashboardThemeStyle theme,
   }) {
+    final theme = Theme.of(context);
     return SizedBox(
       width: width,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.10),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: color.withOpacity(0.18)),
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('$emoji  $label',
-                style: TextStyle(
-                    color: theme.textMuted,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 12)),
-            const SizedBox(height: 7),
-            Text(value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    color: theme.textPrimary,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 19)),
+            Text(label, style: theme.textTheme.bodySmall),
+            const SizedBox(height: 4),
+            Text(value, style: theme.textTheme.titleLarge),
           ],
         ),
       ),
@@ -1466,7 +1331,6 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
 
   Widget _matrixQuadrantCard({
     required double width,
-    required String emoji,
     required String title,
     required String rate,
     required String keyPrefix,
@@ -1477,114 +1341,42 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
     final hours = matrix['${keyPrefix}Hours'] ?? 0;
     final percentage = matrix[keyPrefix] ?? 0;
     final points = matrix['${keyPrefix}Points'] ?? 0;
-    return SizedBox(
+    final material = Theme.of(context);
+    return Container(
       width: width,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0.0, end: 1.0),
-        duration: const Duration(milliseconds: 700),
-        curve: Curves.easeOutCubic,
-        builder: (context, progress, child) => Opacity(
-          opacity: progress,
-          child: Transform.translate(
-              offset: Offset(0, 10 * (1 - progress)), child: child),
-        ),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-                colors: [color.withOpacity(0.18), theme.surface],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: color.withOpacity(0.28)),
-            boxShadow: [
-              BoxShadow(
-                  color: color.withOpacity(0.08),
-                  blurRadius: 14,
-                  offset: const Offset(0, 8))
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                        color: color.withOpacity(0.18),
-                        borderRadius: BorderRadius.circular(14)),
-                    child: Text(emoji, style: const TextStyle(fontSize: 18)),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                      child: Text(title,
-                          style: TextStyle(
-                              color: theme.textPrimary,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 16))),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(rate,
-                  style: TextStyle(
-                      color: theme.textMuted, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                      child: _animatedSmallMetric(
-                          label: 'Hours',
-                          value: hours,
-                          suffix: 'h',
-                          decimals: 1,
-                          theme: theme)),
-                  Expanded(
-                      child: _animatedSmallMetric(
-                          label: 'Share',
-                          value: percentage,
-                          suffix: '%',
-                          decimals: 0,
-                          theme: theme)),
-                  Expanded(
-                      child: _animatedSmallMetric(
-                          label: 'Points',
-                          value: points,
-                          suffix: ' pts',
-                          decimals: 0,
-                          theme: theme)),
-                ],
-              ),
-            ],
-          ),
-        ),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: material.colorScheme.outlineVariant),
       ),
-    );
-  }
-
-  Widget _animatedSmallMetric(
-      {required String label,
-      required double value,
-      required String suffix,
-      required int decimals,
-      required DashboardThemeStyle theme}) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: value),
-      duration: const Duration(milliseconds: 700),
-      curve: Curves.easeOutCubic,
-      builder: (context, animatedValue, _) => Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('${animatedValue.toStringAsFixed(decimals)}$suffix',
-              style: TextStyle(
-                  color: theme.textPrimary,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 16)),
-          Text(label,
-              style: TextStyle(
-                  color: theme.textMuted,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700)),
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Text(title, style: material.textTheme.titleSmall)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(rate, style: material.textTheme.bodySmall),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 16,
+            runSpacing: 8,
+            children: [
+              Text('${hours.toStringAsFixed(1)} h'),
+              Text('${percentage.round()}% share'),
+              Text('${points.round()} pts'),
+            ],
+          ),
         ],
       ),
     );
@@ -1595,13 +1387,16 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
     final importantOnlyHours = matrix['niHours'] ?? 0;
     final bothHours = matrix['uiHours'] ?? 0;
     final urgentOnlyHours = matrix['uuHours'] ?? 0;
-    if (neitherHours > 1)
-      return 'Tip: Keep Neither below 1 hour and move low-value work into focused blocks.';
-    if (importantOnlyHours < 3 && bothHours < 6)
-      return 'Tip: Increase Important Only work and keep Neither below 1 hour.';
-    if (urgentOnlyHours > bothHours + importantOnlyHours)
-      return 'Tip: Reduce urgent-only firefighting by planning important work earlier.';
-    return 'Tip: Great balance — protect deep work and keep low-value tasks capped.';
+    if (neitherHours > 1) {
+      return 'Keep low-priority work below one hour and move it into focused blocks.';
+    }
+    if (importantOnlyHours < 3 && bothHours < 6) {
+      return 'Make more time for important work and keep low-priority work below one hour.';
+    }
+    if (urgentOnlyHours > bothHours + importantOnlyHours) {
+      return 'Plan important work earlier to free up time for urgent tasks.';
+    }
+    return 'Protect time for focused work and limit low-priority tasks.';
   }
 
   Widget _todayTasksPanel(List<Task> tasks) {

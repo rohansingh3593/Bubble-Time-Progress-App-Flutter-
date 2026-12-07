@@ -654,18 +654,13 @@ class _JournalAnalytics {
 }
 
 BoxDecoration _calmPanelDecoration(BuildContext context, {Color? accentColor}) {
-  final accent = accentColor;
+  final scheme = Theme.of(context).colorScheme;
   return BoxDecoration(
-    color: Theme.of(context).colorScheme.surface,
-    borderRadius: BorderRadius.circular(24),
-    border: accent == null ? null : Border.all(color: accent.withOpacity(0.18)),
-    boxShadow: [
-      BoxShadow(
-        color: Colors.black.withOpacity(0.05),
-        blurRadius: 18,
-        offset: Offset(0, 8),
-      ),
-    ],
+    color: scheme.surface,
+    borderRadius: BorderRadius.circular(16),
+    border: Border.all(
+      color: accentColor?.withValues(alpha: 0.18) ?? scheme.outlineVariant,
+    ),
   );
 }
 

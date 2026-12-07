@@ -770,7 +770,7 @@ class _MoreViewState extends State<MoreView> {
         (
           'Journal',
           'Write and revisit daily reflections',
-          Icons.edit_note,
+          Icons.edit_note_outlined,
           () => JournalView(hiveService: service)
         ),
         (
@@ -829,7 +829,11 @@ class _MoreViewState extends State<MoreView> {
         Icons.task_alt,
         () => TaskScreen(date: DateTime.now(), hiveService: service)
       ),
-      ('Journal', Icons.edit_note, () => JournalView(hiveService: service)),
+      (
+        'Journal',
+        Icons.edit_note_outlined,
+        () => JournalView(hiveService: service)
+      ),
       (
         'Add by voice',
         Icons.mic_outlined,
@@ -848,74 +852,91 @@ class _MoreViewState extends State<MoreView> {
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => openPage(context, SettingsView(service: service))),
       ]),
-      body: ListView(key: const PageStorageKey('more-features'), children: [
-        Padding(
-            padding: const EdgeInsets.all(16),
-            child: TextField(
-              controller: _search,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                  labelText: 'Find a feature',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: query.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear feature search',
-                          icon: const Icon(Icons.close),
-                          onPressed: () => setState(_search.clear))),
-            )),
-        if (query.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    'Quick access',
-                    style: Theme.of(context).textTheme.titleMedium,
+      body: Align(
+        alignment: AlignmentDirectional.topStart,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: ListView(
+            key: const PageStorageKey('more-features'),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                    labelText: 'Find a feature',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear feature search',
+                            icon: const Icon(Icons.close),
+                            onPressed: () => setState(_search.clear))),
+              ),
+              if (query.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          'Quick access',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          for (final item in quickAccess)
+                            ActionChip(
+                              avatar: Icon(item.$2, size: 18),
+                              label: Text(item.$1),
+                              onPressed: () => openPage(context, item.$3()),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    for (final item in quickAccess)
-                      ActionChip(
-                        avatar: Icon(item.$2, size: 18),
-                        label: Text(item.$1),
-                        onPressed: () => openPage(context, item.$3()),
-                      ),
-                  ],
+              if (filtered.isEmpty)
+                const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('No matching features')),
+              for (final group in filtered.entries) ...[
+                Padding(
+                    padding: const EdgeInsets.only(top: 16, bottom: 8),
+                    child: Semantics(
+                        header: true,
+                        child: Text(group.key,
+                            style: Theme.of(context).textTheme.titleMedium))),
+                Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      for (final (index, item) in group.value.indexed) ...[
+                        if (index > 0) const Divider(indent: 16, endIndent: 16),
+                        ListTile(
+                          minVerticalPadding: 8,
+                          leading: Icon(item.$3, size: 20),
+                          title: Text(item.$1),
+                          subtitle: Text(item.$2),
+                          trailing: const Icon(Icons.chevron_right, size: 20),
+                          onTap: () => openPage(context, item.$4()),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ],
-            ),
+            ],
           ),
-        if (filtered.isEmpty)
-          const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                  'No matching features. Try tasks, journal, rewards or settings.')),
-        for (final group in filtered.entries) ...[
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Semantics(
-                  header: true,
-                  child: Text(group.key,
-                      style: Theme.of(context).textTheme.titleMedium))),
-          for (final item in group.value)
-            ListTile(
-                minVerticalPadding: 12,
-                leading: Icon(item.$3),
-                title: Text(item.$1),
-                subtitle: Text(item.$2),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => openPage(context, item.$4())),
-          const Divider(indent: 16, endIndent: 16),
-        ],
-      ]),
+        ),
+      ),
     );
   }
 }
@@ -939,86 +960,117 @@ class SettingsView extends StatelessWidget {
       appBar: AppBar(title: const Text('Settings')),
       body: ValueListenableBuilder(
           valueListenable: service.getBoxListenable(),
-          builder: (context, _, __) =>
-              ListView(padding: const EdgeInsets.all(16), children: [
-                SwitchListTile(
-                    title: const Text('Use system appearance'),
-                    value: service.getFollowSystemTheme(),
-                    onChanged: (value) => _save(
-                        context, () => service.setFollowSystemTheme(value))),
-                if (!service.getFollowSystemTheme())
-                  DropdownButtonFormField<DashboardThemeType>(
-                      isExpanded: true,
-                      initialValue: service.getDashboardTheme(),
-                      decoration:
-                          const InputDecoration(labelText: 'Appearance'),
-                      items: DashboardThemeType.values
-                          .map((theme) => DropdownMenuItem(
-                              value: theme, child: Text(theme.label)))
-                          .toList(),
-                      onChanged: (value) {
-                        if (value != null)
-                          _save(
-                              context, () => service.setDashboardTheme(value));
-                      }),
-                const SizedBox(height: 20),
-                DropdownButtonFormField<DashboardPaletteType>(
-                    isExpanded: true,
-                    initialValue: service.getDashboardPalette(),
-                    decoration:
-                        const InputDecoration(labelText: 'Accent palette'),
-                    items: DashboardPaletteType.values
-                        .map((palette) => DropdownMenuItem(
-                            value: palette,
-                            child: Text(palette.label,
-                                maxLines: 1, overflow: TextOverflow.ellipsis)))
-                        .toList(),
-                    onChanged: (value) {
-                      if (value != null)
-                        _save(
-                            context, () => service.setDashboardPalette(value));
-                    }),
-                const SizedBox(height: 20),
-                DropdownButtonFormField<AppFontScale>(
-                    isExpanded: true,
-                    initialValue: service.getAppFontScale(),
-                    decoration: const InputDecoration(labelText: 'Text size'),
-                    items: AppFontScale.values
-                        .map((scale) => DropdownMenuItem(
-                            value: scale, child: Text(scale.label)))
-                        .toList(),
-                    onChanged: (value) {
-                      if (value != null)
-                        _save(context, () => service.setAppFontScale(value));
-                    }),
-                const SizedBox(height: 20),
-                DropdownButtonFormField<int>(
-                    isExpanded: true,
-                    initialValue: service.getStartScreen(),
-                    decoration:
-                        const InputDecoration(labelText: 'Open the app on'),
-                    items: [
-                      for (var i = 0; i < 4; i++)
-                        DropdownMenuItem(
-                            value: i,
+          builder: (context, _, __) => Align(
+              alignment: AlignmentDirectional.topStart,
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                      children: [
+                        Semantics(
+                          header: true,
+                          child: Text('Appearance',
+                              style: Theme.of(context).textTheme.titleMedium),
+                        ),
+                        const SizedBox(height: 8),
+                        SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Use system appearance'),
+                            value: service.getFollowSystemTheme(),
+                            onChanged: (value) => _save(context,
+                                () => service.setFollowSystemTheme(value))),
+                        if (!service.getFollowSystemTheme())
+                          DropdownButtonFormField<DashboardThemeType>(
+                              isExpanded: true,
+                              initialValue: service.getDashboardTheme(),
+                              decoration:
+                                  const InputDecoration(labelText: 'Theme'),
+                              items: DashboardThemeType.values
+                                  .map((theme) => DropdownMenuItem(
+                                      value: theme, child: Text(theme.label)))
+                                  .toList(),
+                              onChanged: (value) {
+                                if (value != null)
+                                  _save(context,
+                                      () => service.setDashboardTheme(value));
+                              }),
+                        const SizedBox(height: 16),
+                        DropdownButtonFormField<DashboardPaletteType>(
+                            isExpanded: true,
+                            initialValue: service.getDashboardPalette(),
+                            decoration: const InputDecoration(
+                                labelText: 'Accent palette'),
+                            items: DashboardPaletteType.values
+                                .map((palette) => DropdownMenuItem(
+                                    value: palette,
+                                    child: Text(palette.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis)))
+                                .toList(),
+                            onChanged: (value) {
+                              if (value != null)
+                                _save(context,
+                                    () => service.setDashboardPalette(value));
+                            }),
+                        const SizedBox(height: 16),
+                        DropdownButtonFormField<AppFontScale>(
+                            isExpanded: true,
+                            initialValue: service.getAppFontScale(),
+                            decoration:
+                                const InputDecoration(labelText: 'Text size'),
+                            items: AppFontScale.values
+                                .map((scale) => DropdownMenuItem(
+                                    value: scale, child: Text(scale.label)))
+                                .toList(),
+                            onChanged: (value) {
+                              if (value != null)
+                                _save(context,
+                                    () => service.setAppFontScale(value));
+                            }),
+                        const SizedBox(height: 24),
+                        const Divider(),
+                        const SizedBox(height: 16),
+                        Semantics(
+                          header: true,
+                          child: Text('Startup and reminders',
+                              style: Theme.of(context).textTheme.titleMedium),
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<int>(
+                            isExpanded: true,
+                            initialValue: service.getStartScreen(),
+                            decoration: const InputDecoration(
+                                labelText: 'Open the app on'),
+                            items: [
+                              for (var i = 0; i < 4; i++)
+                                DropdownMenuItem(
+                                    value: i,
+                                    child: Text([
+                                      'Today',
+                                      'Plan',
+                                      'Progress',
+                                      'More'
+                                    ][i]))
+                            ],
+                            onChanged: (value) {
+                              if (value != null)
+                                _save(context,
+                                    () => service.setStartScreen(value));
+                            }),
+                        const SizedBox(height: 24),
+                        ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Motivation and reminders'),
+                            subtitle: const Text(
+                                'Optional reminders, frequency and quotes'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => openPage(
+                                context,
+                                MotivationMottoDashboardView(
+                                    hiveService: service))),
+                        const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
                             child:
-                                Text(['Today', 'Plan', 'Progress', 'More'][i]))
-                    ],
-                    onChanged: (value) {
-                      if (value != null)
-                        _save(context, () => service.setStartScreen(value));
-                    }),
-                const SizedBox(height: 24),
-                ListTile(
-                    title: const Text('Motivation and reminders'),
-                    subtitle:
-                        const Text('Optional reminders, frequency and quotes'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => openPage(context,
-                        MotivationMottoDashboardView(hiveService: service))),
-                const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text(
-                        'System text scaling and reduced-motion preferences are respected. Rewards are personal tracking, not a payout service.')),
-              ])));
+                                Text('Reward money is for personal tracking.')),
+                      ])))));
 }

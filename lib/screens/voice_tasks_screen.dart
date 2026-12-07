@@ -235,17 +235,13 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen>
           body: Center(
               child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(padding: const EdgeInsets.all(20), children: [
-              Text('Say what you need to do',
-                  style: Theme.of(context).textTheme.headlineSmall),
-              const SizedBox(height: 8),
+            child: ListView(padding: const EdgeInsets.all(16), children: [
               const Text(
-                  'Hindi, English, or a mix. Audio stays on this device. Review every change before saving.'),
+                  'Record in Hindi, English, or both. Audio stays on this device.'),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
                 initialValue: _language,
-                decoration: const InputDecoration(
-                    labelText: 'Speech language', border: OutlineInputBorder()),
+                decoration: const InputDecoration(labelText: 'Speech language'),
                 items: const [
                   DropdownMenuItem(
                       value: '', child: Text('Hindi + English (automatic)')),
@@ -258,7 +254,9 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen>
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
-                icon: Icon(_state == 'listening' ? Icons.stop : Icons.mic),
+                icon: Icon(_state == 'listening'
+                    ? Icons.stop
+                    : Icons.mic_none_outlined),
                 onPressed: _state == 'listening'
                     ? _stop
                     : ready
@@ -289,21 +287,28 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen>
                 minLines: 3,
                 maxLines: 7,
                 decoration: const InputDecoration(
-                    labelText: 'Transcript — edit or type here',
-                    border: OutlineInputBorder()),
+                    labelText: 'Transcript',
+                    hintText: 'Type or edit your command'),
                 onChanged: (_) {
                   if (_drafts.isNotEmpty) setState(() => _drafts = []);
                 },
               ),
               const SizedBox(height: 8),
-              const Text(
-                  'Examples: “Add study Python tomorrow at 6 pm for ten minutes.”\n'
-                  '“कल शाम छह बजे Python पढ़ना दस मिनट के लिए जोड़ो।”\n'
-                  '“Rename study Python to practise Python.”\n'
-                  '“Edit practise Python for twenty five minutes.”\n'
-                  '“Complete practise Python” or “Python पढ़ना पूरा कर दो।”\n'
-                  'For steps: “Add launch project with steps plan, build, test.”\n'
-                  'Use separate lines or semicolons for multiple commands.'),
+              const ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                expandedAlignment: AlignmentDirectional.centerStart,
+                title: Text('Command examples'),
+                children: [
+                  Text(
+                      'Examples: “Add study Python tomorrow at 6 pm for ten minutes.”\n'
+                      '“कल शाम छह बजे Python पढ़ना दस मिनट के लिए जोड़ो।”\n'
+                      '“Rename study Python to practise Python.”\n'
+                      '“Edit practise Python for twenty five minutes.”\n'
+                      '“Complete practise Python” or “Python पढ़ना पूरा कर दो।”\n'
+                      'For steps: “Add launch project with steps plan, build, test.”\n'
+                      'Use separate lines or semicolons for multiple commands.'),
+                ],
+              ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
                   onPressed: ready ? _analyse : null,
@@ -326,6 +331,8 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen>
     final saved = _saved.contains(draft.id);
     final tasks = _tasks.tasks;
     final date = draft.date?.toIso8601String().split('T').first;
+    final action = draft.action.name;
+    final actionLabel = '${action[0].toUpperCase()}${action.substring(1)}';
     return Card(
       key: ValueKey(draft.id),
       margin: const EdgeInsets.only(top: 12),
@@ -335,7 +342,7 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                  '${draft.action.name.toUpperCase()}: ${draft.title.isEmpty ? draft.target : draft.title}',
+                  '$actionLabel · ${draft.title.isEmpty ? draft.target : draft.title}',
                   style: Theme.of(context).textTheme.titleMedium),
               if (date != null) Text('Date: $date'),
               if (draft.hour != null)

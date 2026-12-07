@@ -34,20 +34,24 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         foregroundColor: Theme.of(context).colorScheme.onSurface,
         elevation: 0,
-        title: Text('Instruction Dashboard', style: TextStyle(fontWeight: FontWeight.w600)),
+        title: const Text('Instructions'),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showInstructionForm(),
         icon: Icon(Icons.add_task_outlined),
-        label: Text('Add Instruction'),
+        label: const Text('Add instruction'),
       ),
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
         builder: (context, box, child) {
           final instructions = widget.hiveService.getInstructions();
           final filtered = _filteredInstructions(instructions, today);
-          return ListView(
-            padding: EdgeInsets.fromLTRB(16, 10, 16, 96),
+          return Align(
+            alignment: AlignmentDirectional.topStart,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1040),
+              child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
             children: [
               _InstructionSummaryPanel(
                 hiveService: widget.hiveService,
@@ -70,6 +74,8 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
                       onTap: () => _showInstructionActions(instruction),
                     )),
             ],
+              ),
+            ),
           );
         },
       ),
@@ -87,8 +93,7 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
           selected: selected,
           label: Text(filter),
           onSelected: (_) => setState(() => _filter = filter),
-          selectedColor: Theme.of(context).colorScheme.primary.withOpacity(0.18),
-          labelStyle: TextStyle(fontWeight: FontWeight.w600, color: selected ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.onSurface),
+          labelStyle: Theme.of(context).textTheme.labelLarge,
         );
       }).toList(),
     );

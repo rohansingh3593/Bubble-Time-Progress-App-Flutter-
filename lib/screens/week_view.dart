@@ -205,13 +205,6 @@ class _WeekViewState extends State<WeekView> {
         color: theme.surface,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: theme.primary.withValues(alpha: 0.18)),
-        boxShadow: [
-          BoxShadow(
-            color: theme.primary.withValues(alpha: theme.dark ? 0.16 : 0.06),
-            blurRadius: 14,
-            offset: const Offset(0, 8),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -224,7 +217,7 @@ class _WeekViewState extends State<WeekView> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontSize: responsiveFont(context, 20),
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                     color: theme.textPrimary),
               );
               final badge =
@@ -306,7 +299,7 @@ class _WeekViewState extends State<WeekView> {
           Text('Weekly Breakdown',
               style: TextStyle(
                   color: theme.textPrimary,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   fontSize: 16)),
           const SizedBox(height: 8),
           _categoryBreakdown(stats),
@@ -364,7 +357,7 @@ class _WeekViewState extends State<WeekView> {
                                 const TextStyle(fontWeight: FontWeight.w700))),
                     Text(_formatHours(item.$2),
                         style: TextStyle(
-                            color: item.$3, fontWeight: FontWeight.w900)),
+                            color: item.$3, fontWeight: FontWeight.w600)),
                   ],
                 ),
               ))
@@ -462,7 +455,7 @@ class _WeekViewState extends State<WeekView> {
                 backgroundColor: colorScheme.surfaceContainerHighest,
               ),
               Text('${(completedRatio * 100).round()}%',
-                  style: const TextStyle(fontWeight: FontWeight.w900)),
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
             ],
           ),
         ),
@@ -490,7 +483,7 @@ class _WeekViewState extends State<WeekView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text('Important / Urgent Matrix Summary',
-            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
         const SizedBox(height: 8),
         GridView.builder(
           shrinkWrap: true,
@@ -522,7 +515,7 @@ class _WeekViewState extends State<WeekView> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              fontWeight: FontWeight.w900, fontSize: 15)),
+                              fontWeight: FontWeight.w600, fontSize: 15)),
                     ),
                   ),
                   const SizedBox(height: 3),
@@ -562,7 +555,7 @@ class _WeekViewState extends State<WeekView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text('Daily Breakdown',
-            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
         const SizedBox(height: 8),
         ...List.generate(stats.snapshots.length, (index) {
           final snapshot = stats.snapshots[index];
@@ -588,7 +581,7 @@ class _WeekViewState extends State<WeekView> {
                 SizedBox(
                     width: 42,
                     child: Text(labels[index],
-                        style: const TextStyle(fontWeight: FontWeight.w900))),
+                        style: const TextStyle(fontWeight: FontWeight.w600))),
                 Expanded(
                     child: Text(recorded
                         ? '${snapshot.productivityScore.round()}% ${snapshot.rating}'
@@ -882,7 +875,7 @@ class _WeekMetricCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                   fontSize: responsiveFont(context, 15),
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   color: theme.textPrimary)),
         ],
       ),
@@ -913,7 +906,7 @@ class _ScoreBadge extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
               fontSize: responsiveFont(context, 13),
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w600,
               color: theme.textPrimary)),
     );
   }

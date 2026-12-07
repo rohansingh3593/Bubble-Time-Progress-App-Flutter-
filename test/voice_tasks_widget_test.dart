@@ -108,7 +108,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Add walk for five minutes');
     await tester.tap(find.text('Analyse command'));
     await tester.pumpAndSettle();
-    expect(find.text('ADD: walk'), findsOneWidget);
+    expect(find.text('Add · walk'), findsOneWidget);
     expect(taskService.tasks, isEmpty);
     await tester.pumpWidget(const SizedBox());
     expect(capture.disposed, isTrue);

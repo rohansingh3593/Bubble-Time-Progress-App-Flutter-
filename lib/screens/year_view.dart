@@ -356,25 +356,19 @@ class _YearViewState extends State<YearView> {
         color: colorScheme.surface,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: colorScheme.outlineVariant),
-        boxShadow: [
-          BoxShadow(
-              color: colorScheme.shadow.withValues(alpha: 0.08),
-              blurRadius: 12,
-              offset: const Offset(0, 7))
-        ],
       ),
       child: SingleChildScrollView(
         controller: _yearSelectorController,
         scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         child: Row(
           children: years.map((year) {
             final selected = year == _currentYear.year;
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 5),
-              child: _PeriodSelectorPill(
+              child: CalendarPeriodChip(
                 label: '$year',
+                minWidth: 80,
                 selected: selected,
                 onTap: () => _selectYear(year),
               ),
@@ -731,84 +725,6 @@ class _YearViewState extends State<YearView> {
           for (var monthNumber = 1; monthNumber <= 12; monthNumber++)
             _yearAgendaMonthTile(monthNumber, month[monthNumber - 1]),
         ],
-      ),
-    );
-  }
-}
-
-class _PeriodSelectorPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _PeriodSelectorPill(
-      {required this.label, required this.selected, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return AnimatedScale(
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutBack,
-      scale: selected ? 1.08 : 1.0,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOutCubic,
-            constraints: const BoxConstraints(minWidth: 80, minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            decoration: BoxDecoration(
-              color: selected ? colorScheme.primary : colorScheme.surface,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                  color: selected
-                      ? colorScheme.primary
-                      : colorScheme.outlineVariant,
-                  width: selected ? 1.8 : 1),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                          color: colorScheme.primary.withValues(alpha: 0.24),
-                          blurRadius: 16,
-                          offset: const Offset(0, 7))
-                    ]
-                  : [
-                      BoxShadow(
-                          color: colorScheme.shadow.withValues(alpha: 0.04),
-                          blurRadius: 8,
-                          offset: const Offset(0, 4))
-                    ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: selected
-                        ? colorScheme.onPrimary
-                        : colorScheme.onSurface,
-                    fontWeight: selected ? FontWeight.w900 : FontWeight.w800,
-                  ),
-                ),
-                if (selected) ...[
-                  const SizedBox(width: 7),
-                  Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                          color: colorScheme.onPrimary,
-                          shape: BoxShape.circle)),
-                ],
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

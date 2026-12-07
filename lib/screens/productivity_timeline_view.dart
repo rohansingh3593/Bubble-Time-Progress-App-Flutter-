@@ -35,7 +35,7 @@ class _ProductivityTimelineViewState extends State<ProductivityTimelineView> {
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         foregroundColor: Theme.of(context).colorScheme.onSurface,
-        title: Text('Progress', style: TextStyle(fontWeight: FontWeight.w600)),
+        title: const Text('Progress'),
       ),
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
@@ -45,53 +45,59 @@ class _ProductivityTimelineViewState extends State<ProductivityTimelineView> {
           final username = widget.hiveService.getUsername();
           final userProfile = widget.hiveService.getUserProfile();
           final filtered = _filterSnapshots(snapshots, _range);
-          return ListView(
-            padding: EdgeInsets.fromLTRB(16, 10, 16, 28),
-            children: [
-              _TrendCard(
-                snapshots: filtered,
-                selectedRange: _range,
-                onRangeChanged: (value) => setState(() => _range = value),
+          return Align(
+            alignment: AlignmentDirectional.topStart,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                children: [
+                  _TrendCard(
+                    snapshots: filtered,
+                    selectedRange: _range,
+                    onRangeChanged: (value) => setState(() => _range = value),
+                  ),
+                  SizedBox(height: 16),
+                  _PointsTotalsCard(snapshots: snapshots, stats: stats),
+                  SizedBox(height: 16),
+                  _PointsAnalyticsCard(snapshots: snapshots),
+                  SizedBox(height: 16),
+                  _TimelineFollowedPieCard(
+                    period: _followedPiePeriod,
+                    counts: _followedCountsForPeriod(_followedPiePeriod),
+                    onPeriodChanged: (period) =>
+                        setState(() => _followedPiePeriod = period),
+                  ),
+                  SizedBox(height: 16),
+                  _OverviewCards(stats: stats),
+                  SizedBox(height: 16),
+                  _HistoryList(
+                      snapshots: snapshots.reversed.toList(),
+                      onTapSnapshot: _showSnapshotDetails),
+                  SizedBox(height: 16),
+                  _HeatMapCard(
+                    snapshots: snapshots,
+                    onTapSnapshot: _showSnapshotDetails,
+                  ),
+                  SizedBox(height: 16),
+                  _ReportsCard(snapshots: snapshots),
+                  ExpansionTile(
+                      title: Text('Profile, photos and reward budget'),
+                      children: [
+                        _LifetimePerformanceCard(
+                            username: username,
+                            stats: stats,
+                            userProfile: userProfile,
+                            hiveService: widget.hiveService),
+                        SizedBox(height: 16),
+                        _RewardMoneyCard(hiveService: widget.hiveService),
+                        SizedBox(height: 16),
+                        _PhotoGalleryCard(userProfile: userProfile),
+                        SizedBox(height: 16),
+                      ]),
+                ],
               ),
-              SizedBox(height: 16),
-              _PointsTotalsCard(snapshots: snapshots, stats: stats),
-              SizedBox(height: 16),
-              _PointsAnalyticsCard(snapshots: snapshots),
-              SizedBox(height: 16),
-              _TimelineFollowedPieCard(
-                period: _followedPiePeriod,
-                counts: _followedCountsForPeriod(_followedPiePeriod),
-                onPeriodChanged: (period) =>
-                    setState(() => _followedPiePeriod = period),
-              ),
-              SizedBox(height: 16),
-              _OverviewCards(stats: stats),
-              SizedBox(height: 16),
-              _HistoryList(
-                  snapshots: snapshots.reversed.toList(),
-                  onTapSnapshot: _showSnapshotDetails),
-              SizedBox(height: 16),
-              _HeatMapCard(
-                snapshots: snapshots,
-                onTapSnapshot: _showSnapshotDetails,
-              ),
-              SizedBox(height: 16),
-              _ReportsCard(snapshots: snapshots),
-              ExpansionTile(
-                  title: Text('Profile, photos and reward budget'),
-                  children: [
-                    _LifetimePerformanceCard(
-                        username: username,
-                        stats: stats,
-                        userProfile: userProfile,
-                        hiveService: widget.hiveService),
-                    SizedBox(height: 16),
-                    _RewardMoneyCard(hiveService: widget.hiveService),
-                    SizedBox(height: 16),
-                    _PhotoGalleryCard(userProfile: userProfile),
-                    SizedBox(height: 16),
-                  ]),
-            ],
+            ),
           );
         },
       ),
@@ -721,40 +727,30 @@ class _TimelineFollowedPieCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final segments = [
       _TimelinePieSegment(
-          label: 'Routine Tasks',
+          label: 'Routine tasks',
           value: counts.routineTasks,
-          color: Colors.green.shade600,
-          icon: '🔁'),
+          color: scheme.primary),
       _TimelinePieSegment(
-          label: 'Non-Routine Tasks',
+          label: 'Non-routine tasks',
           value: counts.nonRoutineTasks,
-          color: Colors.blue.shade600,
-          icon: '✅'),
+          color: Color.alphaBlend(
+              scheme.onSurface.withValues(alpha: 0.60), scheme.surface)),
       _TimelinePieSegment(
           label: 'Instructions',
           value: counts.instructions,
-          color: Colors.purple.shade600,
-          icon: '📋'),
+          color: Color.alphaBlend(
+              scheme.onSurface.withValues(alpha: 0.30), scheme.surface)),
     ];
 
     return _TimelineSection(
-      title: 'Followed Productivity',
-      trailing: Text('$period • ${counts.total} total',
-          style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      title: 'Tasks and instructions followed',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Compare followed routine tasks, non-routine tasks, and instructions for the selected time period.',
-            style: TextStyle(
-                fontWeight: FontWeight.w700,
-                color: Theme.of(context).colorScheme.onSurfaceVariant),
-          ),
-          SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -763,13 +759,6 @@ class _TimelineFollowedPieCard extends StatelessWidget {
               return ChoiceChip(
                 selected: selected,
                 label: Text(value),
-                selectedColor:
-                    Theme.of(context).colorScheme.primary.withOpacity(0.18),
-                labelStyle: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: selected
-                        ? Theme.of(context).colorScheme.onSurface
-                        : Colors.black54),
                 onSelected: (_) => onPeriodChanged(value),
               );
             }).toList(),
@@ -782,23 +771,17 @@ class _TimelineFollowedPieCard extends StatelessWidget {
                 width: 170,
                 height: 170,
                 child: CustomPaint(
-                  painter: _TimelineFollowedPiePainter(segments: segments),
+                  painter: _TimelineFollowedPiePainter(
+                    segments: segments,
+                    trackColor: scheme.outlineVariant,
+                  ),
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(_formatInt(counts.total),
-                            style: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w600,
-                                color:
-                                    Theme.of(context).colorScheme.onSurface)),
-                        Text('Followed',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant)),
+                            style: theme.textTheme.headlineSmall),
+                        Text('Followed', style: theme.textTheme.bodySmall),
                       ],
                     ),
                   ),
@@ -808,7 +791,7 @@ class _TimelineFollowedPieCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: segments
                     .map((segment) => Padding(
-                          padding: EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.only(bottom: 8),
                           child: _TimelinePieLegendTile(
                               segment: segment, total: counts.total),
                         ))
@@ -822,7 +805,11 @@ class _TimelineFollowedPieCard extends StatelessWidget {
               }
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
-                children: [pie, SizedBox(width: 18), Expanded(child: legend)],
+                children: [
+                  pie,
+                  const SizedBox(width: 24),
+                  Expanded(child: legend)
+                ],
               );
             },
           ),
@@ -836,13 +823,8 @@ class _TimelinePieSegment {
   final String label;
   final int value;
   final Color color;
-  final String icon;
-
   _TimelinePieSegment(
-      {required this.label,
-      required this.value,
-      required this.color,
-      required this.icon});
+      {required this.label, required this.value, required this.color});
 }
 
 class _TimelinePieLegendTile extends StatelessWidget {
@@ -854,13 +836,9 @@ class _TimelinePieLegendTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final percent = total == 0 ? 0 : ((segment.value / total) * 100).round();
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: segment.color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: segment.color.withOpacity(0.22)),
-      ),
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
           Container(
@@ -868,16 +846,13 @@ class _TimelinePieLegendTile extends StatelessWidget {
               height: 12,
               decoration:
                   BoxDecoration(color: segment.color, shape: BoxShape.circle)),
-          SizedBox(width: 10),
-          Expanded(
-              child: Text('${segment.icon} ${segment.label}',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Theme.of(context).colorScheme.onSurface))),
-          Text('${_formatInt(segment.value)} • $percent%',
-              style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(segment.label, style: text.bodyMedium)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text('${_formatInt(segment.value)} · $percent%',
+                textAlign: TextAlign.end, style: text.bodySmall),
+          ),
         ],
       ),
     );
@@ -886,8 +861,10 @@ class _TimelinePieLegendTile extends StatelessWidget {
 
 class _TimelineFollowedPiePainter extends CustomPainter {
   final List<_TimelinePieSegment> segments;
+  final Color trackColor;
 
-  _TimelineFollowedPiePainter({required this.segments});
+  _TimelineFollowedPiePainter(
+      {required this.segments, required this.trackColor});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -897,10 +874,10 @@ class _TimelineFollowedPiePainter extends CustomPainter {
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round;
+      ..strokeCap = StrokeCap.butt;
 
     if (total == 0) {
-      paint.color = Colors.grey.shade300;
+      paint.color = trackColor;
       canvas.drawArc(rect.deflate(strokeWidth / 2), -math.pi / 2, math.pi * 2,
           false, paint);
       return;
@@ -917,7 +894,7 @@ class _TimelineFollowedPiePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TimelineFollowedPiePainter oldDelegate) =>
-      oldDelegate.segments != segments;
+      oldDelegate.segments != segments || oldDelegate.trackColor != trackColor;
 }
 
 class _PointsTotalsCard extends StatelessWidget {
@@ -935,19 +912,17 @@ class _PointsTotalsCard extends StatelessWidget {
     final timingBonus = snapshots.fold<int>(
         0, (sum, snapshot) => sum + snapshot.timingBonusPoints);
     return _TimelineSection(
-      title: 'Points Totals',
-      child: Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
+      title: 'Points totals',
+      child: _StatsGrid(
+        tiles: [
           _StatTile(
-              label: 'Total Points', value: _formatInt(stats.totalPoints)),
-          _StatTile(label: 'Base Points', value: _formatInt(basePoints)),
+              label: 'Total points', value: _formatInt(stats.totalPoints)),
+          _StatTile(label: 'Base points', value: _formatInt(basePoints)),
           _StatTile(
-              label: 'Streak Bonus', value: '+${_formatInt(streakBonus)}'),
+              label: 'Streak bonus', value: '+${_formatInt(streakBonus)}'),
           _StatTile(
-              label: 'Timing Bonus', value: '+${_formatInt(timingBonus)}'),
-        ].map((tile) => SizedBox(width: 156, child: tile)).toList(),
+              label: 'Timing bonus', value: '+${_formatInt(timingBonus)}'),
+        ],
       ),
     );
   }
@@ -968,22 +943,20 @@ class _PointsAnalyticsCard extends StatelessWidget {
         ? null
         : snapshots.reduce((a, b) => a.totalPoints >= b.totalPoints ? a : b);
     return _TimelineSection(
-      title: 'Points Analytics',
-      child: Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          _StatTile(label: 'Tracked Days', value: _formatInt(snapshots.length)),
-          _StatTile(label: 'Avg / Day', value: _formatInt(averagePoints)),
+      title: 'Points analytics',
+      child: _StatsGrid(
+        tiles: [
+          _StatTile(label: 'Tracked days', value: _formatInt(snapshots.length)),
+          _StatTile(label: 'Average per day', value: _formatInt(averagePoints)),
           _StatTile(
-              label: 'Best Day',
+              label: 'Best day',
               value:
                   best == null ? '0' : '${_formatInt(best.totalPoints)} pts'),
           _StatTile(
-              label: 'Last 7 Days',
+              label: 'Last 7 days',
               value: _formatInt(_pointsSince(
                   snapshots, DateTime.now().subtract(Duration(days: 6))))),
-        ].map((tile) => SizedBox(width: 156, child: tile)).toList(),
+        ],
       ),
     );
   }
@@ -997,28 +970,26 @@ class _OverviewCards extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _TimelineSection(
-      title: 'Productivity Overview',
-      child: Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          _StatTile(label: 'Active Days', value: _formatInt(stats.activeDays)),
+      title: 'Productivity overview',
+      child: _StatsGrid(
+        tiles: [
+          _StatTile(label: 'Active days', value: _formatInt(stats.activeDays)),
           _StatTile(
-              label: 'Completed Tasks',
+              label: 'Completed tasks',
               value: _formatInt(stats.totalCompletedTasks)),
           _StatTile(
-              label: 'Routine Completions',
+              label: 'Routine completions',
               value: _formatInt(stats.routineCompletions)),
           _StatTile(
-              label: 'Project Phases Done',
+              label: 'Project phases done',
               value: _formatInt(stats.projectPhasesCompleted)),
           _StatTile(
-              label: 'Points / Level',
-              value: '${_formatInt(stats.xp)} Points • Lv ${stats.level}'),
+              label: 'Points and level',
+              value: '${_formatInt(stats.xp)} pts · Lv ${stats.level}'),
           _StatTile(
-              label: 'Median Score',
+              label: 'Median score',
               value: '${stats.medianProductivity.toStringAsFixed(1)}%'),
-        ].map((tile) => SizedBox(width: 156, child: tile)).toList(),
+        ],
       ),
     );
   }
@@ -1636,33 +1607,36 @@ class _TrendCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final recordedDays =
+        '${snapshots.length} recorded ${snapshots.length == 1 ? 'day' : 'days'}';
     final chartSummary = snapshots.isEmpty
         ? 'No productivity values are available yet.'
         : () {
             final latest = snapshots.last;
             final high = snapshots.reduce(
                 (a, b) => a.productivityScore >= b.productivityScore ? a : b);
-            return '${snapshots.length} recorded days. Latest: '
+            return '$recordedDays. Latest: '
                 '${latest.productivityScore.toStringAsFixed(1)}% productivity '
                 'on ${_formatDate(latest.date)}. Highest: '
                 '${high.productivityScore.toStringAsFixed(1)}% on '
                 '${_formatDate(high.date)}. Expand chart values to review each date and points.';
           }();
-    const ranges = [
-      'Last 7 Days',
-      'Last 30 Days',
-      'Last 90 Days',
-      'Last Year',
-      'All Time'
-    ];
+    const ranges = {
+      'Last 7 Days': 'Last 7 days',
+      'Last 30 Days': 'Last 30 days',
+      'Last 90 Days': 'Last 90 days',
+      'Last Year': 'Last year',
+      'All Time': 'All time',
+    };
     return _TimelineSection(
-      title: 'Productivity Trend Graph',
+      title: 'Productivity trend',
       trailing: DropdownButton<String>(
         value: selectedRange,
-        underline: SizedBox.shrink(),
-        items: ranges
-            .map((range) => DropdownMenuItem(value: range, child: Text(range)))
-            .toList(),
+        underline: const SizedBox.shrink(),
+        items: [
+          for (final range in ranges.entries)
+            DropdownMenuItem(value: range.key, child: Text(range.value)),
+        ],
         onChanged: (value) {
           if (value != null) onRangeChanged(value);
         },
@@ -1673,16 +1647,16 @@ class _TrendCard extends StatelessWidget {
           label: chartSummary,
           child: ExcludeSemantics(
             child: SizedBox(
-              height: 210,
+              height: 208,
               child: snapshots.isEmpty
                   ? Center(
                       child: Text('Complete tasks to build your trend line.'))
                   : Row(
                       children: [
                         SizedBox(
-                          width: 42,
+                          width: MediaQuery.textScalerOf(context).scale(44),
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(0, 8, 4, 34),
+                            padding: const EdgeInsets.fromLTRB(0, 0, 8, 24),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1720,7 +1694,7 @@ class _TrendCard extends StatelessWidget {
         ),
         if (snapshots.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               chartSummary,
               style: Theme.of(context).textTheme.bodySmall,
@@ -1728,9 +1702,9 @@ class _TrendCard extends StatelessWidget {
           ),
         if (snapshots.isNotEmpty)
           ExpansionTile(
-              leading: const Icon(Icons.view_list_outlined),
+              tilePadding: EdgeInsets.zero,
               title: const Text('View chart values'),
-              subtitle: Text('${snapshots.length} recorded days'),
+              subtitle: Text(recordedDays),
               children: snapshots
                   .map((snapshot) => ListTile(
                         title: Text(_formatDate(snapshot.date)),
@@ -1920,50 +1894,77 @@ class _TimelineSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withOpacity(0.86),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-            color: Theme.of(context).colorScheme.primary.withOpacity(0.16)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final titleWidget = Text(
-                title,
-                maxLines: constraints.maxWidth < 320 ? 2 : 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: responsiveFont(context, 18),
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurface),
-              );
-              if (trailing == null) return titleWidget;
-              if (constraints.maxWidth < 340) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [titleWidget, SizedBox(height: 8), trailing!],
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final titleWidget = Semantics(
+                  header: true,
+                  child: Text(title, style: theme.textTheme.titleMedium),
                 );
-              }
-              return Row(
-                children: [
-                  Expanded(child: titleWidget),
-                  SizedBox(width: 8),
-                  Flexible(
-                      child: Align(
-                          alignment: Alignment.centerRight, child: trailing!)),
-                ],
-              );
-            },
-          ),
-          SizedBox(height: 12),
-          child,
-        ],
+                if (trailing == null) return titleWidget;
+                if (constraints.maxWidth < 340) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [titleWidget, SizedBox(height: 8), trailing!],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: titleWidget),
+                    SizedBox(width: 8),
+                    Flexible(
+                        child: Align(
+                            alignment: Alignment.centerRight,
+                            child: trailing!)),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
       ),
+    );
+  }
+}
+
+class _StatsGrid extends StatelessWidget {
+  const _StatsGrid({required this.tiles});
+
+  final List<_StatTile> tiles;
+
+  @override
+  Widget build(BuildContext context) {
+    const spacing = 16.0;
+    final preferredWidth = MediaQuery.textScalerOf(context).scale(128);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxColumns = tiles.length == 6 ? 3 : 4;
+        final columns =
+            ((constraints.maxWidth + spacing) / (preferredWidth + spacing))
+                .floor()
+                .clamp(1, maxColumns);
+        final width =
+            ((constraints.maxWidth - spacing * (columns - 1)) / columns)
+                .floorToDouble();
+        return Wrap(
+          spacing: spacing,
+          runSpacing: 16,
+          children: [
+            for (final tile in tiles) SizedBox(width: width, child: tile),
+          ],
+        );
+      },
     );
   }
 }
@@ -1976,29 +1977,14 @@ class _StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.black12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          SizedBox(height: 6),
-          Text(value,
-              style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurface)),
-        ],
-      ),
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.bodySmall),
+        const SizedBox(height: 4),
+        Text(value, style: theme.textTheme.headlineSmall),
+      ],
     );
   }
 }
@@ -2037,13 +2023,13 @@ class _TrendPainter extends CustomPainter {
       ..strokeWidth = 1;
     final linePaint = Paint()
       ..color = primary
-      ..strokeWidth = 3
+      ..strokeWidth = 2
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
     final fillPaint = Paint()
       ..color = primary.withOpacity(0.08)
       ..style = PaintingStyle.fill;
-    final chart = Rect.fromLTWH(0, 8, size.width, size.height - 34);
+    final chart = Rect.fromLTWH(0, 8, size.width, size.height - 32);
 
     for (final pct in [0, 25, 50, 75, 100]) {
       final y = chart.bottom - (pct / 100 * chart.height);

@@ -306,12 +306,6 @@ class _MonthViewState extends State<MonthView> {
         color: colorScheme.surface,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: colorScheme.outlineVariant),
-        boxShadow: [
-          BoxShadow(
-              color: colorScheme.shadow.withValues(alpha: 0.08),
-              blurRadius: 12,
-              offset: const Offset(0, 7))
-        ],
       ),
       child: Column(
         children: [
@@ -327,7 +321,7 @@ class _MonthViewState extends State<MonthView> {
                 ),
                 Text('${_currentMonth.year}',
                     style: TextStyle(
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w600,
                         fontSize: 18,
                         color: colorScheme.onSurface)),
                 IconButton(
@@ -341,7 +335,6 @@ class _MonthViewState extends State<MonthView> {
           SingleChildScrollView(
             controller: _monthSelectorController,
             scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: List.generate(12, (index) {
@@ -349,8 +342,9 @@ class _MonthViewState extends State<MonthView> {
                 final selected = month == _currentMonth.month;
                 return Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 5),
-                  child: _PeriodSelectorPill(
+                  child: CalendarPeriodChip(
                     label: monthLabels[index],
+                    minWidth: 72,
                     selected: selected,
                     onTap: () => _selectMonth(month),
                   ),
@@ -489,83 +483,5 @@ class _MonthViewState extends State<MonthView> {
       'December'
     ];
     return months[month - 1];
-  }
-}
-
-class _PeriodSelectorPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _PeriodSelectorPill(
-      {required this.label, required this.selected, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return AnimatedScale(
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutBack,
-      scale: selected ? 1.08 : 1.0,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOutCubic,
-            constraints: const BoxConstraints(minWidth: 72, minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            decoration: BoxDecoration(
-              color: selected ? colorScheme.primary : colorScheme.surface,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                  color: selected
-                      ? colorScheme.primary
-                      : colorScheme.outlineVariant,
-                  width: selected ? 1.8 : 1),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                          color: colorScheme.primary.withValues(alpha: 0.24),
-                          blurRadius: 16,
-                          offset: const Offset(0, 7))
-                    ]
-                  : [
-                      BoxShadow(
-                          color: colorScheme.shadow.withValues(alpha: 0.04),
-                          blurRadius: 8,
-                          offset: const Offset(0, 4))
-                    ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: selected
-                        ? colorScheme.onPrimary
-                        : colorScheme.onSurface,
-                    fontWeight: selected ? FontWeight.w900 : FontWeight.w800,
-                  ),
-                ),
-                if (selected) ...[
-                  const SizedBox(width: 7),
-                  Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                          color: colorScheme.onPrimary,
-                          shape: BoxShape.circle)),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

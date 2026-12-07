@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -76,16 +77,9 @@ class MyApp extends StatelessWidget {
     }
   }
 
-  FontWeight _strongerWeight(FontWeight weight, int steps) {
-    final nextIndex =
-        (weight.index + steps).clamp(0, FontWeight.values.length - 1).toInt();
-    return FontWeight.values[nextIndex];
-  }
-
   TextTheme _textThemeFor(
     DashboardThemeStyle style, {
     required AppFontFamily fontFamily,
-    required AppFontScale fontScale,
     required AppFontWeightChoice fontWeight,
   }) {
     final baseMaterial =
@@ -94,78 +88,39 @@ class MyApp extends StatelessWidget {
     final base = fontFamilyOverride == null
         ? _googleFontTextTheme(fontFamily, baseMaterial)
         : baseMaterial.apply(fontFamily: fontFamilyOverride);
-    const scale = 1.0;
-    final selectedWeight = fontWeight.weight;
-    final isGamified = style.type == DashboardThemeType.gamified;
-    final isMinimal = style.type == DashboardThemeType.minimal;
-    final isCalm = style.type == DashboardThemeType.calm;
+    final initial = base.apply(
+      bodyColor: style.textPrimary,
+      displayColor: style.textPrimary,
+    );
+    final regular = fontWeight.weight;
+    final emphasis =
+        regular.index < FontWeight.w500.index ? FontWeight.w500 : regular;
 
-    TextStyle? themed(TextStyle? source,
-        {FontWeight? weight, double letterSpacing = 0}) {
-      if (source == null) return null;
-      return source.copyWith(
-        color: style.textPrimary,
-        fontSize: source.fontSize == null ? null : source.fontSize! * scale,
-        fontWeight: weight ?? selectedWeight,
-        letterSpacing: letterSpacing,
-      );
-    }
-
-    return base
-        .apply(
-          bodyColor: style.textPrimary,
-          displayColor: style.textPrimary,
-        )
-        .copyWith(
-          displayLarge: themed(base.displayLarge,
-              weight: isGamified
-                  ? FontWeight.w900
-                  : _strongerWeight(selectedWeight, 2)),
-          displayMedium: themed(base.displayMedium,
-              weight: isGamified
-                  ? FontWeight.w900
-                  : _strongerWeight(selectedWeight, 2)),
-          headlineSmall: themed(
-            base.headlineSmall,
-            weight: isGamified
-                ? FontWeight.w900
-                : _strongerWeight(selectedWeight, 2),
-            letterSpacing: isGamified
-                ? 0.8
-                : isMinimal
-                    ? 1.2
-                    : 0,
-          ),
-          titleLarge: themed(
-            base.titleLarge,
-            weight: _strongerWeight(selectedWeight, 3),
-            letterSpacing: isCalm
-                ? 0.4
-                : isMinimal
-                    ? 1.0
-                    : 0,
-          ),
-          titleMedium: themed(
-            base.titleMedium,
-            weight: isGamified
-                ? FontWeight.w900
-                : _strongerWeight(selectedWeight, 1),
-            letterSpacing: isMinimal ? 0.8 : 0,
-          ),
-          bodyLarge: themed(base.bodyLarge),
-          bodyMedium: themed(base.bodyMedium,
-              weight: isGamified ? FontWeight.w600 : selectedWeight),
-          bodySmall: themed(base.bodySmall, weight: selectedWeight)
-              ?.copyWith(color: style.textMuted),
-          labelLarge: themed(
-            base.labelLarge,
-            weight: _strongerWeight(selectedWeight, 2),
-            letterSpacing: isMinimal ? 0.7 : 0,
-          ),
-          labelMedium: themed(base.labelMedium, weight: selectedWeight),
-          labelSmall: themed(base.labelSmall, weight: selectedWeight)
-              ?.copyWith(color: style.textMuted),
+    TextStyle? role(TextStyle? source, FontWeight weight, {Color? color}) =>
+        source?.copyWith(
+          color: color,
+          fontWeight: weight,
+          letterSpacing: 0,
+          fontFeatures: const [FontFeature.tabularFigures()],
         );
+
+    return initial.copyWith(
+      displayLarge: role(initial.displayLarge, emphasis),
+      displayMedium: role(initial.displayMedium, emphasis),
+      displaySmall: role(initial.displaySmall, emphasis),
+      headlineLarge: role(initial.headlineLarge, emphasis),
+      headlineMedium: role(initial.headlineMedium, emphasis),
+      headlineSmall: role(initial.headlineSmall, emphasis),
+      titleLarge: role(initial.titleLarge, emphasis),
+      titleMedium: role(initial.titleMedium, emphasis),
+      titleSmall: role(initial.titleSmall, emphasis),
+      bodyLarge: role(initial.bodyLarge, regular),
+      bodyMedium: role(initial.bodyMedium, regular),
+      bodySmall: role(initial.bodySmall, regular, color: style.textMuted),
+      labelLarge: role(initial.labelLarge, emphasis),
+      labelMedium: role(initial.labelMedium, regular),
+      labelSmall: role(initial.labelSmall, regular, color: style.textMuted),
+    );
   }
 
   @override
@@ -180,11 +135,18 @@ class MyApp extends StatelessWidget {
         final appTextTheme = _textThemeFor(
           dashboardStyle,
           fontFamily: hiveService.getAppFontFamily(),
-          fontScale: hiveService.getAppFontScale(),
           fontWeight: hiveService.getAppFontWeight(),
         );
         final dashboardTheme =
             AppThemeColors.fromDashboardStyle(dashboardStyle);
+        final border = dashboardStyle.textPrimary.withValues(alpha: 0.12);
+        final primary = dashboardStyle.primary;
+        final onPrimary =
+            primary.computeLuminance() >= 0.179 ? Colors.black : Colors.white;
+        final controlShape = RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+        );
+        const controlSize = Size(48, 48);
         return MaterialApp(
           title: 'Momentum',
           debugShowCheckedModeBanner: false,
@@ -197,25 +159,43 @@ class MyApp extends StatelessWidget {
             useMaterial3: true,
             visualDensity: VisualDensity.standard,
             materialTapTargetSize: MaterialTapTargetSize.padded,
-            inputDecorationTheme: const InputDecorationTheme(
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.all(16)),
+            inputDecorationTheme: InputDecorationTheme(
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              contentPadding: const EdgeInsets.all(16),
+            ),
             filledButtonTheme: FilledButtonThemeData(
-                style: FilledButton.styleFrom(minimumSize: const Size(48, 48))),
+              style: FilledButton.styleFrom(
+                backgroundColor: primary,
+                foregroundColor: onPrimary,
+                minimumSize: controlSize,
+                shape: controlShape,
+              ),
+            ),
             outlinedButtonTheme: OutlinedButtonThemeData(
-                style:
-                    OutlinedButton.styleFrom(minimumSize: const Size(48, 48))),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: dashboardStyle.textPrimary,
+                minimumSize: controlSize,
+                shape: controlShape,
+              ),
+            ),
+            textButtonTheme: TextButtonThemeData(
+              style: TextButton.styleFrom(shape: controlShape),
+            ),
             brightness:
                 dashboardStyle.dark ? Brightness.dark : Brightness.light,
             colorScheme: ColorScheme.fromSeed(
               seedColor: dashboardStyle.primary,
-              primary: dashboardStyle.primary,
+              primary: primary,
               secondary: dashboardStyle.secondary,
               surface: dashboardStyle.surface,
-              onPrimary: dashboardTheme.inverseText,
+              onPrimary: onPrimary,
               onSecondary: AppThemeColors.readableTextOn(
                   dashboardStyle.secondary, dashboardStyle),
               onSurface: dashboardStyle.textPrimary,
+              onSurfaceVariant: dashboardStyle.textMuted,
+              outlineVariant: border,
               brightness:
                   dashboardStyle.dark ? Brightness.dark : Brightness.light,
             ),
@@ -226,11 +206,27 @@ class MyApp extends StatelessWidget {
                 displayColor: dashboardTheme.inverseText),
             extensions: [dashboardTheme],
             appBarTheme: AppBarTheme(
-              backgroundColor: dashboardStyle.primary,
-              foregroundColor: dashboardStyle.primary.computeLuminance() > 0.179
-                  ? Colors.black
-                  : Colors.white,
-              elevation: dashboardStyle.dark ? 0 : 2,
+              backgroundColor: dashboardStyle.background,
+              foregroundColor: dashboardStyle.textPrimary,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+              titleTextStyle: appTextTheme.titleLarge,
+              iconTheme: IconThemeData(
+                color: dashboardStyle.textMuted,
+                size: 20,
+              ),
+            ),
+            navigationBarTheme: NavigationBarThemeData(
+              indicatorShape: controlShape,
+            ),
+            navigationRailTheme: NavigationRailThemeData(
+              indicatorShape: controlShape,
+            ),
+            dividerTheme: DividerThemeData(
+              color: border,
+              space: 1,
+              thickness: 1,
             ),
             bottomNavigationBarTheme: BottomNavigationBarThemeData(
               backgroundColor: dashboardStyle.surface,
@@ -239,7 +235,17 @@ class MyApp extends StatelessWidget {
             ),
             cardTheme: CardThemeData(
               color: dashboardStyle.surface,
-              surfaceTintColor: dashboardStyle.elevatedSurface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                side: BorderSide(color: border),
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            dialogTheme: DialogThemeData(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
             ),
             progressIndicatorTheme: ProgressIndicatorThemeData(
               color: dashboardStyle.primary,
@@ -247,8 +253,12 @@ class MyApp extends StatelessWidget {
               circularTrackColor: dashboardStyle.elevatedSurface,
             ),
             floatingActionButtonTheme: FloatingActionButtonThemeData(
-              backgroundColor: dashboardStyle.primary,
-              foregroundColor: dashboardTheme.inverseText,
+              backgroundColor: primary,
+              foregroundColor: onPrimary,
+              elevation: 0,
+              focusElevation: 0,
+              hoverElevation: 0,
+              shape: controlShape,
             ),
             chipTheme: ChipThemeData(
               selectedColor: dashboardStyle.primary.withOpacity(0.18),
@@ -257,12 +267,15 @@ class MyApp extends StatelessWidget {
                   ?.copyWith(color: dashboardStyle.textPrimary),
               secondaryLabelStyle: appTextTheme.labelLarge
                   ?.copyWith(color: dashboardStyle.textPrimary),
-              side: BorderSide(color: dashboardStyle.primary.withOpacity(0.18)),
+              side: BorderSide(color: border),
+              shape: controlShape,
             ),
             elevatedButtonTheme: ElevatedButtonThemeData(
               style: ElevatedButton.styleFrom(
                 backgroundColor: dashboardTheme.filledButton,
-                foregroundColor: dashboardTheme.buttonText,
+                foregroundColor: onPrimary,
+                elevation: 0,
+                shape: controlShape,
               ),
             ),
           ),

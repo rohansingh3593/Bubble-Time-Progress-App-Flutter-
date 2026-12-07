@@ -31,11 +31,11 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: style.background,
-      appBar: AppBar(title: const Text('Motivation Motto Dashboard')),
+      appBar: AppBar(title: const Text('Motivation')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showMottoEditor(),
         icon: const Icon(Icons.add),
-        label: const Text('Add Motivation Motto'),
+        label: const Text('Add quote'),
       ),
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
@@ -48,8 +48,8 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
               _heroCard(featured),
               const SizedBox(height: 12),
               ExpansionTile(title: const Text('Reminder settings'), children: [_settingsCard()]),
-              const SizedBox(height: 14),
-              Text('Quote Cards', style: TextStyle(color: style.textPrimary, fontSize: 20, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 16),
+              Text('Saved quotes', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
               if (mottos.isEmpty)
                 _emptyCard()
@@ -62,18 +62,20 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
     );
   }
 
-  Widget _heroCard(MotivationMotto? motto) => Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(color: style.primary.withOpacity(0.14), borderRadius: BorderRadius.circular(22), border: Border.all(color: style.primary.withOpacity(0.24))),
-        child: motto == null
-            ? Text('Add your first motivation motto to pin it here.', style: TextStyle(color: style.textPrimary, fontSize: 22, fontWeight: FontWeight.w900, height: 1.2))
+  Widget _heroCard(MotivationMotto? motto) => Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: motto == null
+            ? Text('No featured quote', style: Theme.of(context).textTheme.titleMedium)
             : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Today’s Motto:', style: TextStyle(color: style.textMuted, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 10),
+                Text('Today’s quote', style: Theme.of(context).textTheme.bodySmall),
+                const SizedBox(height: 8),
                 _premiumQuoteBlock(motto),
                 const SizedBox(height: 8),
                 Text(toTitleCaseMetadata([motto.category, motto.enabled ? 'Active' : 'Disabled']), style: TextStyle(color: style.textMuted, fontSize: 12, fontWeight: FontWeight.w500)),
               ]),
+        ),
       );
 
   Widget _settingsCard() {
@@ -83,12 +85,11 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Reminder Settings', style: TextStyle(color: style.textPrimary, fontSize: 18, fontWeight: FontWeight.w900)),
           SwitchListTile(
             value: settings.popupEnabled,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Popup Reminder'),
-            subtitle: const Text('Show motivation popups while using the app.'),
+            title: const Text('Quote reminders'),
+            subtitle: const Text('Show quotes while using the app'),
             onChanged: (value) => widget.hiveService.saveMottoReminderSettings(MottoReminderSettings(popupEnabled: value, frequencyMinutes: settings.frequencyMinutes, activeOnly: settings.activeOnly)),
           ),
           DropdownButtonFormField<int>(
@@ -110,7 +111,7 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
     );
   }
 
-  Widget _emptyCard() => Card(child: Padding(padding: const EdgeInsets.all(18), child: Text('No mottos yet. Tap + Add Motivation Motto to save personal quotes offline.', style: TextStyle(color: style.textMuted, fontSize: 12, fontWeight: FontWeight.w500))));
+  Widget _emptyCard() => Card(child: Padding(padding: const EdgeInsets.all(16), child: Text('No saved quotes', style: Theme.of(context).textTheme.bodyMedium)));
 
   Widget _mottoCard(MotivationMotto motto) => Card(
         margin: const EdgeInsets.only(bottom: 10),
@@ -138,9 +139,9 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
   Widget _premiumQuoteBlock(MotivationMotto motto, {double quoteFontSize = 18}) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(motto.quote, style: TextStyle(color: style.textPrimary, fontSize: quoteFontSize, fontWeight: FontWeight.w700, height: 1.18)),
+          Text(motto.quote, style: TextStyle(color: style.textPrimary, fontSize: quoteFontSize, fontWeight: FontWeight.w500, height: 1.35)),
           if (motto.author.trim().isNotEmpty)
-            Text('— ${toTitleCase(motto.author.trim())}', style: TextStyle(color: style.textMuted, fontStyle: FontStyle.italic, fontWeight: FontWeight.w700)),
+            Text(toTitleCase(motto.author.trim()), style: Theme.of(context).textTheme.bodySmall),
         ],
       );
 

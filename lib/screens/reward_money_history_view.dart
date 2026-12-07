@@ -321,18 +321,14 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       width: 156,
-      padding: EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withOpacity(0.9),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-            color: Theme.of(context).colorScheme.primary.withOpacity(0.14)),
-        boxShadow: [
-          BoxShadow(
-              color: Color(0x11000000), blurRadius: 12, offset: Offset(0, 6))
-        ],
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -342,7 +338,7 @@ class _SummaryCard extends StatelessWidget {
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
                   color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          SizedBox(height: 6),
+          const SizedBox(height: 4),
           Text(value,
               style: TextStyle(
                   fontSize: 18,

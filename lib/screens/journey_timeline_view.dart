@@ -17,7 +17,7 @@ class JourneyTimelineView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Journey Timeline')),
+      appBar: AppBar(title: const Text('Journey')),
       body: ValueListenableBuilder(
         valueListenable: hiveService.getBoxListenable(),
         builder: (context, box, _) {
@@ -58,7 +58,7 @@ class JourneyTimelineView extends StatelessWidget {
             children: [
               Text('Your activity and reflections',
                   style: Theme.of(context).textTheme.titleMedium),
-              SizedBox(height: 14),
+              const SizedBox(height: 12),
               Align(
                 alignment: Alignment.centerLeft,
                 child: FilledButton.icon(
@@ -70,11 +70,11 @@ class JourneyTimelineView extends StatelessWidget {
                         .expand((tasks) => tasks)
                         .toList(),
                   ),
-                  icon: const Icon(Icons.add_photo_alternate),
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
                   label: const Text('Log journey'),
                 ),
               ),
-              SizedBox(height: 14),
+              const SizedBox(height: 16),
               if (dailyJourneys.isEmpty)
                 _EmptyJourneyState()
               else
@@ -213,23 +213,16 @@ class _DailyJourneyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = journey.accentColor;
+    final scheme = Theme.of(context).colorScheme;
     final journal = journey.journalEntry;
 
     return Container(
-      margin: EdgeInsets.only(bottom: 14),
-      padding: EdgeInsets.all(14),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: accent.withOpacity(0.09),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: accent.withOpacity(0.24)),
-        boxShadow: [
-          BoxShadow(
-            color: accent.withOpacity(0.06),
-            blurRadius: 12,
-            offset: Offset(0, 6),
-          ),
-        ],
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -237,15 +230,14 @@ class _DailyJourneyCard extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 46,
-                height: 46,
+                width: 8,
+                height: 8,
                 decoration: BoxDecoration(
-                  color: accent.withOpacity(0.18),
-                  borderRadius: BorderRadius.circular(16),
+                  color: journey.accentColor,
+                  shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.timeline, color: accent),
               ),
-              SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

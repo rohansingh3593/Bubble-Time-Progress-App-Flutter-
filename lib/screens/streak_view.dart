@@ -249,34 +249,14 @@ class _InstructionDateBubble extends StatelessWidget {
         ? instruction.options
             .indexWhere((option) => option.id == entry!.optionId)
         : -1;
-    final repeatedMisses = instruction.history
-        .where((item) => item.missed && !item.date.isAfter(date))
-        .length;
-    final emoji = isFuture
-        ? '➖'
-        : (entry?.hasLevel == true || entry?.hasOption == true)
-            ? (entry?.hasOption == true
-                ? (optionIndex >= 2
-                    ? '🤩'
-                    : optionIndex == 1
-                        ? '😊'
-                        : '🙂')
-                : (levelIndex >= 2
-                    ? '🤩'
-                    : levelIndex == 1
-                        ? '😊'
-                        : '🙂'))
-            : entry?.followed == true
-                ? '🙂'
-                : entry?.missed == true
-                    ? (repeatedMisses >= 5
-                        ? '—'
-                        : repeatedMisses >= 3
-                            ? '—'
-                            : repeatedMisses >= 2
-                                ? '—'
-                                : '—')
-                    : '➖';
+    final selectionIndex = entry?.hasOption == true ? optionIndex : levelIndex;
+    final statusIcon = isFuture
+        ? Icons.remove
+        : entry?.followed == true
+            ? Icons.check
+            : entry?.missed == true
+                ? Icons.close
+                : Icons.remove;
     final theme = context.dashboardTheme;
     final color = entry?.followed == true
         ? theme.success
@@ -285,25 +265,24 @@ class _InstructionDateBubble extends StatelessWidget {
             : theme.muted;
     final label = (entry?.hasLevel == true || entry?.hasOption == true)
         ? entry!.selectionSummary
-        : entry?.status ?? 'Future / Pending';
+        : entry?.status ?? (isFuture ? 'Upcoming' : 'Pending');
     return Tooltip(
       message: '${date.day}/${date.month}/${date.year} • $label',
       child: Container(
         width: 28,
         height: 28,
-        margin: EdgeInsets.only(right: 6),
+        margin: const EdgeInsets.only(right: 4),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: color.withOpacity(0.16),
-          border: Border.all(color: color.withOpacity(0.55), width: 1.2),
-          boxShadow: [
-            BoxShadow(
-                color: color.withOpacity(0.12),
-                blurRadius: 8,
-                offset: Offset(0, 3))
-          ],
+          color: color.withValues(alpha: 0.12),
+          border: Border.all(color: color.withValues(alpha: 0.36)),
         ),
-        child: Center(child: Text(emoji, style: TextStyle(fontSize: 14))),
+        child: Center(
+          child: selectionIndex >= 0 && !isFuture
+              ? Text('${selectionIndex + 1}',
+                  style: Theme.of(context).textTheme.labelMedium)
+              : Icon(statusIcon, size: 16, color: color),
+        ),
       ),
     );
   }
@@ -664,29 +643,16 @@ class _HeroStreakCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gradientColors = style.heroGradient.isNotEmpty
-        ? style.heroGradient
-        : [style.primary, style.secondary, style.accent];
-    final contentColor =
-        AppThemeColors.readableTextOn(gradientColors.first, style);
+    final scheme = Theme.of(context).colorScheme;
+    final contentColor = scheme.onSurface;
 
     return Container(
       width: double.infinity,
       padding: EdgeInsets.all(20),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: gradientColors,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: style.primary.withOpacity(0.24),
-            blurRadius: 24,
-            offset: Offset(0, 12),
-          ),
-        ],
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -699,6 +665,7 @@ class _HeroStreakCard extends StatelessWidget {
                   accentColor: style.accent,
                   badge: profile.currentRank.emoji,
                   radius: 31,
+                  showGlow: false,
                   onTap: onProfileTap),
               SizedBox(width: 12),
               Expanded(
@@ -726,11 +693,11 @@ class _HeroStreakCard extends StatelessWidget {
                       ],
                     ),
                     Text(
-                        'Rank: ${profile.currentRank.name} ${profile.currentRank.emoji}',
+                        'Rank ${profile.currentRank.name}',
                         style: TextStyle(
                             color: contentColor, fontWeight: FontWeight.w700)),
                     Text(
-                        'Level: ${profile.level}  •  Current Streak: ${profile.activeStreak} Days',
+                        'Level ${profile.level} · ${profile.activeStreak} day streak',
                         style: TextStyle(
                             color: contentColor.withOpacity(0.86),
                             fontWeight: FontWeight.w600)),
@@ -775,11 +742,11 @@ class _HeroStreakCard extends StatelessWidget {
           ),
           SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
               value: profile.levelProgress.clamp(0.0, 1.0).toDouble(),
-              minHeight: 10,
-              color: contentColor,
+              minHeight: 4,
+              color: scheme.primary,
               backgroundColor: contentColor.withOpacity(0.25),
             ),
           ),
@@ -1373,7 +1340,7 @@ class _RecurringTaskListView extends StatelessWidget {
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           SizedBox(height: 6),
           Text(
-            'A living emoji habit map. Completed days use the selected task color, missed days stay red, and future/unset days stay neutral.',
+            'Completed days use the habit color. Missed days are red and upcoming days are neutral.',
             style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontWeight: FontWeight.w600),
@@ -1662,7 +1629,6 @@ class _DailyStreakBoardState extends State<_DailyStreakBoard> {
                         .map((entry) => _StreakBoardActivityRow(
                               hiveService: widget.hiveService,
                               habit: entry.value,
-                              rowIndex: entry.key,
                               dates: widget.dates,
                               today: widget.today,
                               layout: layout,
@@ -1798,6 +1764,7 @@ class _StreakBoardDateHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Row(
       children: dates.map((date) {
         final isToday = _isSameDate(date, today);
@@ -1807,21 +1774,8 @@ class _StreakBoardDateHeader extends StatelessWidget {
           margin: EdgeInsets.symmetric(horizontal: layout.cellSpacing),
           padding: EdgeInsets.symmetric(vertical: layout.cellSpacing),
           decoration: BoxDecoration(
-            color: isToday
-                ? AppColors.accent.withOpacity(0.14)
-                : Colors.transparent,
             borderRadius: BorderRadius.circular(layout.radius),
-            border: Border.all(
-                color: isToday ? AppColors.accent : Colors.transparent,
-                width: 1.4),
-            boxShadow: isToday
-                ? [
-                    BoxShadow(
-                        color: AppColors.accent.withOpacity(0.24),
-                        blurRadius: 14,
-                        spreadRadius: 1)
-                  ]
-                : null,
+            border: isToday ? Border.all(color: scheme.primary, width: 2) : null,
           ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
@@ -1832,13 +1786,13 @@ class _StreakBoardDateHeader extends StatelessWidget {
                 Text(_weekdayLabel(date),
                     style: TextStyle(
                         fontSize: layout.dateFontSize,
-                        color: isToday ? AppColors.accent : Colors.black54,
+                        color: scheme.onSurfaceVariant,
                         fontWeight: FontWeight.w800)),
                 SizedBox(height: layout.cellSpacing / 2),
                 Text('${date.day}',
                     style: TextStyle(
                         fontSize: layout.dayFontSize,
-                        color: isToday ? AppColors.accent : Colors.black87,
+                        color: scheme.onSurface,
                         fontWeight: FontWeight.w600)),
               ],
             ),
@@ -1878,12 +1832,6 @@ class _StreakBoardTaskNameCell extends StatelessWidget {
           color: taskColor.withOpacity(0.10),
           borderRadius: BorderRadius.circular(layout.radius + 6),
           border: Border.all(color: taskColor.withOpacity(0.18)),
-          boxShadow: [
-            BoxShadow(
-                color: taskColor.withOpacity(0.08),
-                blurRadius: 10,
-                offset: Offset(0, 4))
-          ],
         ),
         child: Row(
           children: [
@@ -1928,7 +1876,6 @@ class _StreakBoardTaskNameCell extends StatelessWidget {
 class _StreakBoardActivityRow extends StatelessWidget {
   final HiveService hiveService;
   final _HabitTracker habit;
-  final int rowIndex;
   final List<DateTime> dates;
   final DateTime today;
   final _StreakBoardLayout layout;
@@ -1936,7 +1883,6 @@ class _StreakBoardActivityRow extends StatelessWidget {
   _StreakBoardActivityRow(
       {required this.hiveService,
       required this.habit,
-      required this.rowIndex,
       required this.dates,
       required this.today,
       required this.layout});
@@ -1945,68 +1891,37 @@ class _StreakBoardActivityRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final taskColor =
         _themeDerivedTaskColor(hiveService, habit.template.colorValue);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: 1.0),
-      duration: Duration(milliseconds: 420 + (rowIndex * 55)),
-      curve: Curves.easeOutCubic,
-      builder: (context, progress, child) => Opacity(
-        opacity: progress,
-        child: Transform.translate(
-            offset: Offset(0, 10 * (1 - progress)), child: child),
-      ),
-      child: SizedBox(
-        height: layout.rowHeight + layout.rowSpacing,
-        child: Row(
-          children: dates.map((date) {
-            final status = _boardStatusFor(habit, date, today);
-            final blockColor =
-                _habitActivityBlockColor(habit, date, status, taskColor);
-            final emoji =
-                _habitMoodEmojiForDate(hiveService, habit, date, today, status);
-            final isToday = _isSameDate(date, today);
-            return Tooltip(
-              message:
-                  '${habit.title} • ${_formatBoardDate(date)} • ${_statusLabel(status)} • $emoji',
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0.86, end: 1.0),
-                duration:
-                    Duration(milliseconds: 220 + (dates.indexOf(date) * 12)),
-                curve: Curves.easeOutBack,
-                builder: (context, scale, child) => Transform.scale(
-                    scale: isToday ? scale * 1.04 : scale, child: child),
-                child: Container(
-                  width: layout.blockSize,
-                  height: layout.blockSize,
-                  margin: EdgeInsets.symmetric(horizontal: layout.cellSpacing),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: blockColor,
-                    borderRadius: BorderRadius.circular(layout.radius + 4),
-                    border: Border.all(
-                        color: isToday
-                            ? Color(0xFFFFA726)
-                            : Colors.white.withOpacity(0.16),
-                        width: isToday ? 2.4 : 1),
-                    boxShadow: [
-                      if (isToday)
-                        BoxShadow(
-                            color: Color(0xFF8E24AA).withOpacity(0.36),
-                            blurRadius: 16,
-                            spreadRadius: 1),
-                      if (status == _HabitDayStatus.completed)
-                        BoxShadow(
-                            color: blockColor.withOpacity(0.22),
-                            blurRadius: 8,
-                            offset: Offset(0, 3)),
-                    ],
-                  ),
-                  child: Text(emoji,
-                      style: TextStyle(fontSize: layout.iconSize + 2)),
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: layout.rowHeight + layout.rowSpacing,
+      child: Row(
+        children: dates.map((date) {
+          final status = _boardStatusFor(habit, date, today);
+          final blockColor =
+              _habitActivityBlockColor(habit, date, status, taskColor);
+          final mood =
+              _habitMoodEmojiForDate(hiveService, habit, date, today, status);
+          final isToday = _isSameDate(date, today);
+          return Tooltip(
+            message:
+                '${habit.title} ? ${_formatBoardDate(date)} ? ${_statusLabel(status)} ? $mood',
+            child: Container(
+              width: layout.blockSize,
+              height: layout.blockSize,
+              margin: EdgeInsets.symmetric(horizontal: layout.cellSpacing),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: blockColor,
+                borderRadius: BorderRadius.circular(layout.radius + 4),
+                border: Border.all(
+                  color: isToday ? scheme.primary : scheme.outlineVariant,
+                  width: isToday ? 2 : 1,
                 ),
               ),
-            );
-          }).toList(),
-        ),
+              child: Text(mood, style: TextStyle(fontSize: layout.iconSize + 2)),
+            ),
+          );
+        }).toList(),
       ),
     );
   }
@@ -2433,32 +2348,13 @@ class _HabitActivityGrid extends StatelessWidget {
                 _habitActivityBlockColor(habit, date, status, taskColor);
             return Tooltip(
               message: '${date.month}/${date.day}: ${_statusLabel(status)}',
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0.85, end: 1.0),
-                duration: Duration(milliseconds: 250 + (index * 14)),
-                curve: Curves.easeOutCubic,
-                builder: (context, value, child) => Transform.scale(
-                  scale: isToday ? value * 1.03 : value,
-                  child: child,
-                ),
-                child: AnimatedContainer(
-                  duration: Duration(milliseconds: 350),
-                  curve: Curves.easeOut,
-                  decoration: BoxDecoration(
-                    color: blockColor,
-                    borderRadius: BorderRadius.circular(5),
-                    boxShadow: isToday
-                        ? [
-                            BoxShadow(
-                              color: taskColor.withOpacity(0.30),
-                              blurRadius: 8,
-                              spreadRadius: 1,
-                            ),
-                          ]
-                        : null,
-                    border:
-                        isToday ? Border.all(color: taskColor, width: 2) : null,
-                  ),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: blockColor,
+                  borderRadius: BorderRadius.circular(4),
+                  border: isToday
+                      ? Border.all(color: Theme.of(context).colorScheme.primary, width: 2)
+                      : null,
                 ),
               ),
             );
@@ -4533,13 +4429,6 @@ BoxDecoration _softTaskDecoration(Color taskColor,
     color: fill,
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(color: borderColor),
-    boxShadow: [
-      BoxShadow(
-        color: theme?.shadow ?? taskColor.withOpacity(0.06),
-        blurRadius: 12,
-        offset: Offset(0, 6),
-      ),
-    ],
   );
 }
 
@@ -4565,16 +4454,11 @@ class _EmptyState extends StatelessWidget {
 }
 
 BoxDecoration _panelDecoration(BuildContext context) {
+  final scheme = Theme.of(context).colorScheme;
   return BoxDecoration(
-    color: Theme.of(context).colorScheme.surface,
-    borderRadius: BorderRadius.circular(24),
-    boxShadow: [
-      BoxShadow(
-        color: Colors.black.withOpacity(0.05),
-        blurRadius: 18,
-        offset: Offset(0, 8),
-      ),
-    ],
+    color: scheme.surface,
+    borderRadius: BorderRadius.circular(16),
+    border: Border.all(color: scheme.outlineVariant),
   );
 }
 

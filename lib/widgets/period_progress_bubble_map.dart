@@ -5,6 +5,40 @@ import 'package:flutter/material.dart';
 
 import '../constants/dashboard_themes.dart';
 
+class CalendarPeriodChip extends StatelessWidget {
+  const CalendarPeriodChip({
+    super.key,
+    required this.label,
+    required this.minWidth,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final double minWidth;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: minWidth),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        showCheckmark: false,
+        selectedColor: scheme.primary,
+        backgroundColor: scheme.surface,
+        labelStyle: TextStyle(
+          color: selected ? scheme.onPrimary : scheme.onSurface,
+        ),
+        onSelected: (_) => onTap(),
+      ),
+    );
+  }
+}
+
 class PeriodProgressBubbleMap extends StatelessWidget {
   final DashboardThemeStyle theme;
   final String title;

@@ -124,11 +124,11 @@ void main() {
     expect(find.textContaining('Due date:'), findsOneWidget);
     expect(find.text('Add time (optional)'), findsOneWidget);
     expect(find.text('Repeat and more options'), findsOneWidget);
-    expect(find.text('Repeat Task'), findsNothing);
+    expect(find.text('Repeat task'), findsNothing);
 
     await tester.tap(find.text('Repeat and more options'));
     await tester.pumpAndSettle();
-    expect(find.text('Repeat Task'), findsOneWidget);
+    expect(find.text('Repeat task'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Cancel').last);
     await tester.pumpAndSettle();
@@ -296,7 +296,7 @@ void main() {
     await tester
         .pumpWidget(MaterialApp(home: LogEarnView(hiveService: service)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Select All'));
+    await tester.tap(find.text('Select all'));
     await tester.pumpAndSettle();
     expect(
         service.getTasksForDate(date).firstWhere((t) => t.id == task.id).done,

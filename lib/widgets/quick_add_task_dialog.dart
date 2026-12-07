@@ -312,7 +312,7 @@ Future<Task?> showTaskFormDialog(
                             controller: descriptionController,
                             enabled: !saving,
                             decoration: InputDecoration(
-                                labelText: 'Description (Optional)',
+                                labelText: 'Description (optional)',
                                 border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(14)),
                                 filled: true,
@@ -324,8 +324,7 @@ Future<Task?> showTaskFormDialog(
                           const SizedBox(height: 12),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text('Repeat Task'),
-                            subtitle: Text(repeatTask ? 'ON' : 'OFF'),
+                            title: const Text('Repeat task'),
                             value: repeatTask,
                             onChanged: (value) {
                               setDialogState(() {
@@ -339,19 +338,11 @@ Future<Task?> showTaskFormDialog(
                             },
                           ),
                           if (repeatTask)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(color: Colors.black12)),
+                            _TaskFormSection(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text('Repeat Frequency',
+                                  const Text('Repeat frequency',
                                       style: TextStyle(
                                           fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 4),
@@ -383,7 +374,7 @@ Future<Task?> showTaskFormDialog(
                                         () => routineEnabled = value),
                                   ),
                                   const SizedBox(height: 8),
-                                  const Text('Task Color',
+                                  const Text('Task color',
                                       style: TextStyle(
                                           fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 8),
@@ -411,7 +402,7 @@ Future<Task?> showTaskFormDialog(
                                     isExpanded: true,
                                     value: selectedRoutineMinutes,
                                     decoration: InputDecoration(
-                                        labelText: 'Routine Time',
+                                        labelText: 'Routine duration',
                                         border: OutlineInputBorder(
                                             borderRadius:
                                                 BorderRadius.circular(12))),
@@ -428,13 +419,7 @@ Future<Task?> showTaskFormDialog(
                                     },
                                   ),
                                   const SizedBox(height: 12),
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border:
-                                            Border.all(color: Colors.black12)),
+                                  _TaskFormSection(
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
@@ -565,90 +550,18 @@ Future<Task?> showTaskFormDialog(
                             ),
                           if (hourSlot != null && !repeatTask)
                             const SizedBox(height: 12),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: Colors.black12)),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Urgent *',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.w600)),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                        child: RadioListTile<bool>(
-                                            value: true,
-                                            groupValue: selectedUrgent,
-                                            title: const Text('Yes'),
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            onChanged: (v) => setDialogState(
-                                                () => selectedUrgent =
-                                                    v ?? false))),
-                                    Expanded(
-                                        child: RadioListTile<bool>(
-                                            value: false,
-                                            groupValue: selectedUrgent,
-                                            title: const Text('No'),
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            onChanged: (v) => setDialogState(
-                                                () => selectedUrgent =
-                                                    v ?? false))),
-                                  ],
-                                ),
-                              ],
-                            ),
+                          _BooleanField(
+                            label: 'Urgent *',
+                            value: selectedUrgent,
+                            onChanged: (value) =>
+                                setDialogState(() => selectedUrgent = value),
                           ),
                           const SizedBox(height: 12),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: Colors.black12)),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Important *',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.w600)),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                        child: RadioListTile<bool>(
-                                            value: true,
-                                            groupValue: selectedImportant,
-                                            title: const Text('Yes'),
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            onChanged: (v) => setDialogState(
-                                                () => selectedImportant =
-                                                    v ?? false))),
-                                    Expanded(
-                                        child: RadioListTile<bool>(
-                                            value: false,
-                                            groupValue: selectedImportant,
-                                            title: const Text('No'),
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            onChanged: (v) => setDialogState(
-                                                () => selectedImportant =
-                                                    v ?? false))),
-                                  ],
-                                ),
-                              ],
-                            ),
+                          _BooleanField(
+                            label: 'Important *',
+                            value: selectedImportant,
+                            onChanged: (value) =>
+                                setDialogState(() => selectedImportant = value),
                           ),
                           const SizedBox(height: 12),
                           if (!repeatTask) ...[
@@ -757,7 +670,7 @@ Future<Task?> showTaskFormDialog(
                                               },
                                             ),
                                             const SizedBox(height: 8),
-                                            _PhaseBooleanPicker(
+                                            _BooleanField(
                                               label: 'Urgent *',
                                               value: phase.urgent,
                                               onChanged: (value) =>
@@ -765,7 +678,7 @@ Future<Task?> showTaskFormDialog(
                                                       phase.urgent = value),
                                             ),
                                             const SizedBox(height: 8),
-                                            _PhaseBooleanPicker(
+                                            _BooleanField(
                                               label: 'Important *',
                                               value: phase.important,
                                               onChanged: (value) =>
@@ -1353,14 +1266,7 @@ class _TaskInstructionSection extends StatelessWidget {
     final linked =
         draftInstructions ?? _linkedInstructionsForTask(hiveService, taskName);
     final isDraftMode = draftInstructions != null;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.black12),
-      ),
+    return _TaskFormSection(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2445,12 +2351,34 @@ Future<bool> showQuickAddTaskDialog(
   return false;
 }
 
-class _PhaseBooleanPicker extends StatelessWidget {
+class _TaskFormSection extends StatelessWidget {
+  const _TaskFormSection({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _BooleanField extends StatelessWidget {
   final String label;
   final bool value;
   final ValueChanged<bool> onChanged;
 
-  const _PhaseBooleanPicker({
+  const _BooleanField({
     required this.label,
     required this.value,
     required this.onChanged,
@@ -2458,14 +2386,7 @@ class _PhaseBooleanPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.black12),
-      ),
+    return _TaskFormSection(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

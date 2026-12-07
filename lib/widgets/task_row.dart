@@ -76,7 +76,7 @@ class _TaskRowState extends State<TaskRow> {
     ].join(' \u2022 ');
     return Card(
         margin: widget.compact
-            ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
+            ? const EdgeInsets.symmetric(horizontal: 4, vertical: 2)
             : null,
         color: overdue
             ? Color.alphaBlend(
@@ -109,7 +109,7 @@ class _TaskRowState extends State<TaskRow> {
                   onTap: _busy ? null : widget.onEdit,
                   child: Padding(
                       padding: EdgeInsets.symmetric(
-                          vertical: widget.compact ? 7 : 14),
+                          vertical: widget.compact ? 8 : 12),
                       child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -124,14 +124,16 @@ class _TaskRowState extends State<TaskRow> {
                               Row(
                                 children: [
                                   Icon(Icons.schedule,
-                                      size: 14,
-                                      color: theme.colorScheme.primary),
+                                      size: 16,
+                                      color:
+                                          theme.colorScheme.onSurfaceVariant),
                                   const SizedBox(width: 4),
                                   Text(time.format(context),
                                       style: theme.textTheme.bodySmall
                                           ?.copyWith(
-                                              color: theme.colorScheme.primary,
-                                              fontWeight: FontWeight.w700)),
+                                              color:
+                                                  theme.colorScheme.onSurface,
+                                              fontWeight: FontWeight.w500)),
                                   if (metadata.isNotEmpty) ...[
                                     const SizedBox(width: 8),
                                     Flexible(
