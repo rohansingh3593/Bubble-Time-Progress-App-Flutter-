@@ -176,8 +176,8 @@ secondary, accent, surface, text, and status colors. Nine palettes also define
 explicit dark-mode colors; the other three derive dark surfaces at runtime.
 See the [complete palette and hex-color reference](docs/THEME_PALETTES.md).
 
-The Today dashboard also displays the approved scenic wallpaper for the
-selected palette. The existing saved palette controls the image; see the
+The selected palette's scenic wallpaper is fixed behind the content across
+the app, including detail screens. See the
 [palette reference](docs/THEME_PALETTES.md) for the exact wallpaper mapping and
 the note about labels and color swatches present in the supplied images.
 
@@ -185,7 +185,8 @@ the note about labels and color swatches present in the supplied images.
 
 ## 🔄 Working Sync Starter
 
-This repository now includes a minimal FastAPI + MongoDB backend and a Flutter WebSocket client service for live task sync:
+This repository includes a FastAPI and MongoDB backend. Flutter writes tasks
+through the REST API and listens for changes over WebSocket.
 
 ```bash
 cd backend
@@ -211,8 +212,8 @@ On Windows/PowerShell, run the repository checks with:
 Working flow:
 
 ```text
-Windows Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Mobile Flutter
-Mobile Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Windows Flutter
+Flutter → Hive → REST API → FastAPI → MongoDB
+FastAPI → WebSocket notification → other Flutter clients refresh via REST
 ```
 
 ---
