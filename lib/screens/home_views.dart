@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 import '../services/hive_service.dart';
 import '../constants/dashboard_themes.dart';
@@ -23,6 +25,100 @@ import 'motivation_motto_dashboard_view.dart';
 import 'voice_tasks_screen.dart';
 
 const _todayTaskPreviewLimit = 3;
+const _todayMaxWidth = 840.0;
+
+ThemeData _planningTheme(BuildContext context) {
+  final theme = Theme.of(context);
+  final dark = theme.brightness == Brightness.dark;
+  final page = dark ? const Color(0xFF1A1B19) : const Color(0xFFF6F5F1);
+  final surface = dark ? const Color(0xFF222320) : const Color(0xFFFEFDF9);
+  final raised = dark ? const Color(0xFF2C2D29) : const Color(0xFFEDEBE5);
+  final ink = dark ? const Color(0xFFF2F0EA) : const Color(0xFF24241F);
+  final muted = dark ? const Color(0xFFB9B8AF) : const Color(0xFF605E54);
+  final hairline = ink.withValues(alpha: 0.10);
+  final primary = theme.colorScheme.primary;
+  final onPrimary =
+      primary.computeLuminance() > 0.179 ? Colors.black : Colors.white;
+  final buttonLabel =
+      theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w500);
+  final controlShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(8),
+  );
+
+  return theme.copyWith(
+    scaffoldBackgroundColor: page,
+    colorScheme: theme.colorScheme.copyWith(
+      surface: surface,
+      surfaceContainerLow: surface,
+      surfaceContainer: raised,
+      surfaceContainerHigh: raised,
+      surfaceContainerHighest: raised,
+      onSurface: ink,
+      onSurfaceVariant: muted,
+      onPrimary: onPrimary,
+      outline: muted,
+      outlineVariant: hairline,
+    ),
+    textTheme: theme.textTheme.apply(bodyColor: ink, displayColor: ink),
+    iconTheme: theme.iconTheme.copyWith(color: muted, size: 20),
+    dividerTheme: DividerThemeData(color: hairline, thickness: 1, space: 1),
+    appBarTheme: AppBarTheme(
+      backgroundColor: page,
+      foregroundColor: ink,
+      titleTextStyle: theme.textTheme.headlineSmall
+          ?.copyWith(color: ink, fontWeight: FontWeight.w500),
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      elevation: 0,
+      iconTheme: IconThemeData(color: muted, size: 20),
+      actionsIconTheme: IconThemeData(color: muted, size: 20),
+    ),
+    cardTheme: CardThemeData(
+      color: surface,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: hairline),
+        borderRadius: BorderRadius.circular(12),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        foregroundColor: onPrimary,
+        backgroundColor: primary,
+        minimumSize: const Size(48, 48),
+        shape: controlShape,
+        iconSize: 20,
+        textStyle: buttonLabel,
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: ink,
+        minimumSize: const Size(48, 48),
+        side: BorderSide(color: muted.withValues(alpha: 0.45)),
+        shape: controlShape,
+        iconSize: 20,
+        textStyle: buttonLabel,
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: ink,
+        shape: controlShape,
+        textStyle: buttonLabel,
+      ),
+    ),
+    chipTheme: theme.chipTheme.copyWith(
+      backgroundColor: surface,
+      selectedColor: primary,
+      checkmarkColor: onPrimary,
+      side: BorderSide(color: hairline),
+      shape: controlShape,
+    ),
+  );
+}
 
 void openPage(BuildContext context, Widget page) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
@@ -76,110 +172,162 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
       onSave: (updated) => widget.service.saveTaskChanges(task, updated));
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        extendBodyBehindAppBar: true,
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            title: const Text('Today'),
-            actions: [
-              IconButton(
-                  tooltip: 'Journal: write a reflection for this date',
-                  onPressed: () => openPage(
-                      context,
-                      JournalView(
-                          hiveService: widget.service, initialDate: _day)),
-                  icon: const Icon(Icons.edit_note)),
-              IconButton(
-                  tooltip: 'Voice tasks: add a task by speaking',
-                  onPressed: () => openPage(
-                      context, VoiceTasksScreen(hiveService: widget.service)),
-                  icon: const Icon(Icons.mic)),
-            ]),
-        body: ValueListenableBuilder(
-            valueListenable: widget.service.getBoxListenable(),
-            builder: (context, _, __) {
-              final tasks = widget.service
-                  .getMasterTaskOccurrencesForDate(_day)
-                  .where((t) =>
-                      t.status != 'Cancelled' &&
-                      (t.repeatTask || DateUtils.isSameDay(t.dueDate, _day)) &&
-                      (!t.repeatTask || t.routineEnabled))
-                  .toList()
-                ..sort((a, b) =>
-                    (widget.service.getTaskScheduledStartMinutes(a) ?? 1440)
-                        .compareTo(
-                            widget.service.getTaskScheduledStartMinutes(b) ??
-                                1440));
-              final overdue = widget.service
-                  .getAllTasksByDate()
-                  .values
-                  .expand((tasks) => tasks)
-                  .where((t) =>
-                      !t.repeatTask &&
-                      !taskCompleted(t) &&
-                      t.status != 'Cancelled' &&
-                      DateUtils.dateOnly(t.dueDate).isBefore(_day) &&
-                      !widget.service.isDailyJournalTask(t))
-                  .toList()
-                ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
-              final pending = tasks.where((t) => !taskCompleted(t)).toList();
-              final done = tasks.length - pending.length;
-              final motto = widget.service.getNextMotivationMotto();
-              final palette = widget.service.getDashboardPalette();
-              final style = DashboardThemeStyle.of(
-                  widget.service.getDashboardTheme(),
-                  palette: palette);
-              final contentTop =
-                  MediaQuery.viewPaddingOf(context).top + kToolbarHeight + 16;
-              return DashboardWallpaperBackground(
-                  palette: palette,
-                  style: style,
-                  child: ListView(
-                      padding: EdgeInsets.fromLTRB(16, contentTop, 16, 16),
-                      children: [
-                        Text(
-                            MaterialLocalizations.of(context)
-                                .formatFullDate(_day),
-                            style: Theme.of(context).textTheme.titleMedium),
-                        const SizedBox(height: 12),
-                        FilledButton.icon(
-                            onPressed: () => showQuickAddTaskDialog(
-                                context, _day, widget.service),
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add task')),
-                        const SizedBox(height: 20),
-                        Text(
-                            pending.isEmpty
-                                ? 'You have space for what matters'
-                                : 'Next up',
-                            style: Theme.of(context).textTheme.titleLarge),
-                        if (pending.isEmpty)
-                          Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              child: Text(tasks.isEmpty
-                                  ? 'Add your first task, or write a reflection.'
-                                  : 'Your planned tasks are complete. Review your day or plan tomorrow.')),
-                        for (final task in pending.take(_todayTaskPreviewLimit))
-                          TaskRow(
-                              key: ValueKey(task.id),
-                              task: task,
-                              date: _day,
-                              service: widget.service,
-                              compact: true,
-                              emphasizeSchedule: true,
-                              onEdit: () => _edit(task)),
-                        if (pending.length > _todayTaskPreviewLimit)
-                          ExpansionTile(
-                              tilePadding: EdgeInsets.zero,
-                              title: Text(
-                                  'Show ${pending.length - _todayTaskPreviewLimit} more tasks'),
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) {
+          final gutter = ((constraints.maxWidth - _todayMaxWidth) / 2)
+                  .clamp(0.0, double.infinity) +
+              16;
+          return Theme(
+              data: _planningTheme(context),
+              child: Scaffold(
+                appBar: AppBar(
+                    centerTitle: false,
+                    titleSpacing: gutter,
+                    actionsPadding: EdgeInsetsDirectional.only(end: gutter - 8),
+                    title: const Text('Today'),
+                    actions: [
+                      IconButton(
+                          tooltip: 'Journal: write a reflection for this date',
+                          onPressed: () => openPage(
+                              context,
+                              JournalView(
+                                  hiveService: widget.service,
+                                  initialDate: _day)),
+                          icon: const Icon(Icons.edit_note_outlined)),
+                      IconButton(
+                          tooltip: 'Voice tasks: add a task by speaking',
+                          onPressed: () => openPage(context,
+                              VoiceTasksScreen(hiveService: widget.service)),
+                          icon: const Icon(Icons.mic_none_outlined)),
+                    ]),
+                body: ValueListenableBuilder(
+                    valueListenable: widget.service.getBoxListenable(),
+                    builder: (context, _, __) {
+                      final tasks = widget.service
+                          .getMasterTaskOccurrencesForDate(_day)
+                          .where((t) =>
+                              t.status != 'Cancelled' &&
+                              (t.repeatTask ||
+                                  DateUtils.isSameDay(t.dueDate, _day)) &&
+                              (!t.repeatTask || t.routineEnabled))
+                          .toList()
+                        ..sort((a, b) =>
+                            (widget.service.getTaskScheduledStartMinutes(a) ??
+                                    1440)
+                                .compareTo(widget.service
+                                        .getTaskScheduledStartMinutes(b) ??
+                                    1440));
+                      final overdue = widget.service
+                          .getAllTasksByDate()
+                          .values
+                          .expand((tasks) => tasks)
+                          .where((t) =>
+                              !t.repeatTask &&
+                              !taskCompleted(t) &&
+                              t.status != 'Cancelled' &&
+                              DateUtils.dateOnly(t.dueDate).isBefore(_day) &&
+                              !widget.service.isDailyJournalTask(t))
+                          .toList()
+                        ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+                      final pending =
+                          tasks.where((t) => !taskCompleted(t)).toList();
+                      final done = tasks.length - pending.length;
+                      final motto = widget.service.getNextMotivationMotto();
+                      final palette = widget.service.getDashboardPalette();
+                      final style = DashboardThemeStyle.of(
+                          widget.service.getDashboardTheme(),
+                          palette: palette);
+                      final theme = Theme.of(context);
+                      return Align(
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints:
+                                const BoxConstraints(maxWidth: _todayMaxWidth),
+                            child: ListView(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                               children: [
+                                LayoutBuilder(builder: (context, constraints) {
+                                  final wide = constraints.maxWidth >= 600;
+                                  return Row(
+                                    crossAxisAlignment: wide
+                                        ? CrossAxisAlignment.center
+                                        : CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Semantics(
+                                              header: true,
+                                              child: Text(
+                                                MaterialLocalizations.of(
+                                                        context)
+                                                    .formatFullDate(_day),
+                                                style: (wide
+                                                        ? theme.textTheme
+                                                            .headlineMedium
+                                                        : theme.textTheme
+                                                            .headlineSmall)
+                                                    ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w500),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 12),
+                                            FilledButton.icon(
+                                              onPressed: () =>
+                                                  showQuickAddTaskDialog(
+                                                      context,
+                                                      _day,
+                                                      widget.service),
+                                              icon: const Icon(Icons.add),
+                                              label: const Text('Add task'),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (dashboardWallpaperAssets
+                                          .containsKey(palette)) ...[
+                                        SizedBox(width: wide ? 24 : 12),
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          child: SizedBox(
+                                            width: wide ? 256 : 64,
+                                            height: wide ? 112 : 64,
+                                            child: ExcludeSemantics(
+                                              child:
+                                                  DashboardWallpaperBackground(
+                                                palette: palette,
+                                                style: style,
+                                                child: const SizedBox.expand(),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  );
+                                }),
+                                const SizedBox(height: 16),
+                                const Divider(),
+                                const SizedBox(height: 12),
+                                Semantics(
+                                  header: true,
+                                  child: Text(
+                                    pending.isEmpty
+                                        ? (tasks.isEmpty
+                                            ? 'No tasks planned'
+                                            : 'All planned tasks complete')
+                                        : 'Next up',
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
                                 for (final task
-                                    in pending.skip(_todayTaskPreviewLimit))
+                                    in pending.take(_todayTaskPreviewLimit))
                                   TaskRow(
                                       key: ValueKey(task.id),
                                       task: task,
@@ -188,86 +336,126 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                                       compact: true,
                                       emphasizeSchedule: true,
                                       onEdit: () => _edit(task)),
-                              ]),
-                        if (overdue.isNotEmpty)
-                          ExpansionTile(
-                              title: Text('Overdue (${overdue.length})'),
-                              subtitle: const Text(
-                                  'Review, complete or move to another day'),
-                              children: [
-                                for (final task in overdue.take(5))
-                                  TaskRow(
-                                      key: ValueKey('overdue-${task.id}'),
-                                      task: task,
-                                      date: task.dueDate,
-                                      service: widget.service,
-                                      compact: true,
-                                      emphasizeSchedule: true,
-                                      onEdit: () => _edit(task)),
-                                TextButton(
-                                    onPressed: () => openPage(
-                                        context,
-                                        TaskScreen(
-                                            date: _day,
-                                            hiveService: widget.service,
-                                            initialFilter: 'Overdue')),
-                                    child:
-                                        const Text('View all overdue tasks')),
-                              ]),
-                        if (tasks.isNotEmpty)
-                          Card(
-                              child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                if (pending.length > _todayTaskPreviewLimit)
+                                  ExpansionTile(
+                                      tilePadding: EdgeInsets.zero,
+                                      title: Text(
+                                          'Show ${pending.length - _todayTaskPreviewLimit} more tasks'),
                                       children: [
-                                        Text(
-                                            '$done of ${tasks.length} tasks completed',
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleSmall
-                                                ?.copyWith(
-                                                    fontWeight:
-                                                        FontWeight.w700)),
-                                        const SizedBox(height: 8),
-                                        LinearProgressIndicator(
-                                            value: done / tasks.length,
-                                            semanticsLabel:
-                                                'Today task completion progress',
-                                            semanticsValue:
-                                                '${(done / tasks.length * 100).round()}'),
-                                      ]))),
-                        OutlinedButton.icon(
-                            onPressed: () => openPage(
-                                context,
-                                JournalView(
-                                    hiveService: widget.service,
-                                    initialDate: _day)),
-                            icon: const Icon(Icons.edit_note),
-                            label: const Text('Reflect on today')),
-                        if (motto != null)
-                          Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 20),
-                              child: Text(motto.quote,
-                                  style:
-                                      Theme.of(context).textTheme.bodyLarge)),
-                        const SizedBox(height: 20),
-                        if (done > 0)
-                          ExpansionTile(
-                              title: Text('Completed ($done)'),
-                              children: tasks
-                                  .where(taskCompleted)
-                                  .map((task) => TaskRow(
-                                      task: task,
-                                      date: _day,
-                                      service: widget.service,
-                                      compact: true,
-                                      emphasizeSchedule: true,
-                                      onEdit: () => _edit(task)))
-                                  .toList()),
-                      ]));
-            }),
+                                        for (final task in pending
+                                            .skip(_todayTaskPreviewLimit))
+                                          TaskRow(
+                                              key: ValueKey(task.id),
+                                              task: task,
+                                              date: _day,
+                                              service: widget.service,
+                                              compact: true,
+                                              emphasizeSchedule: true,
+                                              onEdit: () => _edit(task)),
+                                      ]),
+                                if (overdue.isNotEmpty)
+                                  ExpansionTile(
+                                      tilePadding: EdgeInsets.zero,
+                                      title:
+                                          Text('Overdue (${overdue.length})'),
+                                      subtitle: const Text(
+                                          'Review, complete or move to another day'),
+                                      children: [
+                                        for (final task in overdue.take(5))
+                                          TaskRow(
+                                              key: ValueKey(
+                                                  'overdue-${task.id}'),
+                                              task: task,
+                                              date: task.dueDate,
+                                              service: widget.service,
+                                              compact: true,
+                                              emphasizeSchedule: true,
+                                              onEdit: () => _edit(task)),
+                                        TextButton(
+                                            onPressed: () => openPage(
+                                                context,
+                                                TaskScreen(
+                                                    date: _day,
+                                                    hiveService: widget.service,
+                                                    initialFilter: 'Overdue')),
+                                            child: const Text(
+                                                'View all overdue tasks')),
+                                      ]),
+                                if (tasks.isNotEmpty)
+                                  Card(
+                                      margin: const EdgeInsets.only(bottom: 8),
+                                      child: Padding(
+                                          padding: const EdgeInsets.all(12),
+                                          child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                    '$done of ${tasks.length} tasks completed',
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .titleSmall
+                                                        ?.copyWith(
+                                                            fontWeight:
+                                                                FontWeight.w500,
+                                                            fontFeatures: const [
+                                                          FontFeature
+                                                              .tabularFigures()
+                                                        ])),
+                                                const SizedBox(height: 8),
+                                                LinearProgressIndicator(
+                                                    value: done / tasks.length,
+                                                    minHeight: 4,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            4),
+                                                    semanticsLabel:
+                                                        'Today task completion progress',
+                                                    semanticsValue:
+                                                        '${(done / tasks.length * 100).round()}'),
+                                              ]))),
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: OutlinedButton.icon(
+                                      onPressed: () => openPage(
+                                          context,
+                                          JournalView(
+                                              hiveService: widget.service,
+                                              initialDate: _day)),
+                                      icon:
+                                          const Icon(Icons.edit_note_outlined),
+                                      label: const Text('Reflect on today')),
+                                ),
+                                if (motto != null)
+                                  Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 20),
+                                      child: Text(motto.quote,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyLarge)),
+                                const SizedBox(height: 20),
+                                if (done > 0)
+                                  ExpansionTile(
+                                      tilePadding: EdgeInsets.zero,
+                                      title: Text('Completed ($done)'),
+                                      children: tasks
+                                          .where(taskCompleted)
+                                          .map((task) => TaskRow(
+                                              task: task,
+                                              date: _day,
+                                              service: widget.service,
+                                              compact: true,
+                                              emphasizeSchedule: true,
+                                              onEdit: () => _edit(task)))
+                                          .toList()),
+                              ],
+                            ),
+                          ));
+                    }),
+              ));
+        },
       );
 }
 
@@ -279,6 +467,8 @@ class PlanView extends StatefulWidget {
 }
 
 class _PlanViewState extends State<PlanView> {
+  static const _periods = ['Day', 'Week', 'Month', 'Year'];
+
   int _scale = 2;
   DateTime _date = DateUtils.dateOnly(DateTime.now());
 
@@ -345,89 +535,176 @@ class _PlanViewState extends State<PlanView> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final theme = _planningTheme(context);
+    final scheme = theme.colorScheme;
+    final period = _periods[_scale].toLowerCase();
+    return Theme(
+      data: theme,
+      child: Scaffold(
         body: SafeArea(
-            child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
-            child: Row(children: [
-              Expanded(
-                  child: Semantics(
-                      header: true,
-                      child: Text('Plan',
-                          style: Theme.of(context).textTheme.titleLarge))),
-              TextButton(
-                  onPressed: () => _selectDate(DateTime.now()),
-                  child: const Text('Today')),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
-            child: Row(children: [
-              IconButton(
-                tooltip: 'Previous ${['day', 'week', 'month', 'year'][_scale]}',
-                onPressed: () => _selectDate(_shiftDate(-1)),
-                icon: const Icon(Icons.chevron_left),
-              ),
-              Expanded(
-                child: Tooltip(
-                  message: 'Choose a date',
-                  child: TextButton.icon(
-                    onPressed: _pickDate,
-                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                    label: Text(_selectedPeriodLabel()),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1080),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  'Plan',
+                                  style: theme.textTheme.headlineSmall
+                                      ?.copyWith(fontWeight: FontWeight.w500),
+                                ),
+                              ),
+                            ),
+                            if (_scale == 0)
+                              IconButton(
+                                tooltip: 'Add by voice',
+                                icon: const Icon(Icons.mic_none_outlined),
+                                onPressed: () => openPage(
+                                  context,
+                                  VoiceTasksScreen(hiveService: widget.service),
+                                ),
+                              ),
+                            TextButton(
+                              onPressed: () => _selectDate(DateTime.now()),
+                              child: const Text('Today'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        LayoutBuilder(
+                            builder: (context, constraints) => Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 16,
+                                  runSpacing: 4,
+                                  children: [
+                                    SizedBox(
+                                      width: constraints.maxWidth >= 640
+                                          ? 352
+                                          : constraints.maxWidth,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: scheme.surface,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                              color: scheme.outlineVariant),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            IconButton(
+                                              tooltip: 'Previous $period',
+                                              onPressed: () =>
+                                                  _selectDate(_shiftDate(-1)),
+                                              icon: const Icon(
+                                                  Icons.chevron_left),
+                                            ),
+                                            Expanded(
+                                              child: Tooltip(
+                                                message: 'Choose a date',
+                                                child: TextButton(
+                                                  onPressed: _pickDate,
+                                                  child: Text(
+                                                    _selectedPeriodLabel(),
+                                                    textAlign: TextAlign.center,
+                                                    style: const TextStyle(
+                                                      fontFeatures: [
+                                                        FontFeature
+                                                            .tabularFigures()
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              tooltip: 'Next $period',
+                                              onPressed: () =>
+                                                  _selectDate(_shiftDate(1)),
+                                              icon: const Icon(
+                                                  Icons.chevron_right),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    Wrap(
+                                      spacing: 4,
+                                      runSpacing: 4,
+                                      children: [
+                                        for (var i = 0;
+                                            i < _periods.length;
+                                            i++)
+                                          ChoiceChip(
+                                            label: Text(_periods[i]),
+                                            labelStyle: TextStyle(
+                                              fontWeight: FontWeight.w500,
+                                              color: _scale == i
+                                                  ? scheme.onPrimary
+                                                  : scheme.onSurface,
+                                            ),
+                                            tooltip:
+                                                'Show ${_periods[i].toLowerCase()} calendar',
+                                            selected: _scale == i,
+                                            onSelected: (_) =>
+                                                setState(() => _scale = i),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                )),
+                      ],
+                    ),
                   ),
-                ),
+                  const Divider(indent: 16, endIndent: 16),
+                  Expanded(
+                    child: KeyedSubtree(
+                      key: ValueKey(_scale),
+                      child: switch (_scale) {
+                        0 => DayView(
+                            hiveService: widget.service,
+                            initialDate: _date,
+                            onDateChanged: _selectDate,
+                            showPeriodControls: false),
+                        1 => WeekView(
+                            hiveService: widget.service,
+                            initialDate: _date,
+                            onDateChanged: _selectDate,
+                            onOpenDate: _openDay,
+                            showPeriodControls: false),
+                        2 => MonthView(
+                            hiveService: widget.service,
+                            initialDate: _date,
+                            onDateChanged: _selectDate,
+                            onOpenDate: _openDay,
+                            showPeriodControls: false),
+                        _ => YearView(
+                            hiveService: widget.service,
+                            initialDate: _date,
+                            onDateChanged: _selectDate,
+                            onOpenDate: _openDay,
+                            showPeriodControls: false),
+                      },
+                    ),
+                  ),
+                ],
               ),
-              IconButton(
-                tooltip: 'Next ${['day', 'week', 'month', 'year'][_scale]}',
-                onPressed: () => _selectDate(_shiftDate(1)),
-                icon: const Icon(Icons.chevron_right),
-              ),
-            ]),
+            ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-            child: Wrap(spacing: 8, children: [
-              for (var i = 0; i < 4; i++)
-                ChoiceChip(
-                    label: Text(['Day', 'Week', 'Month', 'Year'][i]),
-                    tooltip:
-                        'Show ${['day', 'week', 'month', 'year'][i]} calendar',
-                    selected: _scale == i,
-                    onSelected: (_) => setState(() => _scale = i)),
-            ]),
-          ),
-          Expanded(
-              child: KeyedSubtree(
-                  key: ValueKey(_scale),
-                  child: switch (_scale) {
-                    0 => DayView(
-                        hiveService: widget.service,
-                        initialDate: _date,
-                        onDateChanged: _selectDate,
-                        showPeriodControls: false),
-                    1 => WeekView(
-                        hiveService: widget.service,
-                        initialDate: _date,
-                        onDateChanged: _selectDate,
-                        onOpenDate: _openDay,
-                        showPeriodControls: false),
-                    2 => MonthView(
-                        hiveService: widget.service,
-                        initialDate: _date,
-                        onDateChanged: _selectDate,
-                        onOpenDate: _openDay,
-                        showPeriodControls: false),
-                    _ => YearView(
-                        hiveService: widget.service,
-                        initialDate: _date,
-                        onDateChanged: _selectDate,
-                        onOpenDate: _openDay,
-                        showPeriodControls: false),
-                  })),
-        ])),
-      );
+        ),
+      ),
+    );
+  }
 }
 
 class MoreView extends StatefulWidget {

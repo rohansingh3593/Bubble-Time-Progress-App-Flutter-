@@ -218,6 +218,16 @@ Mobile Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Windows F
 ---
 ## 🐛 Troubleshooting
 
+### Windows plugin symlink error
+
+Run `Start-Process 'ms-settings:developers'` and enable **Developer Mode** in Windows Settings. Then rerun `.\script\activate.ps1`.
+
+### Flutter cannot find a Visual Studio toolchain
+
+Install Visual Studio with the **Desktop development with C++** workload. Run `flutter doctor -v` to verify that Flutter detects the toolchain. [Flutter Windows setup guide](https://docs.flutter.dev/platform-integration/windows/setup)
+
+To test the app in Chrome, run `.\script\activate.ps1 -Chrome`. Flutter runs in a separate PowerShell window for hot reload and logs.
+
 ### Windows `LNK1168` / `momentum.exe` cannot be opened for writing?
 - This means the previous Windows app process is still running and locking `build\windows\x64\runner\Debug\momentum.exe`.
 - Close the running Momentum/Bubble Time Progress window, or stop it from Task Manager.
@@ -225,7 +235,7 @@ Mobile Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Windows F
 
 ### Android Kotlin daemon `Could not close incremental caches`?
 - This is usually a stale Gradle/Kotlin daemon or corrupted generated cache, often under `build\image_picker_android\kotlin`.
-- Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`; the script stops the related daemons and clears generated build caches before rebuilding.
+- Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`. The script stops the related daemons and clears generated build caches before rebuilding. It runs the Windows app and skips Android when no emulator is available.
 
 ### Test mobile/laptop API sync locally
 

@@ -33,7 +33,6 @@ class WeekView extends StatefulWidget {
 
 class _WeekViewState extends State<WeekView> {
   late DateTime _currentWeekStart;
-  bool _showWeeklyTasks = true;
 
   @override
   void didUpdateWidget(covariant WeekView oldWidget) {
@@ -605,55 +604,35 @@ class _WeekViewState extends State<WeekView> {
   }
 
   Widget _weeklyTasksPanel(List<Task> tasks) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: const PageStorageKey('weekly-routines'),
+        initiallyExpanded: true,
+        title: Text('Weekly routines'),
+        shape: const Border(),
+        childrenPadding: const EdgeInsets.only(bottom: 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
-            onTap: () => setState(() => _showWeeklyTasks = !_showWeeklyTasks),
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      "Weekly routines",
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  Icon(
-                      _showWeeklyTasks
-                          ? Icons.expand_more
-                          : Icons.chevron_right,
-                      color: Theme.of(context).colorScheme.primary),
-                ],
-              ),
-            ),
-          ),
-          if (_showWeeklyTasks)
-            if (tasks.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(14),
-                child: Text('No weekly routines for this period.'),
-              )
-            else
-              ...tasks.map(
-                (task) => ListTile(
-                  dense: true,
-                  onTap: () => _editTask(task),
-                  title: Text(toTitleCase(task.task)),
-                  subtitle: Text('${task.priority} • ${task.status}'),
+          if (tasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'No weekly routines for this period',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
+              ),
+            )
+          else
+            for (final task in tasks)
+              ListTile(
+                dense: true,
+                onTap: () => _editTask(task),
+                title: Text(toTitleCase(task.task)),
+                subtitle: Text('${task.priority} ? ${task.status}'),
               ),
         ],
       ),
@@ -688,7 +667,7 @@ class _WeekViewState extends State<WeekView> {
             : (7 - passedDays - 1).clamp(0, 7).toInt();
     return PeriodProgressBubbleMap(
       theme: theme,
-      title: 'Week Day Progress',
+      title: 'Week progress',
       subtitle: '$passedDays days passed • $remainingDays days left',
       totalItems: 7,
       minBubbleSize: 30,
@@ -716,10 +695,12 @@ class _WeekViewState extends State<WeekView> {
     final fabTargetDate = isCurrentWeek ? todayStart : _currentWeekStart;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Week'),
-        automaticallyImplyLeading: false,
-      ),
+      appBar: widget.showPeriodControls
+          ? AppBar(
+              title: const Text('Week'),
+              automaticallyImplyLeading: false,
+            )
+          : null,
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
         builder: (context, box, _) {

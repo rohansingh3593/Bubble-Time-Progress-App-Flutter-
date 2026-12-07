@@ -313,7 +313,7 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
             : (24 - passedHours - 1).clamp(0, 24).toInt();
     return PeriodProgressBubbleMap(
       theme: theme,
-      title: 'Day Hour Progress',
+      title: 'Day progress',
       subtitle: '$passedHours hours passed • $remainingHours hours left',
       totalItems: 24,
       minBubbleSize: 42,
@@ -623,18 +623,19 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
     final isPastDay = _currentDay.isBefore(todayStart);
 
     return Scaffold(
-      appBar: AppBar(
-        actions: [
-          IconButton(
-              tooltip: 'Add by voice',
-              icon: const Icon(Icons.mic),
-              onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                      builder: (_) =>
-                          VoiceTasksScreen(hiveService: widget.hiveService))))
-        ],
-        title: widget.showPeriodControls
-            ? Row(
+      appBar: !widget.showPeriodControls
+          ? null
+          : AppBar(
+              actions: [
+                IconButton(
+                    tooltip: 'Add by voice',
+                    icon: const Icon(Icons.mic),
+                    onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                            builder: (_) => VoiceTasksScreen(
+                                hiveService: widget.hiveService))))
+              ],
+              title: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
@@ -660,9 +661,8 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                     },
                   ),
                 ],
-              )
-            : const Text('Day'),
-      ),
+              ),
+            ),
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
         builder: (context, box, _) {
@@ -673,11 +673,11 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
               widget.hiveService.getJournalEntryForDate(_currentDay);
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             child: Column(
               children: [
-                _todayTasksPanel(todayTasks, selectedDashboardTheme),
-                const SizedBox(height: 10),
+                _todayTasksPanel(todayTasks),
+                const SizedBox(height: 12),
                 ExpansionTile(title: const Text('Schedule'), children: [
                   _todaySchedulePanel(todayTasks, selectedDashboardTheme)
                 ]),
@@ -688,8 +688,8 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
                           selectedDashboardTheme, now, isToday, isPastDay),
                       _metricsPanel(matrix, selectedDashboardTheme),
                     ]),
-                const SizedBox(height: 10),
-                _journalReflectionPanel(selectedDashboardTheme, journalEntry),
+                const SizedBox(height: 12),
+                _journalReflectionPanel(journalEntry),
               ],
             ),
           );
@@ -1604,58 +1604,41 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
     return 'Tip: Great balance — protect deep work and keep low-value tasks capped.';
   }
 
-  Widget _todayTasksPanel(List<Task> tasks, DashboardThemeStyle theme) {
+  Widget _todayTasksPanel(List<Task> tasks) {
     final visibleTasks =
         tasks.where((task) => !task.repeatTask || task.routineEnabled).toList();
+    final theme = Theme.of(context);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.surface,
-        border: Border.all(color: theme.primary.withOpacity(0.18)),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-              color: theme.primary.withOpacity(theme.dark ? 0.16 : 0.08),
-              blurRadius: 16,
-              offset: const Offset(0, 8))
-        ],
-      ),
+    return Card(
+      margin: EdgeInsets.zero,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
             onTap: () => setState(() => _showTodayTasks = !_showTodayTasks),
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: theme.primary.withOpacity(theme.dark ? 0.34 : 0.18),
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(22)),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
                       'Tasks for this day',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: theme.textPrimary,
-                          letterSpacing: 4,
-                          fontWeight: FontWeight.w700),
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
                   Icon(
                       _showTodayTasks ? Icons.expand_more : Icons.chevron_right,
-                      color: theme.primary),
+                      color: theme.colorScheme.onSurfaceVariant),
                 ],
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-            child: SizedBox(
-              width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
               child: FilledButton.icon(
                 onPressed: () => showQuickAddTaskDialog(
                   context,
@@ -1668,43 +1651,26 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
             ),
           ),
           if (_showTodayTasks) ...[
-            Container(
-              width: double.infinity,
-              color: theme.cardTint?.withOpacity(0.55) ?? theme.elevatedSurface,
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Text('TASK',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: theme.textPrimary,
-                      letterSpacing: 3,
-                      fontWeight: FontWeight.w700)),
-            ),
+            const Divider(indent: 16, endIndent: 16),
             if (visibleTasks.isEmpty)
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  'No tasks planned for this day.',
+                  'No tasks planned for this day',
                   style: TextStyle(
-                    color: theme.textMuted,
-                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               )
             else
-              ...visibleTasks.indexed.expand((entry) sync* {
-                final (index, task) = entry;
-                if (index > 0) {
-                  yield Divider(
-                      height: 1, color: theme.primary.withOpacity(0.14));
-                }
-                yield TaskRow(
+              for (final task in visibleTasks)
+                TaskRow(
                   task: task,
                   date: _currentDay,
                   service: widget.hiveService,
                   onEdit: () => _editTask(task),
                   details: taskSteps(task).isEmpty ? null : _taskSubtitle(task),
-                );
-              }),
+                ),
           ],
         ],
       ),
@@ -1730,48 +1696,33 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
     return '${task.priority} • ${task.status} • ${taskPlannedMinutes(task)} min';
   }
 
-  Widget _journalReflectionPanel(
-      DashboardThemeStyle theme, JournalEntry? entry) {
+  Widget _journalReflectionPanel(JournalEntry? entry) {
     final hasEntry = entry != null && entry.reflection.trim().isNotEmpty;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: theme.surface,
-        border: Border.all(color: theme.primary.withOpacity(0.18)),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-              color: theme.primary.withOpacity(theme.dark ? 0.16 : 0.08),
-              blurRadius: 16,
-              offset: const Offset(0, 8))
-        ],
+        color: scheme.surface,
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.edit_note_rounded, color: theme.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Journal & Reflection',
-                  style: TextStyle(
-                      color: theme.textPrimary,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 18),
-                ),
-              ),
-            ],
+          Text(
+            'Reflection',
+            style: theme.textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Text(
             hasEntry
                 ? 'Saved mood: ${entry.mood}'
-                : 'No reflection saved for this day yet.',
-            style:
-                TextStyle(color: theme.textMuted, fontWeight: FontWeight.w700),
+                : 'No reflection saved for this day',
+            style: theme.textTheme.bodyMedium
+                ?.copyWith(color: scheme.onSurfaceVariant),
           ),
           if (hasEntry) ...[
             const SizedBox(height: 8),
@@ -1779,33 +1730,26 @@ class _DayViewState extends State<DayView> with SingleTickerProviderStateMixin {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: (theme.cardTint ?? theme.elevatedSurface)
-                    .withOpacity(theme.dark ? 0.34 : 0.58),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: theme.primary.withOpacity(0.14)),
+                color: scheme.surfaceContainer,
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
                 entry.reflection,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    color: theme.textPrimary,
-                    fontWeight: FontWeight.w700,
-                    height: 1.25),
+                style: theme.textTheme.bodyMedium,
               ),
             ),
           ],
           const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
               onPressed: () => _openJournalForDate(_currentDay),
               icon: Icon(hasEntry
-                  ? Icons.auto_stories_rounded
-                  : Icons.edit_note_rounded),
-              label: Text(hasEntry
-                  ? 'Open Journal & Reflection'
-                  : 'Write Journal & Reflection'),
+                  ? Icons.auto_stories_outlined
+                  : Icons.edit_note_outlined),
+              label: Text(hasEntry ? 'Open reflection' : 'Write reflection'),
             ),
           ),
         ],

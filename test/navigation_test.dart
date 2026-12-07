@@ -89,7 +89,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Today displays the selected wallpaper behind its app bar',
+  testWidgets('Today displays the selected wallpaper beside the date',
       (tester) async {
     await launch(tester);
     final wallpaper = dashboardWallpaperAssets[service.getDashboardPalette()]!;
@@ -98,10 +98,16 @@ void main() {
 
     final scaffold = tester.widget<Scaffold>(
         find.ancestor(of: image, matching: find.byType(Scaffold)).first);
-    expect(scaffold.extendBodyBehindAppBar, isTrue);
-    final appBar = tester.widget<AppBar>(
-        find.ancestor(of: find.text('Today'), matching: find.byType(AppBar)));
-    expect(appBar.backgroundColor, Colors.transparent);
+    expect(scaffold.extendBodyBehindAppBar, isFalse);
+    final appBar =
+        find.ancestor(of: find.text('Today'), matching: find.byType(AppBar));
+    final date = MaterialLocalizations.of(tester.element(image))
+        .formatFullDate(DateTime.now());
+    expect(tester.getTopLeft(image).dy,
+        greaterThan(tester.getRect(appBar).bottom));
+    expect(tester.getRect(image).overlaps(tester.getRect(find.text(date))),
+        isFalse);
+    expect(tester.getSize(image).height, 64);
     await close(tester);
   });
 

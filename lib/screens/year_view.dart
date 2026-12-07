@@ -1,4 +1,7 @@
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
+import '../widgets/period_progress_bubble_map.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/routine_occurrence_dialog.dart';
 import '../widgets/productivity_period_summary.dart';
@@ -32,7 +35,6 @@ class YearView extends StatefulWidget {
 class _YearViewState extends State<YearView> {
   late DateTime _currentYear;
   final ScrollController _yearSelectorController = ScrollController();
-  bool _showYearlyTasks = true;
   int? _highlightedProgressMonth;
   final Set<int> _expandedAgendaMonths = {};
 
@@ -310,55 +312,36 @@ class _YearViewState extends State<YearView> {
   }
 
   Widget _yearlyTasksPanel(List<Task> tasks) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: const PageStorageKey('yearly-routines'),
+        initiallyExpanded: true,
+        title: Text('Yearly routines'),
+        shape: const Border(),
+        childrenPadding: const EdgeInsets.only(bottom: 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
-            onTap: () => setState(() => _showYearlyTasks = !_showYearlyTasks),
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          if (tasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'No yearly routines for this period',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      "Yearly routines",
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  Icon(
-                      _showYearlyTasks
-                          ? Icons.expand_more
-                          : Icons.chevron_right,
-                      color: Theme.of(context).colorScheme.primary),
-                ],
+            )
+          else
+            for (final task in tasks)
+              ListTile(
+                dense: true,
+                onTap: () => _editTask(task),
+                title: Text(toTitleCase(task.task)),
+                subtitle: Text('${task.priority} ? ${task.status}'),
               ),
-            ),
-          ),
-          if (_showYearlyTasks)
-            if (tasks.isEmpty)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 4, 16, 14),
-                child: Text('No yearly routines for this period.'),
-              )
-            else
-              ...tasks.map((task) => ListTile(
-                    dense: true,
-                    onTap: () => _editTask(task),
-                    title: Text(toTitleCase(task.task)),
-                    subtitle: Text('${task.priority} • ${task.status}'),
-                  )),
         ],
       ),
     );
@@ -483,274 +466,181 @@ class _YearViewState extends State<YearView> {
       });
     }
 
-    Color dayColor(int dayOfYear) {
-      if (isCurrentYear && dayOfYear == todayDayOfYear) return theme.accent;
-      if (selectedYearIsPast || (isCurrentYear && dayOfYear < todayDayOfYear))
-        return theme.primary;
-      return theme.textMuted.withOpacity(0.25);
-    }
-
-    Color labelColor(int dayOfYear) {
-      if (isCurrentYear && dayOfYear == todayDayOfYear) return theme.surface;
-      if (selectedYearIsPast || (isCurrentYear && dayOfYear < todayDayOfYear))
-        return theme.surface;
-      return theme.textMuted;
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth < 600
-            ? 20
-            : constraints.maxWidth < 1024
-                ? 24
-                : 28;
-        final spacing = constraints.maxWidth < 600 ? 3.0 : 4.0;
-        final availableWidth = constraints.maxWidth - 28;
-        final bubbleSize =
-            ((availableWidth - (spacing * (columns - 1))) / columns)
-                .clamp(13.0, 20.0)
-                .toDouble();
-        const fontSize = 14.0;
-        final compactMonthLabels = constraints.maxWidth < 520;
-        const shortMonthLabels = [
-          'J',
-          'F',
-          'M',
-          'A',
-          'M',
-          'J',
-          'J',
-          'A',
-          'S',
-          'O',
-          'N',
-          'D'
-        ];
-        return Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: theme.surface,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: theme.primary.withOpacity(0.14)),
-            boxShadow: [
-              BoxShadow(
-                  color: theme.primary.withOpacity(0.10),
-                  blurRadius: 24,
-                  offset: const Offset(0, 12))
-            ],
+    final material = Theme.of(context);
+    final scheme = material.colorScheme;
+    final text = material.textTheme;
+    final passedColor = Color.alphaBlend(
+      theme.primary.withValues(alpha: 0.30),
+      scheme.surface,
+    );
+    final remainingColor = Color.alphaBlend(
+      scheme.onSurface.withValues(alpha: 0.08),
+      scheme.surface,
+    );
+    final summary = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            'Year progress',
+            style: text.titleMedium?.copyWith(fontWeight: FontWeight.w600),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Year Day Progress',
-                  style: TextStyle(
-                      color: theme.textPrimary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              Text('$passedDays Days Passed • $remainingDays Days Left',
-                  style: TextStyle(
-                      color: theme.textMuted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500)),
-              const SizedBox(height: 8),
-              Text(progressLabel,
-                  style: TextStyle(
-                      color: theme.primary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 8,
-                  color: theme.primary,
-                  backgroundColor: theme.textMuted.withOpacity(0.18),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: List.generate(monthLabels.length, (index) {
-                  final month = index + 1;
-                  final isRunningMonth = currentMonth == month;
-                  return Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 1),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: isRunningMonth ? showCurrentMonthSummary : null,
-                        child: TweenAnimationBuilder<double>(
-                          tween: Tween<double>(
-                              begin: 0.96, end: isRunningMonth ? 1.04 : 1.0),
-                          duration: const Duration(milliseconds: 900),
-                          curve: Curves.easeInOut,
-                          builder: (context, scale, child) =>
-                              Transform.scale(scale: scale, child: child),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 260),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 4, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: isRunningMonth
-                                  ? theme.primary.withOpacity(0.14)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(999),
-                              boxShadow: isRunningMonth
-                                  ? [
-                                      BoxShadow(
-                                          color:
-                                              theme.primary.withOpacity(0.24),
-                                          blurRadius: 14,
-                                          spreadRadius: 1)
-                                    ]
-                                  : null,
-                            ),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          progressLabel,
+          style: text.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w500,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '$passedDays days passed • $remainingDays days left',
+          style: text.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 8),
+        LinearProgressIndicator(
+          value: progress,
+          minHeight: 4,
+          borderRadius: BorderRadius.circular(4),
+          color: theme.primary,
+          backgroundColor: remainingColor,
+        ),
+      ],
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 800;
+          final chartWidth =
+              wide ? constraints.maxWidth * 0.64 : constraints.maxWidth;
+          final columns = chartWidth < 440 ? 16 : (chartWidth < 640 ? 24 : 28);
+          const spacing = 4.0;
+          final bubbleSize = ((chartWidth - spacing * (columns - 1)) / columns)
+              .clamp(0.0, 20.0)
+              .floorToDouble();
+          final gridWidth = bubbleSize * columns + spacing * (columns - 1);
+          final duration = MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 160);
+          final chart = SizedBox(
+            width: gridWidth,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: List.generate(monthLabels.length, (index) {
+                    final label = monthLabels[index];
+                    final isRunningMonth = currentMonth == index + 1;
+                    return Expanded(
+                      child: Tooltip(
+                        message: label,
+                        child: Material(
+                          color:
+                              isRunningMonth ? passedColor : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap:
+                                isRunningMonth ? showCurrentMonthSummary : null,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 8, horizontal: 2),
                               child: Text(
-                                compactMonthLabels
-                                    ? shortMonthLabels[index]
-                                    : monthLabels[index],
+                                gridWidth < 480 ? label[0] : label,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.center,
-                                style: TextStyle(
+                                style: text.bodySmall?.copyWith(
                                   color: isRunningMonth
-                                      ? theme.primary
-                                      : theme.textMuted,
-                                  fontSize: isRunningMonth ? 11 : 10,
+                                      ? scheme.onSurface
+                                      : scheme.onSurfaceVariant,
                                   fontWeight: isRunningMonth
-                                      ? FontWeight.w900
-                                      : FontWeight.w500,
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: spacing,
-                runSpacing: spacing,
-                children: List.generate(totalDays, (index) {
-                  final dayOfYear = index + 1;
-                  final date = yearStart.add(Duration(days: index));
-                  final isToday = isCurrentYear && dayOfYear == todayDayOfYear;
-                  final highlightedMonthDay = isHighlightedMonthDay(dayOfYear);
-                  return Tooltip(
-                    message:
-                        '${date.day}/${date.month}/${date.year} • Day $dayOfYear',
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      width: bubbleSize,
-                      height: bubbleSize,
-                      alignment: Alignment.center,
-                      transform: Matrix4.identity()
-                        ..scale(isToday ? 1.12 : 1.0),
-                      decoration: BoxDecoration(
-                        color: dayColor(dayOfYear),
-                        shape: BoxShape.circle,
-                        border: isToday
-                            ? Border.all(color: theme.surface, width: 1.5)
-                            : highlightedMonthDay
-                                ? Border.all(
-                                    color: theme.accent.withOpacity(0.75),
-                                    width: 1)
-                                : null,
-                        boxShadow: isToday
-                            ? [
-                                BoxShadow(
-                                    color: theme.accent.withOpacity(0.65),
-                                    blurRadius: 12,
-                                    spreadRadius: 2)
-                              ]
-                            : highlightedMonthDay
-                                ? [
-                                    BoxShadow(
-                                        color: theme.accent.withOpacity(0.24),
-                                        blurRadius: 8,
-                                        spreadRadius: 0.5)
-                                  ]
-                                : null,
+                    );
+                  }),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: spacing,
+                  runSpacing: spacing,
+                  children: List.generate(totalDays, (index) {
+                    final dayOfYear = index + 1;
+                    final date = yearStart.add(Duration(days: index));
+                    final isToday =
+                        isCurrentYear && dayOfYear == todayDayOfYear;
+                    final isHighlighted = isHighlightedMonthDay(dayOfYear);
+                    final fill = isToday
+                        ? scheme.surface
+                        : isHighlighted
+                            ? theme.primary.withValues(alpha: 0.50)
+                            : dayOfYear <= passedDays
+                                ? passedColor
+                                : remainingColor;
+                    return Tooltip(
+                      message:
+                          '${date.day}/${date.month}/${date.year} • Day $dayOfYear',
+                      child: AnimatedContainer(
+                        duration: duration,
+                        curve: Curves.easeOut,
+                        width: bubbleSize,
+                        height: bubbleSize,
+                        decoration: BoxDecoration(
+                          color: fill,
+                          shape: BoxShape.circle,
+                          border: isToday
+                              ? Border.all(color: theme.primary, width: 2)
+                              : null,
+                        ),
                       ),
-                      child: ExcludeSemantics(
-                          child: Text(
-                        bubbleSize < 24 ? '' : '$dayOfYear',
-                        maxLines: 1,
-                        style: TextStyle(
-                            color: labelColor(dayOfYear),
-                            fontSize: fontSize,
-                            fontWeight: FontWeight.w700,
-                            height: 1),
-                      )),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  _yearProgressLegendItem(
-                      theme: theme, color: theme.primary, label: 'Passed'),
-                  _yearProgressLegendItem(
-                      theme: theme,
-                      color: theme.accent,
-                      label: 'Today',
-                      glow: true),
-                  _yearProgressLegendItem(
-                      theme: theme,
-                      color: theme.textMuted.withOpacity(0.25),
-                      label: 'Remaining'),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _yearProgressLegendItem(
-      {required DashboardThemeStyle theme,
-      required Color color,
-      required String label,
-      bool glow = false}) {
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              boxShadow: glow
-                  ? [
-                      BoxShadow(
-                          color: theme.accent.withOpacity(0.45),
-                          blurRadius: 10,
-                          spreadRadius: 1)
-                    ]
-                  : null,
+                    );
+                  }),
+                ),
+                const SizedBox(height: 12),
+                ProgressBubbleLegend(
+                  passedColor: passedColor,
+                  currentOutline: theme.primary,
+                  remainingColor: remainingColor,
+                ),
+              ],
             ),
-          ),
-          const SizedBox(width: 6),
-          Text(label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  color: theme.textMuted, fontWeight: FontWeight.w800)),
-        ],
+          );
+
+          if (wide) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: summary),
+                const SizedBox(width: 32),
+                chart
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [summary, const SizedBox(height: 16), chart],
+          );
+        },
       ),
     );
   }
@@ -762,11 +652,12 @@ class _YearViewState extends State<YearView> {
     final todayStart = DateTime(now.year, now.month, now.day);
 
     return Scaffold(
-      appBar: AppBar(
-        title:
-            Text(widget.showPeriodControls ? '${_currentYear.year}' : 'Year'),
-        automaticallyImplyLeading: false,
-      ),
+      appBar: widget.showPeriodControls
+          ? AppBar(
+              title: Text('${_currentYear.year}'),
+              automaticallyImplyLeading: false,
+            )
+          : null,
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
         builder: (context, box, _) {

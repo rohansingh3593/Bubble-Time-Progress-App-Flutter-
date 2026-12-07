@@ -34,7 +34,6 @@ class MonthView extends StatefulWidget {
 class _MonthViewState extends State<MonthView> {
   late DateTime _currentMonth;
   final ScrollController _monthSelectorController = ScrollController();
-  bool _showMonthlyTasks = true;
 
   @override
   void didUpdateWidget(covariant MonthView oldWidget) {
@@ -250,54 +249,36 @@ class _MonthViewState extends State<MonthView> {
   }
 
   Widget _monthlyTasksPanel(List<Task> tasks) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: const PageStorageKey('monthly-routines'),
+        initiallyExpanded: true,
+        title: Text('Monthly routines'),
+        shape: const Border(),
+        childrenPadding: const EdgeInsets.only(bottom: 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
-            onTap: () => setState(() => _showMonthlyTasks = !_showMonthlyTasks),
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          if (tasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'No monthly routines for this period',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      "Monthly routines",
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  Icon(
-                      _showMonthlyTasks
-                          ? Icons.expand_more
-                          : Icons.chevron_right,
-                      color: Theme.of(context).colorScheme.primary),
-                ],
+            )
+          else
+            for (final task in tasks)
+              ListTile(
+                dense: true,
+                onTap: () => _editTask(task),
+                title: Text(toTitleCase(task.task)),
+                subtitle: Text('${task.priority} ? ${task.status}'),
               ),
-            ),
-          ),
-          if (_showMonthlyTasks)
-            if (tasks.isEmpty)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 4, 16, 14),
-                child: Text('No monthly routines for this period.'),
-              )
-            else
-              ...tasks.map((task) => ListTile(
-                    dense: true,
-                    onTap: () => _editTask(task),
-                    title: Text(toTitleCase(task.task)),
-                    subtitle: Text('${task.priority} • ${task.status}'),
-                  )),
         ],
       ),
     );
@@ -410,7 +391,7 @@ class _MonthViewState extends State<MonthView> {
     final displayDays = ((daysInMonth + 6) ~/ 7) * 7;
     return PeriodProgressBubbleMap(
       theme: theme,
-      title: 'Month Day Progress',
+      title: 'Month progress',
       subtitle: '$passedDays days passed • $remainingDays days left',
       totalItems: daysInMonth,
       displayItemCount: displayDays,
@@ -432,12 +413,13 @@ class _MonthViewState extends State<MonthView> {
         _currentMonth.year == now.year && _currentMonth.month == now.month;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.showPeriodControls
-            ? '${_getMonthName(_currentMonth.month)} ${_currentMonth.year}'
-            : 'Month'),
-        automaticallyImplyLeading: false,
-      ),
+      appBar: widget.showPeriodControls
+          ? AppBar(
+              title: Text(
+                  '${_getMonthName(_currentMonth.month)} ${_currentMonth.year}'),
+              automaticallyImplyLeading: false,
+            )
+          : null,
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
         builder: (context, box, _) {
@@ -462,7 +444,7 @@ class _MonthViewState extends State<MonthView> {
                     label: const Text('Add task'),
                   ),
                 ),
-              const SizedBox(height: 12),
+              if (isCurrentMonth) const SizedBox(height: 12),
               if (widget.showPeriodControls) ...[
                 _monthBubbleSelector(),
                 const SizedBox(height: 16),
