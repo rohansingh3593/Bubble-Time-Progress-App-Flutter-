@@ -1,0 +1,90 @@
+# Miscellaneous
+*.class
+*.log
+*.swp
+.DS_Store
+Thumbs.db
+Desktop.ini
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Local coding tools and generated graph files
+/.copilot/
+/.claude/
+/.codex/
+/.cursor/
+/graphify-out/
+/AGENTS.md
+/CLAUDE.md
+/graph.ps1
+
+# Local environment settings and credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.*.example
+!.env.*.sample
+!.env.*.template
+
+# Python backend and development tools
+__pycache__/
+*.py[cod]
+.venv/
+/.venv_backend/
+/test1/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+
+# Flutter and Dart build and dependency caches
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Local screenshot captures and generated galleries/reports.
+/screenshots/phone/
+/screenshots/manual/
+
+# Recreated and verified by tool/prepare_voice_model.py before packaging.
+/assets/offline_voice/*.onnx
+/assets/offline_voice/tokens.txt
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android build output when running Gradle directly
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/app/debug/
+/android/app/profile/
+/android/app/release/
