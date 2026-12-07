@@ -1077,7 +1077,7 @@ class _StatPill extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
+          color: Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(16)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1247,7 +1247,7 @@ class _WeeklyDateIndicator extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: isToday
                         ? AppColors.accent
-                        : Theme.of(context).scaffoldBackgroundColor,
+                        : Theme.of(context).colorScheme.surface,
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(
                         color: isToday ? AppColors.accent : Colors.black12),
@@ -4443,7 +4443,7 @@ class _EmptyState extends StatelessWidget {
       width: double.infinity,
       padding: EdgeInsets.all(18),
       decoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
+          color: Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(18)),
       child: Text(message,
           textAlign: TextAlign.center,

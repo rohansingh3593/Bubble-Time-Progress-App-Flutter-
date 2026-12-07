@@ -103,7 +103,6 @@ class _DashboardViewState extends State<DashboardView>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _dashboardStyle().background,
       body: SafeArea(
         child: ValueListenableBuilder(
           valueListenable: widget.hiveService.getBoxListenable(),
@@ -3637,7 +3636,6 @@ class _DashboardViewState extends State<DashboardView>
     final yearProgress = _buildYearProgress(todayStart);
     final timeProgress = _buildTimeProgress(now);
     return Scaffold(
-      backgroundColor: style.background,
       appBar: AppBar(
         title: const Text('Progress'),
         backgroundColor: style.surface,

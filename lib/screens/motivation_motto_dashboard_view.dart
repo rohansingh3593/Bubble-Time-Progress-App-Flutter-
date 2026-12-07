@@ -30,7 +30,6 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: style.background,
       appBar: AppBar(title: const Text('Motivation')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showMottoEditor(),

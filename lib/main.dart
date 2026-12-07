@@ -11,6 +11,7 @@ import 'screens/productivity_timeline_view.dart';
 import 'constants/dashboard_themes.dart';
 import 'utils/text_formatters.dart';
 import 'widgets/app_text.dart';
+import 'widgets/dashboard_wallpaper_background.dart';
 import 'screens/home_views.dart';
 
 void main() async {
@@ -464,6 +465,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isTodayHome = _selectedIndex == 0 && !_canGoBack[0];
     final content = IndexedStack(
       index: _selectedIndex,
       children: List.generate(
@@ -531,7 +534,36 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                               icon: Icon(Icons.grid_view), label: Text('More')),
                         ])
                   : const SizedBox.shrink(),
-              Expanded(child: content),
+              Expanded(
+                child: ValueListenableBuilder(
+                  valueListenable: widget.hiveService.getBoxListenable(),
+                  child: Theme(
+                    data: theme.copyWith(
+                      scaffoldBackgroundColor: Colors.transparent,
+                      appBarTheme: theme.appBarTheme.copyWith(
+                        backgroundColor: Colors.transparent,
+                        surfaceTintColor: Colors.transparent,
+                        scrolledUnderElevation: 0,
+                      ),
+                    ),
+                    child: content,
+                  ),
+                  builder: (context, _, child) {
+                    final palette = widget.hiveService.getDashboardPalette();
+                    final style = DashboardThemeStyle.of(
+                      widget.hiveService.getDashboardTheme(),
+                      palette: palette,
+                    );
+                    return DashboardWallpaperBackground(
+                      palette: palette,
+                      style: style,
+                      overlayOpacity:
+                          isTodayHome ? null : (style.dark ? 0.64 : 0.56),
+                      child: child!,
+                    );
+                  },
+                ),
+              ),
             ]),
             bottomNavigationBar: wide
                 ? null

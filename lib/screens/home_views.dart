@@ -178,10 +178,13 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                   .clamp(0.0, double.infinity) +
               16;
           final theme = _planningTheme(context);
+          final hasSharedWallpaper =
+              DashboardWallpaperBackground.isPresent(context);
           return Theme(
               data: theme,
               child: Scaffold(
                 extendBodyBehindAppBar: true,
+                backgroundColor: hasSharedWallpaper ? Colors.transparent : null,
                 appBar: AppBar(
                     centerTitle: false,
                     backgroundColor: Colors.transparent,
@@ -240,231 +243,224 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                           tasks.where((t) => !taskCompleted(t)).toList();
                       final done = tasks.length - pending.length;
                       final motto = widget.service.getNextMotivationMotto();
-                      final palette = widget.service.getDashboardPalette();
-                      final style = DashboardThemeStyle.of(
-                          widget.service.getDashboardTheme(),
-                          palette: palette);
                       final contentTop = MediaQuery.viewPaddingOf(context).top +
                           kToolbarHeight +
                           8;
-                      return DashboardWallpaperBackground(
-                        palette: palette,
-                        style: style,
-                        child: Align(
-                          alignment: Alignment.topCenter,
-                          child: ConstrainedBox(
-                            constraints:
-                                const BoxConstraints(maxWidth: _todayMaxWidth),
-                            child: ListView(
-                              padding:
-                                  EdgeInsets.fromLTRB(16, contentTop, 16, 24),
-                              children: [
-                                Material(
-                                  color: theme.colorScheme.surface
-                                      .withValues(alpha: 0.86),
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        Semantics(
-                                          header: true,
-                                          child: Text(
-                                            MaterialLocalizations.of(context)
-                                                .formatFullDate(_day),
-                                            style: (constraints.maxWidth >= 640
-                                                    ? theme.textTheme
-                                                        .headlineMedium
-                                                    : theme.textTheme
-                                                        .headlineSmall)
-                                                ?.copyWith(
-                                                    fontWeight:
-                                                        FontWeight.w500),
-                                          ),
+                      final content = Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints:
+                              const BoxConstraints(maxWidth: _todayMaxWidth),
+                          child: ListView(
+                            padding:
+                                EdgeInsets.fromLTRB(16, contentTop, 16, 24),
+                            children: [
+                              Material(
+                                color: theme.colorScheme.surface
+                                    .withValues(alpha: 0.86),
+                                borderRadius: BorderRadius.circular(12),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Semantics(
+                                        header: true,
+                                        child: Text(
+                                          MaterialLocalizations.of(context)
+                                              .formatFullDate(_day),
+                                          style: (constraints.maxWidth >= 640
+                                                  ? theme
+                                                      .textTheme.headlineMedium
+                                                  : theme
+                                                      .textTheme.headlineSmall)
+                                              ?.copyWith(
+                                                  fontWeight: FontWeight.w500),
                                         ),
-                                        const SizedBox(height: 12),
-                                        Align(
-                                          alignment:
-                                              AlignmentDirectional.centerStart,
-                                          child: FilledButton.icon(
-                                            onPressed: () =>
-                                                showQuickAddTaskDialog(context,
-                                                    _day, widget.service),
-                                            icon: const Icon(Icons.add),
-                                            label: const Text('Add task'),
-                                          ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: FilledButton.icon(
+                                          onPressed: () =>
+                                              showQuickAddTaskDialog(context,
+                                                  _day, widget.service),
+                                          icon: const Icon(Icons.add),
+                                          label: const Text('Add task'),
                                         ),
-                                        const SizedBox(height: 16),
-                                        const Divider(),
-                                        const SizedBox(height: 12),
-                                        Semantics(
-                                          header: true,
-                                          child: Text(
-                                            pending.isEmpty
-                                                ? (tasks.isEmpty
-                                                    ? 'No tasks planned'
-                                                    : 'All planned tasks complete')
-                                                : 'Next up',
-                                            style: theme.textTheme.titleMedium
-                                                ?.copyWith(
-                                                    fontWeight:
-                                                        FontWeight.w600),
-                                          ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                      const Divider(),
+                                      const SizedBox(height: 12),
+                                      Semantics(
+                                        header: true,
+                                        child: Text(
+                                          pending.isEmpty
+                                              ? (tasks.isEmpty
+                                                  ? 'No tasks planned'
+                                                  : 'All planned tasks complete')
+                                              : 'Next up',
+                                          style: theme.textTheme.titleMedium
+                                              ?.copyWith(
+                                                  fontWeight: FontWeight.w600),
                                         ),
-                                        const SizedBox(height: 4),
-                                        for (final task in pending
-                                            .take(_todayTaskPreviewLimit))
-                                          TaskRow(
-                                              key: ValueKey(task.id),
-                                              task: task,
-                                              date: _day,
-                                              service: widget.service,
-                                              compact: true,
-                                              emphasizeSchedule: true,
-                                              onEdit: () => _edit(task)),
-                                        if (pending.length >
-                                            _todayTaskPreviewLimit)
-                                          ExpansionTile(
-                                              tilePadding: EdgeInsets.zero,
-                                              title: Text(
-                                                  'Show ${pending.length - _todayTaskPreviewLimit} more tasks'),
-                                              children: [
-                                                for (final task in pending.skip(
-                                                    _todayTaskPreviewLimit))
-                                                  TaskRow(
-                                                      key: ValueKey(task.id),
-                                                      task: task,
-                                                      date: _day,
-                                                      service: widget.service,
-                                                      compact: true,
-                                                      emphasizeSchedule: true,
-                                                      onEdit: () =>
-                                                          _edit(task)),
-                                              ]),
-                                        if (overdue.isNotEmpty)
-                                          ExpansionTile(
-                                              tilePadding: EdgeInsets.zero,
-                                              title: Text(
-                                                  'Overdue (${overdue.length})'),
-                                              subtitle: const Text(
-                                                  'Review, complete or move to another day'),
-                                              children: [
-                                                for (final task
-                                                    in overdue.take(5))
-                                                  TaskRow(
-                                                      key: ValueKey(
-                                                          'overdue-${task.id}'),
-                                                      task: task,
-                                                      date: task.dueDate,
-                                                      service: widget.service,
-                                                      compact: true,
-                                                      emphasizeSchedule: true,
-                                                      onEdit: () =>
-                                                          _edit(task)),
-                                                TextButton(
-                                                    onPressed: () => openPage(
-                                                        context,
-                                                        TaskScreen(
-                                                            date: _day,
-                                                            hiveService:
-                                                                widget.service,
-                                                            initialFilter:
-                                                                'Overdue')),
-                                                    child: const Text(
-                                                        'View all overdue tasks')),
-                                              ]),
-                                        if (tasks.isNotEmpty)
-                                          Card(
-                                              margin: const EdgeInsets.only(
-                                                  bottom: 8),
-                                              child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.all(12),
-                                                  child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Text(
-                                                            '$done of ${tasks.length} tasks completed',
-                                                            style: Theme.of(
-                                                                    context)
-                                                                .textTheme
-                                                                .titleSmall
-                                                                ?.copyWith(
-                                                                    fontWeight:
-                                                                        FontWeight
-                                                                            .w500,
-                                                                    fontFeatures: const [
-                                                                  FontFeature
-                                                                      .tabularFigures()
-                                                                ])),
-                                                        const SizedBox(
-                                                            height: 8),
-                                                        LinearProgressIndicator(
-                                                            value: done /
-                                                                tasks.length,
-                                                            minHeight: 4,
-                                                            borderRadius:
-                                                                BorderRadius
-                                                                    .circular(
-                                                                        4),
-                                                            semanticsLabel:
-                                                                'Today task completion progress',
-                                                            semanticsValue:
-                                                                '${(done / tasks.length * 100).round()}'),
-                                                      ]))),
-                                        const SizedBox(height: 8),
-                                        Align(
-                                          alignment:
-                                              AlignmentDirectional.centerStart,
-                                          child: OutlinedButton.icon(
-                                              onPressed: () => openPage(
-                                                  context,
-                                                  JournalView(
-                                                      hiveService:
-                                                          widget.service,
-                                                      initialDate: _day)),
-                                              icon: const Icon(
-                                                  Icons.edit_note_outlined),
-                                              label: const Text(
-                                                  'Reflect on today')),
-                                        ),
-                                        if (motto != null)
-                                          Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      vertical: 20),
-                                              child: Text(motto.quote,
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .bodyLarge)),
-                                        const SizedBox(height: 20),
-                                        if (done > 0)
-                                          ExpansionTile(
-                                              tilePadding: EdgeInsets.zero,
-                                              title: Text('Completed ($done)'),
-                                              children: tasks
-                                                  .where(taskCompleted)
-                                                  .map((task) => TaskRow(
-                                                      task: task,
-                                                      date: _day,
-                                                      service: widget.service,
-                                                      compact: true,
-                                                      emphasizeSchedule: true,
-                                                      onEdit: () =>
-                                                          _edit(task)))
-                                                  .toList()),
-                                      ],
-                                    ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      for (final task in pending
+                                          .take(_todayTaskPreviewLimit))
+                                        TaskRow(
+                                            key: ValueKey(task.id),
+                                            task: task,
+                                            date: _day,
+                                            service: widget.service,
+                                            compact: true,
+                                            emphasizeSchedule: true,
+                                            onEdit: () => _edit(task)),
+                                      if (pending.length >
+                                          _todayTaskPreviewLimit)
+                                        ExpansionTile(
+                                            tilePadding: EdgeInsets.zero,
+                                            title: Text(
+                                                'Show ${pending.length - _todayTaskPreviewLimit} more tasks'),
+                                            children: [
+                                              for (final task in pending
+                                                  .skip(_todayTaskPreviewLimit))
+                                                TaskRow(
+                                                    key: ValueKey(task.id),
+                                                    task: task,
+                                                    date: _day,
+                                                    service: widget.service,
+                                                    compact: true,
+                                                    emphasizeSchedule: true,
+                                                    onEdit: () => _edit(task)),
+                                            ]),
+                                      if (overdue.isNotEmpty)
+                                        ExpansionTile(
+                                            tilePadding: EdgeInsets.zero,
+                                            title: Text(
+                                                'Overdue (${overdue.length})'),
+                                            subtitle: const Text(
+                                                'Review, complete or move to another day'),
+                                            children: [
+                                              for (final task
+                                                  in overdue.take(5))
+                                                TaskRow(
+                                                    key: ValueKey(
+                                                        'overdue-${task.id}'),
+                                                    task: task,
+                                                    date: task.dueDate,
+                                                    service: widget.service,
+                                                    compact: true,
+                                                    emphasizeSchedule: true,
+                                                    onEdit: () => _edit(task)),
+                                              TextButton(
+                                                  onPressed: () => openPage(
+                                                      context,
+                                                      TaskScreen(
+                                                          date: _day,
+                                                          hiveService:
+                                                              widget.service,
+                                                          initialFilter:
+                                                              'Overdue')),
+                                                  child: const Text(
+                                                      'View all overdue tasks')),
+                                            ]),
+                                      if (tasks.isNotEmpty)
+                                        Card(
+                                            margin: const EdgeInsets.only(
+                                                bottom: 8),
+                                            child: Padding(
+                                                padding:
+                                                    const EdgeInsets.all(12),
+                                                child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text(
+                                                          '$done of ${tasks.length} tasks completed',
+                                                          style: Theme.of(
+                                                                  context)
+                                                              .textTheme
+                                                              .titleSmall
+                                                              ?.copyWith(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w500,
+                                                                  fontFeatures: const [
+                                                                FontFeature
+                                                                    .tabularFigures()
+                                                              ])),
+                                                      const SizedBox(height: 8),
+                                                      LinearProgressIndicator(
+                                                          value: done /
+                                                              tasks.length,
+                                                          minHeight: 4,
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(4),
+                                                          semanticsLabel:
+                                                              'Today task completion progress',
+                                                          semanticsValue:
+                                                              '${(done / tasks.length * 100).round()}'),
+                                                    ]))),
+                                      const SizedBox(height: 8),
+                                      Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: OutlinedButton.icon(
+                                            onPressed: () => openPage(
+                                                context,
+                                                JournalView(
+                                                    hiveService: widget.service,
+                                                    initialDate: _day)),
+                                            icon: const Icon(
+                                                Icons.edit_note_outlined),
+                                            label:
+                                                const Text('Reflect on today')),
+                                      ),
+                                      if (motto != null)
+                                        Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 20),
+                                            child: Text(motto.quote,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodyLarge)),
+                                      const SizedBox(height: 20),
+                                      if (done > 0)
+                                        ExpansionTile(
+                                            tilePadding: EdgeInsets.zero,
+                                            title: Text('Completed ($done)'),
+                                            children: tasks
+                                                .where(taskCompleted)
+                                                .map((task) => TaskRow(
+                                                    task: task,
+                                                    date: _day,
+                                                    service: widget.service,
+                                                    compact: true,
+                                                    emphasizeSchedule: true,
+                                                    onEdit: () => _edit(task)))
+                                                .toList()),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
+                      );
+                      if (hasSharedWallpaper) return content;
+
+                      final palette = widget.service.getDashboardPalette();
+                      return DashboardWallpaperBackground(
+                        palette: palette,
+                        style: DashboardThemeStyle.of(
+                            widget.service.getDashboardTheme(),
+                            palette: palette),
+                        child: content,
                       );
                     }),
               ));
@@ -549,7 +545,10 @@ class _PlanViewState extends State<PlanView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = _planningTheme(context);
+    final planningTheme = _planningTheme(context);
+    final theme = DashboardWallpaperBackground.isPresent(context)
+        ? planningTheme.copyWith(scaffoldBackgroundColor: Colors.transparent)
+        : planningTheme;
     final scheme = theme.colorScheme;
     final period = _periods[_scale].toLowerCase();
     return Theme(

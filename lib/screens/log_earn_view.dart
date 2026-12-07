@@ -68,7 +68,6 @@ class _LogEarnViewState extends State<LogEarnView> {
                 .clamp(0.0, 1.0)
                 .toDouble();
         return Scaffold(
-          backgroundColor: style.background,
           body: SafeArea(
             child: Center(
               child: ConstrainedBox(

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:momentum/constants/dashboard_themes.dart';
 import 'package:momentum/main.dart';
 import 'package:momentum/models/productivity_snapshot.dart';
 import 'package:momentum/models/task_model.dart';
@@ -13,6 +14,9 @@ import 'package:momentum/screens/month_view.dart';
 import 'package:momentum/screens/year_view.dart';
 import 'package:momentum/screens/journal_view.dart';
 import 'package:momentum/screens/journey_timeline_view.dart';
+import 'package:momentum/screens/log_earn_view.dart';
+import 'package:momentum/screens/motivation_motto_dashboard_view.dart';
+import 'package:momentum/screens/productivity_timeline_view.dart';
 import 'package:momentum/screens/reward_money_history_view.dart';
 import 'package:momentum/screens/streak_view.dart';
 import 'package:momentum/services/hive_service.dart';
@@ -99,8 +103,8 @@ void main() {
     final image = find.byKey(ValueKey<String>(wallpaper));
     expect(image, findsOneWidget);
 
-    final scaffold =
-        find.ancestor(of: image, matching: find.byType(Scaffold)).first;
+    final scaffold = find.descendant(
+        of: find.byType(TodayView), matching: find.byType(Scaffold));
     expect(tester.widget<Scaffold>(scaffold).extendBodyBehindAppBar, isTrue);
     final appBar =
         find.ancestor(of: find.text('Today'), matching: find.byType(AppBar));
@@ -118,6 +122,71 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(dateLabel).dy, lessThan(dateTop));
     expect(tester.getRect(image), wallpaperBounds);
+    await close(tester);
+  });
+
+  testWidgets('the selected wallpaper follows tabs and feature pages',
+      (tester) async {
+    await launch(tester);
+
+    Finder selectedImage() => find.byKey(
+        ValueKey(dashboardWallpaperAssets[service.getDashboardPalette()]!));
+
+    final wallpaperBounds = tester.getRect(selectedImage());
+
+    void expectWallpaperBehind(Finder screen) {
+      expect(
+        find.ancestor(
+            of: screen, matching: find.byType(DashboardWallpaperBackground)),
+        findsOneWidget,
+      );
+      final scaffold =
+          find.descendant(of: screen, matching: find.byType(Scaffold)).first;
+      final element = tester.element(scaffold);
+      expect(
+        tester.widget<Scaffold>(scaffold).backgroundColor ??
+            Theme.of(element).scaffoldBackgroundColor,
+        Colors.transparent,
+      );
+      expect(selectedImage(), findsOneWidget);
+      expect(tester.getRect(selectedImage()), wallpaperBounds);
+    }
+
+    await destination(tester, 'Plan');
+    expectWallpaperBehind(find.byType(PlanView));
+    await destination(tester, 'Progress');
+    expectWallpaperBehind(find.byType(ProductivityTimelineView));
+    await destination(tester, 'More');
+    expectWallpaperBehind(find.byType(MoreView));
+
+    await tester.tap(find.byTooltip('Open Settings'));
+    await tester.pumpAndSettle();
+    expectWallpaperBehind(find.byType(SettingsView));
+
+    final previousImage = selectedImage();
+    await tester.runAsync(
+        () => service.setDashboardPalette(DashboardPaletteType.oceanTeal));
+    await tester.pumpAndSettle();
+    expect(service.getDashboardPalette(), DashboardPaletteType.oceanTeal);
+    expect(previousImage, findsNothing);
+    expectWallpaperBehind(find.byType(SettingsView));
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    for (final (name, screen) in [
+      ('Log & Earn', find.byType(LogEarnView)),
+      ('Motivation', find.byType(MotivationMottoDashboardView)),
+    ]) {
+      await tester.enterText(find.byType(TextField), name);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, name));
+      await tester.pumpAndSettle();
+      expectWallpaperBehind(screen);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    await destination(tester, 'Today');
+    expectWallpaperBehind(find.byType(TodayView));
     await close(tester);
   });
 

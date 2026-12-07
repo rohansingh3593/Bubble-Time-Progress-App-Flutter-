@@ -28,11 +28,17 @@ class DashboardWallpaperBackground extends StatelessWidget {
     required this.palette,
     required this.style,
     required this.child,
+    this.overlayOpacity,
   });
 
   final DashboardPaletteType palette;
   final DashboardThemeStyle style;
   final Widget child;
+  final double? overlayOpacity;
+
+  static bool isPresent(BuildContext context) =>
+      context.findAncestorWidgetOfExactType<DashboardWallpaperBackground>() !=
+      null;
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +69,7 @@ class DashboardWallpaperBackground extends StatelessWidget {
                 key: ValueKey(asset),
                 fit: BoxFit.cover,
                 alignment: Alignment.center,
+                excludeFromSemantics: true,
                 filterQuality: FilterQuality.medium,
                 errorBuilder: (context, error, stackTrace) =>
                     ColoredBox(color: style.background),
@@ -71,7 +78,7 @@ class DashboardWallpaperBackground extends StatelessWidget {
           ),
         ColoredBox(
           color: (style.dark ? Colors.black : Colors.white)
-              .withValues(alpha: style.dark ? 0.45 : 0.22),
+              .withValues(alpha: overlayOpacity ?? (style.dark ? 0.45 : 0.22)),
         ),
         child,
       ],
