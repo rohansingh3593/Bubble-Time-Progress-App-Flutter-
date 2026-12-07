@@ -30,7 +30,6 @@ migrate_working_dir/
 /.codex/
 /.cursor/
 /graphify-out/
-/AGENTS.md
 /CLAUDE.md
 /graph.ps1
 

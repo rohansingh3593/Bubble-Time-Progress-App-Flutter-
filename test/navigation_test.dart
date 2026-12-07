@@ -89,25 +89,35 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('Today displays the selected wallpaper beside the date',
+  testWidgets('Today keeps the selected wallpaper fixed behind its app bar',
       (tester) async {
     await launch(tester);
+    tester.view.physicalSize = const Size(390, 320);
+    await tester.pumpAndSettle();
+
     final wallpaper = dashboardWallpaperAssets[service.getDashboardPalette()]!;
     final image = find.byKey(ValueKey<String>(wallpaper));
     expect(image, findsOneWidget);
 
-    final scaffold = tester.widget<Scaffold>(
-        find.ancestor(of: image, matching: find.byType(Scaffold)).first);
-    expect(scaffold.extendBodyBehindAppBar, isFalse);
+    final scaffold =
+        find.ancestor(of: image, matching: find.byType(Scaffold)).first;
+    expect(tester.widget<Scaffold>(scaffold).extendBodyBehindAppBar, isTrue);
     final appBar =
         find.ancestor(of: find.text('Today'), matching: find.byType(AppBar));
     final date = MaterialLocalizations.of(tester.element(image))
         .formatFullDate(DateTime.now());
-    expect(tester.getTopLeft(image).dy,
-        greaterThan(tester.getRect(appBar).bottom));
-    expect(tester.getRect(image).overlaps(tester.getRect(find.text(date))),
-        isFalse);
-    expect(tester.getSize(image).height, 64);
+    final dateLabel = find.text(date);
+    final dateTop = tester.getTopLeft(dateLabel).dy;
+    final wallpaperBounds = tester.getRect(image);
+    expect(tester.widget<AppBar>(appBar).backgroundColor, Colors.transparent);
+    expect(tester.widget<Image>(image).fit, BoxFit.cover);
+    expect(wallpaperBounds, tester.getRect(scaffold));
+    expect(dateTop, greaterThan(tester.getRect(appBar).bottom));
+
+    await tester.drag(find.byType(ListView), const Offset(0, -90));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(dateLabel).dy, lessThan(dateTop));
+    expect(tester.getRect(image), wallpaperBounds);
     await close(tester);
   });
 
