@@ -1,3 +1,28 @@
+<#
+.SYNOPSIS
+Checks a development backend port and prints LAN URLs for phone testing.
+
+.DESCRIPTION
+Run the examples from the repository root. Uses Windows netstat and network interfaces
+to find the requested port and non-loopback IPv4 addresses. The script sends an HTTP GET
+to each candidate address from the computer and prints URLs to try on the phone.
+Phone reachability requires checking one of those URLs on the phone itself.
+
+.PARAMETER Port
+Port to inspect and probe. Defaults to 8000. Use the port from server_run.ps1 or api_test.ps1.
+
+.EXAMPLE
+.\script\mobile_lan_check.ps1
+
+.EXAMPLE
+.\script\mobile_lan_check.ps1 -Port 8001
+
+.NOTES
+Start the backend first. The script exits with 1 if it finds no matching netstat entry
+or no candidate LAN address. It prints a firewall command for troubleshooting.
+#>
+
+[CmdletBinding()]
 param(
     [int]$Port = 8000
 )

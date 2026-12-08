@@ -1,3 +1,37 @@
+<#
+.SYNOPSIS
+Removes generated Flutter files and matching Windows application data.
+
+.DESCRIPTION
+Run the examples from the repository root. This destructive script stops matching
+Windows app processes, calls flutter clean when Flutter is on PATH, and removes
+generated project directories. It also recursively deletes selected application
+data directories under LOCALAPPDATA and APPDATA.
+
+The default app-data cleanup includes the com.example directory and top-level
+folders whose names contain bubble, progress, task, streak, journal, or journey.
+Unrelated applications and user data can match those names. Inspect and back up
+the matching locations before running the default cleanup.
+
+.PARAMETER DeepScan
+Also recursively searches both app-data roots and deletes files ending in .hive,
+.lock, .db, .sqlite, .sqlite3, or .isar. This can delete storage from unrelated
+applications across the current Windows user's profile.
+
+.EXAMPLE
+.\script\clean_up.ps1
+Runs the default build and application-data cleanup. Back up matching data first.
+
+.EXAMPLE
+.\script\clean_up.ps1 -DeepScan
+Adds broad database and lock-file deletion. Use this only in a disposable test profile.
+
+.NOTES
+This script is intended for Windows and targets the current user's app-data roots as
+well as the project. Get-Help .\script\clean_up.ps1 -Full displays help safely.
+#>
+
+[CmdletBinding()]
 param(
   [switch]$DeepScan
 )

@@ -6,11 +6,13 @@ import 'package:image_picker/image_picker.dart';
 import '../models/instruction.dart';
 import '../models/task_model.dart';
 import '../models/task_step.dart';
-import '../utils/entity_id.dart';
 import '../services/hive_service.dart';
+import '../services/voice_task_service.dart';
+import '../utils/entity_id.dart';
 import '../utils/task_time_utils.dart';
 import '../utils/text_formatters.dart';
 import 'recoverable_delete.dart';
+import 'task_voice_dialog.dart';
 
 const List<String> _priorityOptions = [
   'Low',
@@ -74,6 +76,7 @@ Future<Task?> showTaskFormDialog(
   bool advanced = isEditing;
   String? nameError;
   String? saveError;
+  List<String> voiceNotes = const [];
   final initialDescription =
       initialTask == null ? '' : taskDescriptionForEditing(initialTask);
   final initialSchedule = _parseSchedule(initialDescription);
@@ -117,6 +120,69 @@ Future<Task?> showTaskFormDialog(
       normalizeTaskDuration(initialTask?.estimatedMinutes);
   final projectPhases = _ProjectPhaseDraft.fromTask(initialTask);
   final draftInstructions = <InstructionRule>[];
+
+  void setTaskTime(TimeOfDay time) {
+    final start = taskTime;
+    final end = taskEndTime;
+    final duration = start == null || end == null
+        ? 60
+        : ((end.hour - start.hour) * 60 + end.minute - start.minute + 1440) %
+            1440;
+    taskTime = time;
+    taskEndTime = _addMinutes(time, duration == 0 ? 60 : duration);
+    hourSlot = time.hour;
+  }
+
+  Future<void> useVoice(BuildContext dialogContext, StateSetter update) async {
+    FocusScope.of(dialogContext).unfocus();
+    final existingSteps = repeatTask
+        ? const <TaskStep>[]
+        : _ProjectPhaseDraft.toSteps(projectPhases);
+    final result = await showTaskVoiceDialog(
+      dialogContext,
+      task: Task(
+        id: taskId,
+        task: nameController.text,
+        dueDate: dueDate,
+        repeatTask: repeatTask,
+        steps: existingSteps,
+      ),
+      editing: isEditing,
+      tasks: VoiceTaskService(hiveService),
+    );
+    if (result == null || !dialogContext.mounted) return;
+    final (:draft, :preview) = result;
+
+    update(() {
+      if (draft.title.isNotEmpty) {
+        nameController.text = preview.task;
+        nameError = null;
+      }
+      if (draft.date case final date?) dueDate = date;
+      if (draft.hour case final hour?) {
+        setTaskTime(TimeOfDay(hour: hour, minute: draft.minute));
+      }
+      if (draft.steps.isNotEmpty) {
+        final newSteps = taskSteps(preview).skip(existingSteps.length).toList();
+        if (existingSteps.isEmpty && projectPhases.length == 1) {
+          final first = newSteps.removeAt(0);
+          projectPhases.single.nameController.text = first.name;
+          projectPhases.single.durationMinutes = first.minutes;
+        }
+        projectPhases.addAll(newSteps.map(_ProjectPhaseDraft.fromStep));
+        advanced = true;
+      } else if (draft.minutes case final minutes?) {
+        if (repeatTask) {
+          selectedRoutineMinutes = minutes;
+        } else {
+          projectPhases.first.durationMinutes = minutes;
+        }
+        advanced = true;
+      }
+      voiceNotes = draft.notes;
+    });
+  }
+
   void syncStatusForTaskType() {
     if (repeatTask) {
       selectedStatus = 'Not Updated';
@@ -182,7 +248,7 @@ Future<Task?> showTaskFormDialog(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        for (final note in reviewNotes)
+                        for (final note in [...reviewNotes, ...voiceNotes])
                           Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: Text(note,
@@ -204,6 +270,18 @@ Future<Task?> showTaskFormDialog(
                           onChanged: (_) {
                             setDialogState(() {});
                           },
+                        ),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            icon: const Icon(Icons.mic_none_outlined),
+                            label: Text(isEditing
+                                ? 'Update by voice'
+                                : 'Add by voice'),
+                            onPressed: saving
+                                ? null
+                                : () => useVoice(context, setDialogState),
+                          ),
                         ),
                         const SizedBox(height: 12),
                         Container(
@@ -262,22 +340,9 @@ Future<Task?> showTaskFormDialog(
                                           context: context,
                                           initialTime:
                                               taskTime ?? TimeOfDay.now());
-                                      if (picked != null && context.mounted)
-                                        setDialogState(() {
-                                          final duration = taskTime != null &&
-                                                  taskEndTime != null
-                                              ? ((taskEndTime!.hour * 60 +
-                                                          taskEndTime!.minute) -
-                                                      (taskTime!.hour * 60 +
-                                                          taskTime!.minute) +
-                                                      1440) %
-                                                  1440
-                                              : 60;
-                                          taskTime = picked;
-                                          taskEndTime = _addMinutes(picked,
-                                              duration == 0 ? 60 : duration);
-                                          hourSlot = picked.hour;
-                                        });
+                                      if (picked != null && context.mounted) {
+                                        setDialogState(() => setTaskTime(picked));
+                                      }
                                     }),
                                 if (taskTime != null)
                                   IconButton(
@@ -2467,6 +2532,18 @@ class _ProjectPhaseDraft {
         descriptionController: TextEditingController(),
       );
 
+  factory _ProjectPhaseDraft.fromStep(TaskStep step) => _ProjectPhaseDraft(
+        id: step.id,
+        status: step.status,
+        durationMinutes: step.minutes,
+        urgent: step.urgent,
+        important: step.important,
+        actualMinutes: step.actualMinutes,
+        completedAt: step.completedAt,
+        nameController: TextEditingController(text: step.name),
+        descriptionController: TextEditingController(text: step.description),
+      );
+
   static List<_ProjectPhaseDraft> fromTask(Task? task) {
     final steps = task == null ? <TaskStep>[] : taskSteps(task);
     if (steps.isEmpty) {
@@ -2475,20 +2552,7 @@ class _ProjectPhaseDraft {
             minutes: normalizeTaskDuration(task?.estimatedMinutes))
       ];
     }
-    return steps
-        .map((step) => _ProjectPhaseDraft(
-              id: step.id,
-              status: step.status,
-              durationMinutes: step.minutes,
-              urgent: step.urgent,
-              important: step.important,
-              actualMinutes: step.actualMinutes,
-              completedAt: step.completedAt,
-              nameController: TextEditingController(text: step.name),
-              descriptionController:
-                  TextEditingController(text: step.description),
-            ))
-        .toList();
+    return steps.map(_ProjectPhaseDraft.fromStep).toList();
   }
 
   static List<TaskStep> toSteps(List<_ProjectPhaseDraft> phases) => phases

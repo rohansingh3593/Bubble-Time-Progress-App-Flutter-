@@ -25,7 +25,7 @@ void main() {
   });
 
   Future<void> openEditor(
-      WidgetTester tester, Task task, void Function(Task?) save) async {
+      WidgetTester tester, Task? task, void Function(Task?) save) async {
     await tester.binding.setSurfaceSize(const Size(1000, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(
@@ -33,13 +33,76 @@ void main() {
             body: Builder(
       builder: (context) => TextButton(
         onPressed: () async => save(await showTaskFormDialog(context,
-            date: day, initialTask: task, actionLabel: 'Save Task')),
+            date: day,
+            initialTask: task,
+            actionLabel: task == null ? 'Add Task' : 'Save Task')),
         child: const Text('Edit'),
       ),
     ))));
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
   }
+
+  Future<void> enterVoiceCommand(WidgetTester tester, String command) async {
+    final transcript = find.widgetWithText(TextField, 'Transcript');
+    await tester.enterText(transcript, command);
+    await tester.tap(find.text('Use in task form'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('voice fills a new task and waits for the form to save',
+      (tester) async {
+    Task? result;
+    await openEditor(tester, null, (value) => result = value);
+    await tester.tap(find.text('Add by voice'));
+    await tester.pumpAndSettle();
+    await enterVoiceCommand(tester,
+        'Add write report on 2026-10-29 at 6:30 pm for 25 minutes with steps plan, send');
+
+    expect(find.widgetWithText(TextField, 'write report'), findsOneWidget);
+    expect(result, isNull);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Add Task'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(result!.task, 'write report');
+    expect(result!.dueDate, DateTime(2026, 10, 29, 18, 30));
+    expect(result!.steps!.map((step) => step.name), ['plan', 'send']);
+    expect(result!.steps!.map((step) => step.minutes), [13, 12]);
+  });
+
+  testWidgets('voice edits the open task and preserves unrelated fields',
+      (tester) async {
+    final step = TaskStep(name: 'Outline', minutes: 10);
+    final task = Task(
+      task: 'Report',
+      dueDate: day,
+      description: 'Original notes',
+      priority: 'High',
+      steps: [step],
+    );
+    Task? result;
+    await openEditor(tester, task, (value) => result = value);
+    await tester.tap(find.text('Update by voice'));
+    await tester.pumpAndSettle();
+    await enterVoiceCommand(tester, 'Rename Other task to Weekly review');
+    expect(find.text('Use an edit or rename command for this task.'),
+        findsOneWidget);
+    await enterVoiceCommand(tester, 'Rename this task to Weekly review');
+
+    expect(find.widgetWithText(TextField, 'Weekly review'), findsOneWidget);
+    expect(result, isNull);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Save Task'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(result!.id, task.id);
+    expect(result!.task, 'Weekly review');
+    expect(result!.dueDate, day);
+    expect(result!.description, task.description);
+    expect(result!.priority, task.priority);
+    expect(result!.steps!.single.id, step.id);
+  });
 
   testWidgets('editing and reordering keeps completion attached to step IDs',
       (tester) async {

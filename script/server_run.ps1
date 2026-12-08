@@ -1,3 +1,47 @@
+<#
+.SYNOPSIS
+Starts the Momentum FastAPI development backend with Uvicorn reload.
+
+.DESCRIPTION
+Run the examples from the repository root. The script locates backend/ and requirements.txt
+from its own path, creates a Windows Python virtual environment when needed, and
+starts the API in the current terminal. It prints local and LAN HTTP and WebSocket URLs.
+Press Ctrl+C to stop the server.
+
+.PARAMETER VenvName
+Repository-relative Python virtual environment directory. Defaults to .venv_backend.
+
+.PARAMETER HostAddress
+Uvicorn bind address. Defaults to 0.0.0.0, which exposes the server on available interfaces.
+Use 127.0.0.1 for local-only development.
+
+.PARAMETER Port
+HTTP and WebSocket port. Defaults to 8000.
+
+.PARAMETER MongoUrl
+MongoDB connection URI. Defaults to mongodb://localhost:27017. The script prints this URI.
+
+.PARAMETER MongoDatabase
+MongoDB database name. Defaults to momentum_task_app.
+
+.PARAMETER SkipInstall
+Skips the pip installation step. Use an environment that already has the backend dependencies.
+
+.EXAMPLE
+.\script\server_run.ps1
+
+.EXAMPLE
+.\script\server_run.ps1 -HostAddress 127.0.0.1 -Port 8001 -MongoDatabase momentum_task_test
+
+.EXAMPLE
+.\script\server_run.ps1 -VenvName .venv_backend -SkipInstall
+
+.NOTES
+Requires Python 3 and a reachable MongoDB. The backend creates its task index at startup.
+The script starts a development server.
+#>
+
+[CmdletBinding()]
 param(
     [string]$VenvName = ".venv_backend",
     [string]$HostAddress = "0.0.0.0",

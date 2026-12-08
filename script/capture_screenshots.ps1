@@ -1,3 +1,59 @@
+<#
+.SYNOPSIS
+Captures Momentum reference screens and generates a local HTML gallery.
+
+.DESCRIPTION
+Run the examples from the repository root. Uses Flutter widget tests with synthetic data
+and a cached Inter font, then calls the Python gallery generator. With no options it
+captures every palette in light and dark mode under screenshots/phone/<timestamp>.
+
+.PARAMETER Theme
+Capture mode. Accepts light, dark, or both. Defaults to both.
+
+.PARAMETER Palette
+Palette key, display name, or all. Defaults to all. Accepts a positional value and has
+the alias ThemeName.
+
+.PARAMETER OutputDirectory
+Capture or inventory directory. Relative paths resolve from the repository root. Supply
+a new directory for a fresh capture or an existing one with -Resume or -InventoryOnly.
+
+.PARAMETER FontDirectory
+Folder containing cached Inter TTF files. Defaults to %APPDATA%\com.example\Momentum.
+
+.PARAMETER Screen
+A screen ID or a comma-separated list of screen IDs, such as 00-app-shell,01-dashboard.
+Omit it to capture all reference screens.
+
+.PARAMETER Resume
+Reuses an output directory and skips palette and theme combinations with a manifest.
+
+.PARAMETER InventoryOnly
+Regenerates the inventory for the supplied -OutputDirectory from existing manifests or
+images. Requires Python 3.
+
+.EXAMPLE
+.\script\capture_screenshots.ps1
+
+.EXAMPLE
+.\script\capture_screenshots.ps1 -Palette oceanTeal -Theme dark -Screen 01-dashboard
+
+.EXAMPLE
+.\script\capture_screenshots.ps1 -FontDirectory 'C:\MomentumFonts' -Theme light
+Replace C:\MomentumFonts with an existing Inter font cache directory.
+
+.EXAMPLE
+.\script\capture_screenshots.ps1 -OutputDirectory .\screenshots\phone\review -Resume
+
+.EXAMPLE
+.\script\capture_screenshots.ps1 -OutputDirectory .\screenshots\phone\review -InventoryOnly
+
+.NOTES
+Run flutter pub get before capturing. See docs/SCREENSHOTS.md for font setup and the
+screen inventory. Capture output includes PNGs, manifests, index.html, and
+screenshot-inventory.md.
+#>
+
 [CmdletBinding()]
 param(
     [ValidateSet('light', 'dark', 'both')][string]$Theme = 'both',

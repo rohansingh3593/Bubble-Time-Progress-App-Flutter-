@@ -1,7 +1,6 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
+import '../fluttertemplates/ai/voice_assistant.dart';
 import '../models/task_model.dart';
 import '../models/voice_task_draft.dart';
 import '../services/hive_service.dart';
@@ -9,7 +8,6 @@ import '../services/offline_voice_service.dart';
 import '../services/voice_task_parser.dart';
 import '../services/voice_task_service.dart';
 import '../widgets/quick_add_task_dialog.dart';
-import '../widgets/voice_listening_indicator.dart';
 
 class VoiceTasksScreen extends StatefulWidget {
   final HiveService hiveService;
@@ -22,106 +20,27 @@ class VoiceTasksScreen extends StatefulWidget {
   State<VoiceTasksScreen> createState() => _VoiceTasksScreenState();
 }
 
-class _VoiceTasksScreenState extends State<VoiceTasksScreen>
-    with WidgetsBindingObserver {
+class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
   final _transcript = TextEditingController();
-  late final VoiceCapture _capture;
   late final VoiceTaskService _tasks;
   List<VoiceTaskDraft> _drafts = [];
   final _selected = <String, String>{};
   final _saved = <String>{};
-  Timer? _limit;
-  String _language = '';
-  String _state = 'ready';
   String? _error;
   bool _saving = false;
-  int _epoch = 0;
+  bool _voiceBusy = false;
 
   @override
   void initState() {
     super.initState();
-    _capture = widget.capture ?? OfflineVoiceService();
     _tasks = widget.taskService ?? VoiceTaskService(widget.hiveService);
-    WidgetsBinding.instance.addObserver(this);
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed &&
-        (_state == 'listening' || _state == 'preparing')) {
-      _cancelRecording();
-    }
-  }
-
-  Future<void> _cancelRecording() async {
-    _epoch++;
-    _limit?.cancel();
-    var message = 'Recording cancelled. Tap the microphone when you are ready.';
-    try {
-      await _capture.cancel();
-    } catch (error) {
-      message = _message(error);
-    }
-    if (mounted) {
-      setState(() {
-        _state = 'ready';
-        _error = message;
-      });
-    }
-  }
-
-  Future<void> _start() async {
-    final epoch = ++_epoch;
-    setState(() {
-      _state = 'preparing';
-      _error = null;
-    });
-    try {
-      await _capture.start();
-      if (!mounted || epoch != _epoch) return;
-      setState(() => _state = 'listening');
-      _limit =
-          Timer(const Duration(seconds: OfflineVoiceService.maxSeconds), _stop);
-    } catch (error) {
-      if (mounted && epoch == _epoch) {
-        setState(() {
-          _state = 'ready';
-          _error = _message(error);
-        });
-      }
-    }
-  }
-
-  Future<void> _stop() async {
-    if (_state != 'listening') return;
-    final epoch = _epoch;
-    _limit?.cancel();
-    setState(() => _state = 'transcribing');
-    try {
-      final text = await _capture.stopAndTranscribe(language: _language);
-      if (!mounted || epoch != _epoch) return;
-      setState(() {
-        _state = 'ready';
-        _drafts = [];
-        _transcript.text = text;
-        _error = text.trim().isEmpty
-            ? 'No clear speech detected. Try again or type your command.'
-            : null;
-      });
-      if (text.trim().isNotEmpty) {
-        _analyse();
-        if (_drafts.length == 1 &&
-            _drafts.single.action == VoiceTaskAction.add) {
-          await _review(_drafts.single);
-        }
-      }
-    } catch (error) {
-      if (mounted && epoch == _epoch) {
-        setState(() {
-          _state = 'ready';
-          _error = _message(error);
-        });
-      }
+  Future<void> _acceptTranscript(String text) async {
+    _transcript.text = text;
+    _analyse();
+    if (_drafts.length == 1 && _drafts.single.action == VoiceTaskAction.add) {
+      await _review(_drafts.single);
     }
   }
 
@@ -217,17 +136,13 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen>
 
   @override
   void dispose() {
-    _epoch++;
-    _limit?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    unawaited(_capture.dispose().catchError((Object _) {}));
     _transcript.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final ready = _state == 'ready' && !_saving;
+    final ready = !_voiceBusy && !_saving;
     return PopScope(
         canPop: !_saving,
         child: Scaffold(
@@ -239,47 +154,12 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen>
               const Text(
                   'Record in Hindi, English, or both. Audio stays on this device.'),
               const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: _language,
-                decoration: const InputDecoration(labelText: 'Speech language'),
-                items: const [
-                  DropdownMenuItem(
-                      value: '', child: Text('Hindi + English (automatic)')),
-                  DropdownMenuItem(value: 'hi', child: Text('Hindi')),
-                  DropdownMenuItem(value: 'en', child: Text('English')),
-                ],
-                onChanged: ready
-                    ? (value) => setState(() => _language = value ?? '')
-                    : null,
+              VoiceAssistant(
+                capture: widget.capture,
+                enabled: !_saving,
+                onBusyChanged: (busy) => setState(() => _voiceBusy = busy),
+                onTranscript: _acceptTranscript,
               ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                icon: Icon(_state == 'listening'
-                    ? Icons.stop
-                    : Icons.mic_none_outlined),
-                onPressed: _state == 'listening'
-                    ? _stop
-                    : ready
-                        ? _start
-                        : null,
-                label: Text(switch (_state) {
-                  'preparing' => 'Preparing offline voice…',
-                  'transcribing' => 'Transcribing on this device…',
-                  'listening' => 'Stop recording (maximum 30 seconds)',
-                  _ => 'Record a command',
-                }),
-              ),
-              if (_state == 'preparing' || _state == 'transcribing')
-                const LinearProgressIndicator(),
-              if (_state == 'listening')
-                VoiceListeningIndicator(
-                  level: _capture.level,
-                  maxSeconds: OfflineVoiceService.maxSeconds,
-                ),
-              if (_state == 'listening')
-                TextButton(
-                    onPressed: _cancelRecording,
-                    child: const Text('Cancel recording')),
               const SizedBox(height: 16),
               TextField(
                 controller: _transcript,

@@ -69,6 +69,10 @@ __pycache__/
 # Local screenshot captures and generated galleries/reports.
 /screenshots/phone/
 /screenshots/manual/
+/examine/voice_assistant/runs/
+/examine/voice_assistant/logs/
+/examine/voice_assistant/screenshots/
+/examine/voice_assistant/recordings/
 
 # Recreated and verified by tool/prepare_voice_model.py before packaging.
 /assets/offline_voice/*.onnx

@@ -1,9 +1,57 @@
+<#
+.SYNOPSIS
+Runs Momentum with cloud sync pointed at a development API and WebSocket server.
+
+.DESCRIPTION
+Run the examples from the repository root. Start the backend first using server_run.ps1.
+The script resolves the app project, detects a LAN IPv4 address when no API host is
+supplied, and passes the API, WebSocket, and development user settings to flutter run.
+The debug session stays in the current terminal.
+
+.PARAMETER DeviceId
+Flutter device ID from flutter devices. Omit it to let Flutter select the target.
+
+.PARAMETER ApiHost
+Backend hostname or IPv4 address without a scheme or port. Defaults to a detected
+LAN IPv4 address. Use 10.0.2.2 for a standard Android emulator reaching the host.
+
+.PARAMETER Port
+Backend HTTP and WebSocket port. Defaults to 8000.
+
+.PARAMETER UserId
+Development identity for task sync. Defaults to dev-user.
+
+.PARAMETER SkipPubGet
+Skips the preliminary flutter pub get. Flutter run can still resolve dependencies.
+
+.PARAMETER Flavor
+Product flavor to pass to Flutter. Set it to safe when targeting this project's Android app.
+Omit it for a target without product flavors.
+
+.EXAMPLE
+.\script\mobile_api_run.ps1
+
+.EXAMPLE
+.\script\mobile_api_run.ps1 -DeviceId emulator-5554 -ApiHost 10.0.2.2 -Flavor safe
+Use flutter devices to list the actual device IDs.
+
+.EXAMPLE
+.\script\mobile_api_run.ps1 -DeviceId 'YOUR_ANDROID_DEVICE_ID' -ApiHost 192.168.1.8 -Port 8001 -UserId dev-user -Flavor safe -SkipPubGet
+Replace the device ID and LAN address with those of your development setup.
+
+.NOTES
+Requires Flutter and network access from the chosen device to the backend.
+mobile_lan_check.ps1 can help locate a host URL when testing on a phone.
+#>
+
+[CmdletBinding()]
 param(
     [string]$DeviceId = "",
     [string]$ApiHost = "",
     [int]$Port = 8000,
     [string]$UserId = "dev-user",
-    [switch]$SkipPubGet
+    [switch]$SkipPubGet,
+    [string]$Flavor = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -85,6 +133,9 @@ try {
 
     if (-not [string]::IsNullOrWhiteSpace($DeviceId)) {
         $arguments = @("run", "-d", $DeviceId) + $arguments[1..($arguments.Count - 1)]
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Flavor)) {
+        $arguments += @("--flavor", $Flavor)
     }
 
     Invoke-Native -FilePath flutter -Arguments $arguments

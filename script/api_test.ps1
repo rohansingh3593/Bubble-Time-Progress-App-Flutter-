@@ -1,3 +1,62 @@
+<#
+.SYNOPSIS
+Starts the Momentum FastAPI backend and runs HTTP, WebSocket, and task CRUD checks.
+
+.DESCRIPTION
+Run the examples from the repository root. The script finds backend/ and requirements.txt
+relative to its own location, prepares a Windows Python virtual environment, and starts
+Uvicorn as a child process. The default checks include API readiness, a WebSocket handshake,
+and creating, updating, and deleting a uniquely named test task as dev-user. A reachable
+MongoDB is required at backend startup. Use a development database for these checks.
+
+.PARAMETER VenvName
+Repository-relative virtual environment directory. Defaults to test1.
+
+.PARAMETER HostAddress
+Address Uvicorn binds to. Defaults to 0.0.0.0. The local readiness check uses 127.0.0.1.
+
+.PARAMETER Port
+HTTP and WebSocket port. Defaults to 8000.
+
+.PARAMETER MongoUrl
+MongoDB connection URI. Defaults to mongodb://localhost:27017.
+
+.PARAMETER MongoDatabase
+Database used by the backend and task checks. Defaults to momentum_task_app.
+
+.PARAMETER TimeoutSeconds
+Seconds to wait for the API health response. Defaults to 30.
+
+.PARAMETER SkipInstall
+Uses the virtual environment's existing dependencies, including websockets when needed.
+
+.PARAMETER NoDatabaseTest
+Skips the local CRUD and task list checks. MongoDB is still required at startup, and the
+script can still probe the LAN task-list endpoint.
+
+.PARAMETER NoWebSocketTest
+Skips the Python WebSocket handshake check.
+
+.PARAMETER NoKeepAlive
+Stops the API child process after the checks finish. The default keeps it running for
+mobile testing until Ctrl+C or until the process exits.
+
+.EXAMPLE
+.\script\api_test.ps1 -MongoDatabase momentum_task_test -NoKeepAlive
+
+.EXAMPLE
+.\script\api_test.ps1 -Port 8001 -TimeoutSeconds 60 -SkipInstall
+
+.EXAMPLE
+.\script\api_test.ps1 -HostAddress 127.0.0.1 -NoDatabaseTest -NoWebSocketTest -NoKeepAlive
+
+.NOTES
+Requires Python 3 and MongoDB. Uvicorn output goes to api_test_server.log and
+api_test_server_error.log in the repository root. The script stops its child process
+when the checks end due to an error.
+#>
+
+[CmdletBinding()]
 param(
     [string]$VenvName = "test1",
     [string]$HostAddress = "0.0.0.0",

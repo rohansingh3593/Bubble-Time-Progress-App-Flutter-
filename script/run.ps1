@@ -1,3 +1,36 @@
+<#
+.SYNOPSIS
+Runs the Momentum repository's backend and Flutter development checks.
+
+.DESCRIPTION
+Run the examples from the repository root. The script resolves the root from its path.
+It compiles the backend Python source for syntax validation and runs git diff --check.
+By default it also installs backend dependencies into a Python virtual environment and
+runs flutter test. Dependency installation and Flutter test failures are reported as
+warnings. Backend compilation and Git whitespace failures cause a nonzero exit.
+
+.PARAMETER SkipDependencyInstall
+Skips virtual environment creation and pip installation.
+
+.PARAMETER SkipFlutterTest
+Skips the Flutter test suite.
+
+.EXAMPLE
+.\script\run.ps1
+
+.EXAMPLE
+.\script\run.ps1 -SkipDependencyInstall
+
+.EXAMPLE
+.\script\run.ps1 -SkipDependencyInstall -SkipFlutterTest
+
+.NOTES
+Requires Python 3 and Git. The package installation step may need network access.
+The backend environment path is .venv_backend on Windows and /tmp/momentum_backend_venv
+on other hosts.
+#>
+
+[CmdletBinding()]
 param(
     [switch]$SkipDependencyInstall,
     [switch]$SkipFlutterTest

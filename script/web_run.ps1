@@ -1,3 +1,61 @@
+<#
+.SYNOPSIS
+Runs Momentum's Flutter web development server or serves a static web build.
+
+.DESCRIPTION
+Run the examples from the repository root. Resolves the project from the script location.
+The default runs Flutter on the web-server device at 127.0.0.1:8080 and can select a
+nearby unused port. Static mode builds the app and serves build/web through Python.
+Both modes run in the current terminal until stopped.
+
+.PARAMETER HostAddress
+Interface to bind to. Defaults to 127.0.0.1.
+
+.PARAMETER Port
+Preferred web port. Defaults to 8080.
+
+.PARAMETER SkipConfig
+Skips enabling Flutter web support in the user's Flutter configuration.
+
+.PARAMETER SkipPubGet
+Skips the explicit flutter pub get before launch. Flutter still manages dependencies
+as needed during its run or build command.
+
+.PARAMETER StaticBuild
+Serves the compiled Flutter web app using Python's HTTP server.
+
+.PARAMETER SkipBuild
+With -StaticBuild, serves the existing build/web directory.
+
+.PARAMETER StrictPort
+Requires the requested port and fails if it remains busy. Otherwise the script can
+look for an available port within the next 50 ports.
+
+.PARAMETER StopExisting
+Force-stops processes listening on the requested address and port before launch. This
+can stop a service unrelated to Momentum.
+
+.PARAMETER OpenBrowser
+Opens the resolved local URL in the default browser.
+
+.EXAMPLE
+.\script\web_run.ps1 -OpenBrowser
+
+.EXAMPLE
+.\script\web_run.ps1 -StaticBuild -Port 8081 -OpenBrowser
+
+.EXAMPLE
+.\script\web_run.ps1 -StaticBuild -SkipBuild -SkipPubGet -StrictPort
+
+.EXAMPLE
+.\script\web_run.ps1 -HostAddress 127.0.0.1 -Port 8080 -StopExisting -StrictPort
+
+.NOTES
+Port detection uses Windows PowerShell networking commands. Static serving also requires
+Python 3. The Chrome debug launcher in activate.ps1 opens a separate terminal.
+#>
+
+[CmdletBinding()]
 param(
     [string]$HostAddress = "127.0.0.1",
     [int]$Port = 8080,

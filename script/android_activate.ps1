@@ -1,50 +1,73 @@
 
-$env:ANDROID_EMULATOR_ID = "BubbleTimeAndroid"
-$env:SKIP_FLUTTER_TESTS = "0"
-$env:FLUTTER_ENTRYPOINT = "lib/main.dart"
+<#
+.SYNOPSIS
+Builds, verifies, installs, and launches Momentum's safe debug APK on an Android emulator.
 
-# ============================================================
-# Flutter Android Emulator Launcher
-# Windows PowerShell 5.1+
-# Project: Bubble-Time-Progress-App-Flutter
-#
-# Features:
-# 1. Validate Flutter project and Android SDK
-# 2. Detect compatible Java 17/21
-# 3. Validate and recover Android emulator
-# 4. Launch BubbleTimeAndroid if needed
-# 5. Verify actual Android boot completion
-# 6. Inspect source directory and Git branch
-# 7. Clean and rebuild latest Flutter code
-# 8. Build safe-flavor debug APK
-# 9. Verify APK size, timestamp, SHA256 and package ID
-# 10. Install APK on the correct emulator
-# 11. Launch updated application
-#
-# Does not delete emulator data or pull Git branches.
-# ============================================================
+.DESCRIPTION
+Run the examples from the repository root. Resolves the Flutter project and Android SDK,
+selects Java 17 or 21, and waits for the requested Android virtual device (AVD) to boot.
+Creates a missing AVD with an Android 35 Google APIs x86_64 image and backs up orphaned
+AVD files before recovery. The default workflow cleans generated Flutter files, fetches
+dependencies, runs tests, and builds the APK.
+
+The script verifies the APK size, timestamp, SHA256 and package ID, replaces the installed
+app on the selected emulator while preserving app data, and launches the updated app.
+Use activate.ps1 -AndroidEmulator for an interactive run with hot reload.
+
+.PARAMETER EmulatorId
+Name of the AVD. Defaults to ANDROID_EMULATOR_ID when set, otherwise BubbleTimeAndroid.
+
+.PARAMETER EntryPoint
+Dart entry point relative to the project root. Defaults to FLUTTER_ENTRYPOINT when set,
+otherwise lib/main.dart.
+
+.PARAMETER SkipFlutterTests
+Skips flutter test before building. Also enabled by SKIP_FLUTTER_TESTS=1.
+
+.PARAMETER SkipFlutterClean
+Keeps generated build files by skipping flutter clean. Also enabled by SKIP_FLUTTER_CLEAN=1.
+
+.EXAMPLE
+.\script\android_activate.ps1
+
+.EXAMPLE
+.\script\android_activate.ps1 -EmulatorId Medium_Phone_API_37.0 -SkipFlutterTests -SkipFlutterClean
+Use flutter emulators to list the available AVD names.
+
+.EXAMPLE
+.\script\android_activate.ps1 -EntryPoint lib/main.dart -SkipFlutterClean
+
+.NOTES
+Requires Windows PowerShell 5.1 or later, Flutter, Android SDK Platform-Tools, Build-Tools,
+and an Android emulator. Creating an AVD also requires Android SDK Command-line Tools.
+The SDK is selected from ANDROID_HOME, ANDROID_SDK_ROOT, or the local Android SDK folder.
+Use FLUTTER_JDK_DIR to select a JDK. The script saves that JDK choice to Flutter's user settings.
+The build log is flutter_android_build.log in the repository root.
+#>
+
+[CmdletBinding()]
+param(
+    [string]$EmulatorId = $env:ANDROID_EMULATOR_ID,
+    [string]$EntryPoint = $(if ($env:FLUTTER_ENTRYPOINT) { $env:FLUTTER_ENTRYPOINT } else { 'lib/main.dart' }),
+    [switch]$SkipFlutterTests = ($env:SKIP_FLUTTER_TESTS -eq '1'),
+    [switch]$SkipFlutterClean = ($env:SKIP_FLUTTER_CLEAN -eq '1')
+)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 
 # ---------------- CONFIGURATION ----------------
 
-$desiredAvd = if ($env:ANDROID_EMULATOR_ID) {
-    $env:ANDROID_EMULATOR_ID.Trim()
+$desiredAvd = if ($EmulatorId) {
+    $EmulatorId.Trim()
 } else {
     'BubbleTimeAndroid'
 }
 
 $flutterFlavor = 'safe'
 
-$entryPoint = if ($env:FLUTTER_ENTRYPOINT) {
-    $env:FLUTTER_ENTRYPOINT
-} else {
-    'lib/main.dart'
-}
-
-$skipTests = $env:SKIP_FLUTTER_TESTS -ne '0'
-$skipClean = $env:SKIP_FLUTTER_CLEAN -eq '1'
+$skipTests = $SkipFlutterTests
+$skipClean = $SkipFlutterClean
 
 $systemImage = 'system-images;android-35;google_apis;x86_64'
 
