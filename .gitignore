@@ -1,9 +1,10 @@
 # Miscellaneous
 *.class
 *.log
-*.pyc
 *.swp
 .DS_Store
+Thumbs.db
+Desktop.ini
 .atom/
 .build/
 .buildlog/
@@ -23,15 +24,60 @@ migrate_working_dir/
 # is commented out by default.
 #.vscode/
 
-# Flutter/Dart/Pub related
+# Local coding tools and generated graph files
+/.copilot/
+/.claude/
+/.codex/
+/.cursor/
+/graphify-out/
+/CLAUDE.md
+/graph.ps1
+
+# Local environment settings and credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.*.example
+!.env.*.sample
+!.env.*.template
+
+# Python backend and development tools
+__pycache__/
+*.py[cod]
+.venv/
+/.venv_backend/
+/test1/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+
+# Flutter and Dart build and dependency caches
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
+.flutter-plugins
 .flutter-plugins-dependencies
+/.flutter-symlink-check-*
 .pub-cache/
 .pub/
 /build/
 /coverage/
+
+# Local screenshot captures and generated galleries/reports.
+/screenshots/phone/
+/screenshots/manual/
+/examine/voice_assistant/runs/
+/examine/voice_assistant/logs/
+/examine/voice_assistant/screenshots/
+/examine/voice_assistant/recordings/
+
+# Recreated and verified by tool/prepare_voice_model.py before packaging.
+/assets/offline_voice/*.onnx
+/assets/offline_voice/tokens.txt
 
 # Symbolication related
 app.*.symbols
@@ -39,7 +85,24 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
+# Local Android signing files and packaged apps
+/.android/
+key.properties
+*.keystore
+*.keystore.*
+*.jks
+*.jks.*
+*.p12
+*.pfx
+*.apk
+*.aab
+*.apks
+*.idsig
+
+# Android build output when running Gradle directly
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/app/debug/
+/android/app/profile/
+/android/app/release/

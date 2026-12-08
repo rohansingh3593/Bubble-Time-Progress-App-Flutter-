@@ -152,8 +152,9 @@ lib/
 
 ## 📚 Documentation
 
-- [Complete Task Management Guide](./COMPLETE_TASK_MANAGEMENT_GUIDE.md)
-- [Production Architecture Roadmap](./PRODUCTION_ARCHITECTURE.md)
+- [Complete Task Management Guide](docs/COMPLETE_TASK_MANAGEMENT_GUIDE.md)
+- [Production Architecture Roadmap](docs/PRODUCTION_ARCHITECTURE.md)
+- [Dashboard theme palettes and color codes](docs/THEME_PALETTES.md)
 
 ---
 
@@ -168,10 +169,24 @@ flutter run
 
 ---
 
+## 🎨 Dashboard color palettes
+
+The theme picker includes 12 color palettes, each with documented primary,
+secondary, accent, surface, text, and status colors. Nine palettes also define
+explicit dark-mode colors; the other three derive dark surfaces at runtime.
+See the [complete palette and hex-color reference](docs/THEME_PALETTES.md).
+
+The selected palette's scenic wallpaper is fixed behind the content across
+the app, including detail screens. See the
+[palette reference](docs/THEME_PALETTES.md) for the exact wallpaper mapping and
+the note about labels and color swatches present in the supplied images.
+
+---
 
 ## 🔄 Working Sync Starter
 
-This repository now includes a minimal FastAPI + MongoDB backend and a Flutter WebSocket client service for live task sync:
+This repository includes a FastAPI and MongoDB backend. Flutter writes tasks
+through the REST API and listens for changes over WebSocket.
 
 ```bash
 cd backend
@@ -182,27 +197,62 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 On Windows/PowerShell, run the repository checks with:
 
 ```powershell
-.\run.ps1
+.\script\run.ps1
 ```
 
 - Backend health check: `http://localhost:8000`
-- WebSocket endpoint: `ws://<your-windows-ip>:8000/ws`
+- REST API endpoint: `http://<your-windows-ip>:8000/tasks`
+- WebSocket endpoint: `ws://<your-windows-ip>:8000/ws?user_id=dev-user`
+- Production API endpoint: `https://api.momentum.com`
+- Production WebSocket endpoint: `wss://api.momentum.com/ws`
+- Development owner header: `X-User-Id: dev-user`
+- Flutter REST client: `lib/services/api_client.dart`
 - Flutter sync helper: `lib/services/sync_service.dart`
 
 Working flow:
 
 ```text
-Windows Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Mobile Flutter
-Mobile Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Windows Flutter
+Flutter → Hive → REST API → FastAPI → MongoDB
+FastAPI → WebSocket notification → other Flutter clients refresh via REST
 ```
 
 ---
 ## 🐛 Troubleshooting
 
+### Windows plugin symlink error
+
+Run `Start-Process 'ms-settings:developers'` and enable **Developer Mode** in Windows Settings. Then rerun `.\script\activate.ps1`.
+
+### Flutter cannot find a Visual Studio toolchain
+
+Install Visual Studio with the **Desktop development with C++** workload. Run `flutter doctor -v` to verify that Flutter detects the toolchain. [Flutter Windows setup guide](https://docs.flutter.dev/platform-integration/windows/setup)
+
+To test the app in Chrome, run `.\script\activate.ps1 -Chrome`. Flutter runs in a separate PowerShell window for hot reload and logs.
+
 ### Windows `LNK1168` / `momentum.exe` cannot be opened for writing?
 - This means the previous Windows app process is still running and locking `build\windows\x64\runner\Debug\momentum.exe`.
 - Close the running Momentum/Bubble Time Progress window, or stop it from Task Manager.
 - If needed, run `taskkill /F /IM momentum.exe`, then run `flutter clean` and launch again with `flutter run -d windows`.
+
+### Android Kotlin daemon `Could not close incremental caches`?
+- This is usually a stale Gradle/Kotlin daemon or corrupted generated cache, often under `build\image_picker_android\kotlin`.
+- Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`. The script stops the related daemons and clears generated build caches before rebuilding. It runs the Windows app and skips Android when no emulator is available.
+
+### Test mobile/laptop API sync locally
+
+Start the API:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\script\server_run.ps1
+```
+
+Run the Flutter app with cloud sync pointed at your laptop LAN IP:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId <device-id>
+```
+
+When enabled, task add/edit/complete/delete changes save to Hive first, then sync to FastAPI/MongoDB. Other clients pull `/tasks` and refresh when FastAPI broadcasts task WebSocket events.
 
 ---
 
@@ -265,3 +315,18 @@ Container(
 ---
 
 
+## Project documentation
+
+Project analysis and plans live in [docs/](docs/). Consult them when investigating
+or extending the app, and check the implementation-status notes against current code.
+
+- [Repository analysis and verified changes](docs/details.md)
+- [Product requirements](docs/PRD.md)
+- [Architecture](docs/architecture.md)
+- [Technical design](docs/design.md)
+- [Delivery phases](docs/phases.md)
+- [Quick start](docs/QUICK_START.md)
+
+Older implementation reports are retained in docs/ as historical references.
+
+Offline voice tasks: see [setup, commands and verification](docs/OFFLINE_VOICE.md).

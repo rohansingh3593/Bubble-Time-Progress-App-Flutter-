@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/instruction.dart';
 import '../models/task_model.dart';
@@ -180,9 +180,9 @@ Future<RoutineOccurrenceAction?> showRoutineOccurrenceDialog({
                         margin: const EdgeInsets.only(bottom: 10),
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: Color(instruction.colorValue).withOpacity(0.08),
+                          color: Color(instruction.colorValue).withAlpha(20),
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: Color(instruction.colorValue).withOpacity(0.18)),
+                          border: Border.all(color: Color(instruction.colorValue).withAlpha(46)),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -338,7 +338,7 @@ AlertDialog _completionSummaryDialog(
   final totalPoints = basePoints + instructionBonus;
 
   return AlertDialog(
-    title: const Text('✅ Task Completed'),
+    title: const Text('Task completed'),
     content: SingleChildScrollView(
       child: SizedBox(
         width: 520,
@@ -346,11 +346,11 @@ AlertDialog _completionSummaryDialog(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Task: ${toTitleCase(task.task)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
+            Text(toTitleCase(task.task), style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 6),
             Text('Completed at: $completedTime'),
             const Divider(height: 28),
-            const Text('📋 Instructions', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            Text('Instructions', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
             ...entries.map((entry) {
               final instruction = entry.key;
@@ -358,22 +358,26 @@ AlertDialog _completionSummaryDialog(
               final followed = history?.followed ?? false;
               final points = history?.bonusPoints ?? 0;
               return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(followed ? '✅' : '❌', style: const TextStyle(fontSize: 18)),
+                    Icon(
+                      followed ? Icons.check : history?.notApplicable == true ? Icons.remove : Icons.close,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(toTitleCase(instruction.name), style: const TextStyle(fontWeight: FontWeight.w800)),
+                          Text(toTitleCase(instruction.name), style: Theme.of(context).textTheme.titleSmall),
                           if (history?.selectionSummary.isNotEmpty == true)
                             Text('Selected: ${history!.selectionSummary}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                           Text(
-                            'Status: ${followed ? 'Followed ✅' : history?.notApplicable == true ? 'Not Applicable' : 'Missed'} • Bonus: +$points points • +${history?.pointsEarned ?? 0} Points',
-                            style: const TextStyle(fontSize: 12, color: Colors.black54, fontWeight: FontWeight.w700),
+                            '${followed ? 'Followed' : history?.notApplicable == true ? 'Not applicable' : 'Missed'} · +$points bonus · +${history?.pointsEarned ?? 0} points',
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
                       ),
@@ -383,11 +387,11 @@ AlertDialog _completionSummaryDialog(
               );
             }),
             const SizedBox(height: 6),
-            Text('Instruction Progress: $followedCount / ${linkedInstructions.length} Completed', style: const TextStyle(fontWeight: FontWeight.w900)),
+            Text('$followedCount of ${linkedInstructions.length} instructions followed', style: Theme.of(context).textTheme.bodyMedium),
             const SizedBox(height: 8),
-            Text('Current Emoji: ${mood.emoji} ${mood.label}', style: const TextStyle(fontWeight: FontWeight.w900)),
+            Text('${mood.emoji} ${mood.label}', style: Theme.of(context).textTheme.bodyMedium),
             const Divider(height: 28),
-            const Text('🏆 Reward Summary', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            Text('Reward summary', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
             _rewardLine('Base Points', basePoints),
             _rewardLine('Instruction Bonus', instructionBonus),
@@ -502,9 +506,9 @@ Future<RoutineOccurrenceAction?> _showDailyJournalDialog({
   final completed = task.done || _normalizedStatus(task) == 'completed';
   final missed = _normalizedStatus(task) == 'missed';
   final status = completed
-      ? 'Completed ✅'
+      ? 'Completed'
       : missed
-          ? 'Missed ❌'
+          ? 'Missed'
           : 'Pending';
   final completedTime = completed ? _timeLabel(task) : null;
   final guidance = completed
@@ -516,7 +520,7 @@ Future<RoutineOccurrenceAction?> _showDailyJournalDialog({
   return showDialog<RoutineOccurrenceAction>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('📔 Daily Journal'),
+      title: const Text('Daily journal'),
       content: Text('Status: $status\n\n$guidance'),
       actions: [
         TextButton(

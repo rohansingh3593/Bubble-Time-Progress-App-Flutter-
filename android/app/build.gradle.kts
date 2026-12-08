@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -15,9 +16,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
     }
+
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
@@ -39,10 +43,16 @@ android {
         }
     }
 
+    val existingDebugKeystore = providers.environmentVariable("MOMENTUM_ANDROID_DEBUG_KEYSTORE").orNull
+    if (!existingDebugKeystore.isNullOrBlank()) {
+        val keystoreFile = file(existingDebugKeystore)
+        require(keystoreFile.isFile) { "Android debug keystore file not found: $keystoreFile" }
+        signingConfigs.getByName("debug").storeFile = keystoreFile
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Safe APKs use the same debug signing identity in both build modes.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

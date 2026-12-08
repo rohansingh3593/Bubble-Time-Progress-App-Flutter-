@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/user_profile.dart';
 
@@ -33,7 +33,7 @@ class ProfileAvatar extends StatelessWidget {
         shape: BoxShape.circle,
         border: Border.all(color: border, width: profile.avatarBorderStyle == 'Golden Frame' ? 4 : 3),
         boxShadow: showGlow
-            ? [BoxShadow(color: border.withOpacity(0.35), blurRadius: 18, spreadRadius: 1)]
+            ? [BoxShadow(color: border.withAlpha(89), blurRadius: 18, spreadRadius: 1)]
             : null,
       ),
       child: ClipOval(child: _avatarContent(context)),
