@@ -249,7 +249,9 @@ class HiveService {
     if (!_cloudSyncEnabled ||
         _applyingCloudTasks ||
         apiClient == null ||
-        _isDailyJournalTask(task)) return;
+        _isDailyJournalTask(task)) {
+      return;
+    }
 
     unawaited(() async {
       try {
@@ -265,7 +267,9 @@ class HiveService {
     if (!_cloudSyncEnabled ||
         _applyingCloudTasks ||
         apiClient == null ||
-        _isDailyJournalTask(task)) return;
+        _isDailyJournalTask(task)) {
+      return;
+    }
 
     unawaited(() async {
       try {
@@ -763,14 +767,17 @@ class HiveService {
           : '📸 Updated profile picture');
     }
     if (previous.displayName != next.displayName ||
-        previous.nickname != next.nickname)
+        previous.nickname != next.nickname) {
       changes.add('👤 Updated profile identity');
+    }
     if (previous.bio != next.bio) changes.add('😊 Changed bio');
-    if (previous.occupation != next.occupation)
+    if (previous.occupation != next.occupation) {
       changes.add('💼 Updated occupation');
+    }
     if (previous.favoriteTheme != next.favoriteTheme ||
-        previous.avatarBorderStyle != next.avatarBorderStyle)
+        previous.avatarBorderStyle != next.avatarBorderStyle) {
       changes.add('🎨 Updated profile style');
+    }
     if (changes.isEmpty) return;
 
     final now = DateTime.now();
@@ -1574,8 +1581,9 @@ class HiveService {
     final occurrence = _instructionOccurrenceDate(instruction, date);
     for (final entry in instruction.history) {
       if (_isSameDate(
-          _instructionOccurrenceDate(instruction, entry.date), occurrence))
+          _instructionOccurrenceDate(instruction, entry.date), occurrence)) {
         return entry;
+      }
     }
     return null;
   }
@@ -1710,8 +1718,9 @@ class HiveService {
         standaloneOnly ? getStandaloneInstructions() : getInstructions();
     for (final instruction in instructions) {
       final entry = instructionEntryForDate(instruction, date);
-      if (instruction.enabled && entry != null && entry.followed)
+      if (instruction.enabled && entry != null && entry.followed) {
         total += entry.bonusPoints;
+      }
     }
     return total;
   }
@@ -1976,7 +1985,7 @@ class HiveService {
             pointsBonus: 0,
             totalPoints: taskBasePoints,
             reason:
-                '$completedPhaseCount project phase${completedPhaseCount == 1 ? '' : 's'} completed • ${taskRecordedMinutes} min recorded',
+                '$completedPhaseCount project phase${completedPhaseCount == 1 ? '' : 's'} completed • $taskRecordedMinutes min recorded',
           ),
         );
         continue;
@@ -2129,8 +2138,9 @@ class HiveService {
 
   _RoutineTimingBonus _routineTimingBonusForTask(Task task) {
     final schedule = _routineScheduleForTask(task);
-    if (schedule == null || !_isCompletedTask(task))
+    if (schedule == null || !_isCompletedTask(task)) {
       return const _RoutineTimingBonus.none();
+    }
 
     var completed = (task.dueDate.hour * 60) + task.dueDate.minute;
     final start = schedule.startMinutes;
@@ -2226,26 +2236,33 @@ class HiveService {
   String? _routineMoodTimelineLine(Task task, DateTime day) {
     if (!task.repeatTask ||
         _isDailyJournalTask(task) ||
-        !_isCompletedTask(task)) return null;
+        !_isCompletedTask(task)) {
+      return null;
+    }
     final linkedInstructions = getTaskLinkedInstructions()
         .where((instruction) =>
             instruction.enabled && instruction.isLinkedToTask(task.task))
         .toList();
-    if (linkedInstructions.isEmpty)
+    if (linkedInstructions.isEmpty) {
       return '😐 ${task.task} steady at Neutral Mood';
+    }
 
     final followed = linkedInstructions.where((instruction) {
       return instructionEntryForDate(instruction, day)?.followed ?? false;
     }).length;
     final ratio = followed / linkedInstructions.length;
-    if (ratio >= 1)
+    if (ratio >= 1) {
       return '🤩 ${task.task} reached Excellent Mood • all instructions followed';
-    if (ratio >= 0.75)
+    }
+    if (ratio >= 0.75) {
       return '😄 ${task.task} recovered to Happy Mood • $followed/${linkedInstructions.length} instructions followed';
-    if (ratio >= 0.5)
+    }
+    if (ratio >= 0.5) {
       return '🙂 ${task.task} reached Good Mood • $followed/${linkedInstructions.length} instructions followed';
-    if (followed > 0)
+    }
+    if (followed > 0) {
       return '😐 ${task.task} stayed Neutral • $followed/${linkedInstructions.length} instructions followed';
+    }
     return '😕 ${task.task} completed but skipped linked instructions';
   }
 
@@ -2356,20 +2373,24 @@ class HiveService {
             !_isDailyJournalTask(task) &&
             task.routineEnabled)
         .length;
-    if (disabledRoutines > 0)
+    if (disabledRoutines > 0) {
       lines.add(
           '⏸️ $disabledRoutines routine${disabledRoutines == 1 ? '' : 's'} disabled');
-    if (enabledRoutines > 0)
+    }
+    if (enabledRoutines > 0) {
       lines.add(
           '🔁 $enabledRoutines routine${enabledRoutines == 1 ? '' : 's'} enabled');
+    }
 
     lines.add(
         '📊 Productivity score: ${snapshot.productivityScore.toStringAsFixed(1)}%');
     lines.add('⭐ Points earned today: +${snapshot.totalPoints}');
-    if (snapshot.streakBonusPoints > 0)
+    if (snapshot.streakBonusPoints > 0) {
       lines.add('🏆 Streak bonus earned: +${snapshot.streakBonusPoints}');
-    if (snapshot.timingBonusPoints > 0)
+    }
+    if (snapshot.timingBonusPoints > 0) {
       lines.add('⏰ Timing bonus earned: +${snapshot.timingBonusPoints}');
+    }
     for (final event in snapshot.pointEvents.where((event) =>
         event.streakBonusPoints > 0 || event.timingBonusPoints > 0)) {
       if (event.streakBonusPoints > 0) {
@@ -2389,11 +2410,13 @@ class HiveService {
 
     if (journal != null) {
       lines.add('😊 Mood: ${journal.mood}');
-      if (journal.reflection.trim().isNotEmpty)
+      if (journal.reflection.trim().isNotEmpty) {
         lines.add('📝 Reflection added');
+      }
     }
-    if (photoCount > 0)
+    if (photoCount > 0) {
       lines.add('📷 $photoCount photo${photoCount == 1 ? '' : 's'} attached');
+    }
 
     final hasTaskActivity = tasks
         .any((task) => !_isDailyJournalTask(task) || _isCompletedTask(task));
@@ -2600,8 +2623,9 @@ class HiveService {
 
   MottoReminderSettings getMottoReminderSettings() {
     final raw = _box.get(_mottoSettingsKey);
-    if (raw is List && raw.isNotEmpty && raw.first is Map)
+    if (raw is List && raw.isNotEmpty && raw.first is Map) {
       return MottoReminderSettings.fromMap(raw.first as Map);
+    }
     return const MottoReminderSettings();
   }
 

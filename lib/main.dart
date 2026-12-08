@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
-
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'models/task_model.dart';
@@ -50,32 +48,26 @@ class MyApp extends StatelessWidget {
   const MyApp({super.key, required this.hiveService, this.fontFamilyOverride});
 
   TextTheme _googleFontTextTheme(AppFontFamily fontFamily, TextTheme base) {
-    switch (fontFamily) {
-      case AppFontFamily.modern:
-        return GoogleFonts.interTextTheme(base);
-      case AppFontFamily.elegant:
-        return GoogleFonts.poppinsTextTheme(base);
-      case AppFontFamily.minimal:
-        return GoogleFonts.manropeTextTheme(base);
-      case AppFontFamily.friendly:
-        return GoogleFonts.nunitoTextTheme(base);
-      case AppFontFamily.professional:
-        return GoogleFonts.robotoTextTheme(base);
-      case AppFontFamily.premium:
-        return GoogleFonts.outfitTextTheme(base);
-      case AppFontFamily.classic:
-        return GoogleFonts.latoTextTheme(base);
-      case AppFontFamily.reading:
-        return GoogleFonts.merriweatherTextTheme(base);
-      case AppFontFamily.rounded:
-        return GoogleFonts.quicksandTextTheme(base);
-      case AppFontFamily.tech:
-        return GoogleFonts.spaceGroteskTextTheme(base);
-      case AppFontFamily.luxury:
-        return GoogleFonts.plusJakartaSansTextTheme(base);
-      case AppFontFamily.futuristic:
-        return GoogleFonts.soraTextTheme(base);
-    }
+    TextStyle font(TextStyle? style) =>
+        GoogleFonts.getFont(fontFamily.familyName, textStyle: style);
+
+    return TextTheme(
+      displayLarge: font(base.displayLarge),
+      displayMedium: font(base.displayMedium),
+      displaySmall: font(base.displaySmall),
+      headlineLarge: font(base.headlineLarge),
+      headlineMedium: font(base.headlineMedium),
+      headlineSmall: font(base.headlineSmall),
+      titleLarge: font(base.titleLarge),
+      titleMedium: font(base.titleMedium),
+      titleSmall: font(base.titleSmall),
+      bodyLarge: font(base.bodyLarge),
+      bodyMedium: font(base.bodyMedium),
+      bodySmall: font(base.bodySmall),
+      labelLarge: font(base.labelLarge),
+      labelMedium: font(base.labelMedium),
+      labelSmall: font(base.labelSmall),
+    );
   }
 
   TextTheme _textThemeFor(
@@ -95,7 +87,7 @@ class MyApp extends StatelessWidget {
     );
     final regular = fontWeight.weight;
     final emphasis =
-        regular.index < FontWeight.w500.index ? FontWeight.w500 : regular;
+        regular.value < FontWeight.w500.value ? FontWeight.w500 : regular;
 
     TextStyle? role(TextStyle? source, FontWeight weight, {Color? color}) =>
         source?.copyWith(
@@ -262,7 +254,7 @@ class MyApp extends StatelessWidget {
               shape: controlShape,
             ),
             chipTheme: ChipThemeData(
-              selectedColor: dashboardStyle.primary.withOpacity(0.18),
+              selectedColor: dashboardStyle.primary.withAlpha(46),
               backgroundColor: dashboardStyle.elevatedSurface,
               labelStyle: appTextTheme.labelLarge
                   ?.copyWith(color: dashboardStyle.textPrimary),
@@ -366,7 +358,9 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     _mottoReminderSignature = _currentMottoReminderSignature();
     final settings = widget.hiveService.getMottoReminderSettings();
     if (!settings.popupEnabled ||
-        widget.hiveService.getNextMotivationMotto() == null) return;
+        widget.hiveService.getNextMotivationMotto() == null) {
+      return;
+    }
     var interval = Duration(minutes: settings.frequencyMinutes.clamp(15, 120));
     final snooze = _mottoSnoozedUntil?.difference(DateTime.now());
     if (snooze != null && snooze > interval) interval = snooze;
@@ -603,5 +597,8 @@ class _AppTextScaler extends TextScaler {
   @override
   double scale(double fontSize) => platform.scale(fontSize) * factor;
   @override
-  double get textScaleFactor => platform.textScaleFactor * factor;
+  double get textScaleFactor {
+    const referenceSize = 14.0;
+    return scale(referenceSize) / referenceSize;
+  }
 }

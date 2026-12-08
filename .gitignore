@@ -61,6 +61,7 @@ __pycache__/
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies
+/.flutter-symlink-check-*
 .pub-cache/
 .pub/
 /build/
@@ -83,6 +84,20 @@ app.*.symbols
 
 # Obfuscation related
 app.*.map.json
+
+# Local Android signing files and packaged apps
+/.android/
+key.properties
+*.keystore
+*.keystore.*
+*.jks
+*.jks.*
+*.p12
+*.pfx
+*.apk
+*.aab
+*.apks
+*.idsig
 
 # Android build output when running Gradle directly
 /android/.kotlin/

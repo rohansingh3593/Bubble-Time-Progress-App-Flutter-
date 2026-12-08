@@ -90,9 +90,14 @@ function Invoke-Native {
         [string[]]$Arguments = @()
     )
 
-    & $FilePath @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "'$FilePath $($Arguments -join ' ')' exited with code $LASTEXITCODE."
+    $application = Get-Command -Name $FilePath -CommandType Application -ErrorAction Stop |
+        Select-Object -First 1
+    # Windows PowerShell can surface native stderr as error records in a log pipeline.
+    $ErrorActionPreference = 'Continue'
+    & $application.Source @Arguments
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "'$FilePath $($Arguments -join ' ')' exited with code $exitCode."
     }
 }
 

@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../constants/dashboard_themes.dart';
 import '../models/instruction.dart';
@@ -123,7 +122,6 @@ class _DashboardViewState extends State<DashboardView>
               lifetimeStats: lifetimeStats,
             );
 
-            final yearProgress = _buildYearProgress(todayStart);
             final timeProgress = _buildTimeProgress(today);
             final taskInsightItems =
                 _buildTaskInsightItems(nonRoutineDashboardTasks);
@@ -139,10 +137,6 @@ class _DashboardViewState extends State<DashboardView>
             final activeRoutineTasks =
                 _buildEnabledRoutineOccurrences(allTasks, todayStart);
             final todayTaskRows = _buildTodayTaskRows(allTasks, todayStart);
-            final pendingTodayTasks = todayTaskRows
-                .where((row) => row.group != _TodayTaskGroup.completed)
-                .map((row) => row.task)
-                .toList();
             final todayProductivityStats =
                 _buildTodayProductivityStats(todayTaskRows);
             final summary = _buildSummary(dashboardTasks, todayTaskRows);
@@ -301,7 +295,7 @@ class _DashboardViewState extends State<DashboardView>
       decoration: BoxDecoration(
           color: style.surface,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: style.primary.withOpacity(0.12))),
+          border: Border.all(color: style.primary.withAlpha(31))),
       child: TabBar(
         isScrollable: true,
         tabAlignment: TabAlignment.start,
@@ -323,133 +317,6 @@ class _DashboardViewState extends State<DashboardView>
     );
   }
 
-  Widget _buildModernSidebar(RankProfile profile) {
-    final style = _dashboardStyle();
-    final items = [
-      (Icons.home_rounded, 'Dashboard', widget.onGoToDashboard ?? () {}),
-      (Icons.task_alt_rounded, 'Tasks', _openProductivityTimeline),
-      (Icons.repeat_rounded, 'Routine', _openProductivityTimeline),
-      (Icons.rule_folder_rounded, 'Instructions', _openInstructionDashboard),
-      (Icons.flag_circle_rounded, 'Goals', _openGoalDashboard),
-      (Icons.account_balance_wallet_rounded, 'Money', _openRewardMoneyHistory),
-      (Icons.lightbulb_rounded, 'Motivation', _openMotivationMottoDashboard),
-      (Icons.insert_chart_outlined_rounded, 'Progress', _openProgressScreen),
-      (Icons.analytics_rounded, 'Reports', _openProductivityTimeline),
-      (Icons.settings_rounded, 'Settings', _openSettingsPanel),
-    ];
-    return Container(
-      width: 230,
-      margin: const EdgeInsets.fromLTRB(16, 10, 0, 18),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-          color: style.surface,
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: style.primary.withOpacity(0.14))),
-      child: SingleChildScrollView(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Momentum',
-              style: TextStyle(
-                  color: style.textPrimary,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900)),
-          Text(profile.currentRank.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  color: style.textMuted, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 18),
-          ...items.map((item) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: item.$3,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 11),
-                    child: Row(children: [
-                      Icon(item.$1, color: style.primary, size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: Text(item.$2,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  color: style.textPrimary,
-                                  fontWeight: FontWeight.w800))),
-                    ]),
-                  ),
-                ),
-              )),
-        ]),
-      ),
-    );
-  }
-
-  Widget _buildQuickStatsRibbon(Map<String, int> summary,
-      Map<String, int> scopedCounts, RankProfile profile) {
-    final cards = [
-      _quickStatCard(
-          'Tasks',
-          scopedCounts['Today'] ?? 0,
-          Icons.task_alt_rounded,
-          () => _showTaskListSheet(
-              'Today tasks',
-              _dedupeTasksForDashboard(widget.hiveService
-                  .getAllTasksByDate()
-                  .values
-                  .expand((list) => list)
-                  .toList()))),
-      _quickStatCard('Goals', summary['Completed'] ?? 0, Icons.flag_rounded,
-          _openGoalDashboard),
-      _quickStatCard(
-          'Coins',
-          widget.hiveService.getRewardMoneySummary().availableRupees,
-          Icons.paid_rounded,
-          _openRewardMoneyHistory),
-      _quickStatCard(
-          'Points', profile.xp, Icons.bolt_rounded, _openProductivityTimeline),
-    ];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: cards
-            .map((card) => Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: SizedBox(width: 145, child: card),
-                ))
-            .toList(),
-      ),
-    );
-  }
-
-  Widget _quickStatCard(
-      String label, int value, IconData icon, VoidCallback onTap) {
-    final style = _dashboardStyle();
-    return InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-            color: style.surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: style.primary.withOpacity(0.13))),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: style.primary),
-          const SizedBox(height: 10),
-          Text(_formatCompactNumber(value),
-              style: TextStyle(
-                  color: style.textPrimary,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900)),
-          Text(label,
-              style: TextStyle(
-                  color: style.textMuted, fontWeight: FontWeight.w800))
-        ]),
-      ),
-    );
-  }
-
   Widget _buildFeatureLaunchCard(
       {required IconData icon,
       required String title,
@@ -461,7 +328,7 @@ class _DashboardViewState extends State<DashboardView>
       builder: (context, constraints) {
         final leading = CircleAvatar(
             radius: 26,
-            backgroundColor: style.primary.withOpacity(0.14),
+            backgroundColor: style.primary.withAlpha(36),
             child: Icon(icon, color: style.primary));
         final copy =
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -486,7 +353,7 @@ class _DashboardViewState extends State<DashboardView>
           decoration: BoxDecoration(
               color: style.surface,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: style.primary.withOpacity(0.14))),
+              border: Border.all(color: style.primary.withAlpha(36))),
           child: constraints.maxWidth < 520
               ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
@@ -532,7 +399,7 @@ class _DashboardViewState extends State<DashboardView>
             style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 foregroundColor: style.textPrimary,
-                side: BorderSide(color: style.primary.withOpacity(0.22)))));
+                side: BorderSide(color: style.primary.withAlpha(56)))));
   }
 
   Widget _buildMottoHeroCard() {
@@ -545,14 +412,14 @@ class _DashboardViewState extends State<DashboardView>
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: style.secondary.withOpacity(0.12),
+          color: style.secondary.withAlpha(31),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: style.secondary.withOpacity(0.24)),
+          border: Border.all(color: style.secondary.withAlpha(61)),
         ),
         child: Row(
           children: [
             CircleAvatar(
-                backgroundColor: style.secondary.withOpacity(0.2),
+                backgroundColor: style.secondary.withAlpha(51),
                 child: Icon(Icons.chat_bubble_outline_rounded,
                     color: style.secondary)),
             const SizedBox(width: 12),
@@ -635,44 +502,6 @@ class _DashboardViewState extends State<DashboardView>
         .then((_) {
       if (mounted) setState(() {});
     });
-  }
-
-  void _openSettingsPanel() {
-    showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Close settings',
-      barrierColor: Colors.black.withOpacity(0.35),
-      transitionDuration: const Duration(milliseconds: 360),
-      pageBuilder: (context, animation, secondaryAnimation) {
-        return Align(
-          alignment: Alignment.centerRight,
-          child: Material(
-            color: Colors.transparent,
-            child: FractionallySizedBox(
-              widthFactor: MediaQuery.of(context).size.width < 760 ? 1 : 0.58,
-              heightFactor: 1,
-              child: _DashboardSettingsPanel(
-                hiveService: widget.hiveService,
-                onClose: () => Navigator.of(context).pop(),
-                themeSelectorBuilder: (_) => _buildThemeSelector(),
-              ),
-            ),
-          ),
-        );
-      },
-      transitionBuilder: (context, animation, secondaryAnimation, child) {
-        final curved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic);
-        return SlideTransition(
-          position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-              .animate(curved),
-          child: FadeTransition(opacity: curved, child: child),
-        );
-      },
-    );
   }
 
   void _openJourneyTimeline() {
@@ -1002,14 +831,18 @@ class _DashboardViewState extends State<DashboardView>
         hour < 0 ||
         hour > 23 ||
         minute < 0 ||
-        minute > 59) return null;
+        minute > 59) {
+      return null;
+    }
     return (hour * 60) + minute;
   }
 
   String? _timeLabelForTask(Task task) {
     if (task.dueDate.hour == 0 &&
         task.dueDate.minute == 0 &&
-        task.hourSlot == null) return null;
+        task.hourSlot == null) {
+      return null;
+    }
     final hour = task.dueDate.hour;
     final minute = task.dueDate.minute.toString().padLeft(2, '0');
     final displayHour = hour == 0 ? 12 : (hour > 12 ? hour - 12 : hour);
@@ -1055,7 +888,7 @@ class _DashboardViewState extends State<DashboardView>
                             return ListTile(
                               leading: CircleAvatar(
                                   backgroundColor:
-                                      Color(task.colorValue).withOpacity(0.14),
+                                      Color(task.colorValue).withAlpha(36),
                                   child: Icon(
                                       _isCompletedTask(task)
                                           ? Icons.check
@@ -1143,7 +976,7 @@ class _DashboardViewState extends State<DashboardView>
                             return ListTile(
                               leading: CircleAvatar(
                                 backgroundColor:
-                                    Color(task.colorValue).withOpacity(0.14),
+                                    Color(task.colorValue).withAlpha(36),
                                 child: Icon(
                                     _isCompletedTask(task)
                                         ? Icons.check
@@ -1432,7 +1265,7 @@ class _DashboardViewState extends State<DashboardView>
                       return ListTile(
                         leading: CircleAvatar(
                           backgroundColor:
-                              Color(instruction.colorValue).withOpacity(0.14),
+                              Color(instruction.colorValue).withAlpha(36),
                           child: Icon(Icons.rule_folder_outlined,
                               color: Color(instruction.colorValue)),
                         ),
@@ -1504,7 +1337,9 @@ class _DashboardViewState extends State<DashboardView>
         hasTaskLinkedInstructions(widget.hiveService, task)) {
       final action = await showRoutineOccurrenceDialog(
           context: context, task: task, hiveService: widget.hiveService);
-      if (action == null || action == RoutineOccurrenceAction.close) return;
+      if (!mounted || action == null || action == RoutineOccurrenceAction.close) {
+        return;
+      }
 
       switch (action) {
         case RoutineOccurrenceAction.openJournal:
@@ -1615,7 +1450,9 @@ class _DashboardViewState extends State<DashboardView>
     final taskEntries = <_TodayScheduleEntry>[];
     for (final row in rows) {
       if (row.group == _TodayTaskGroup.overdue &&
-          !_isSameDay(_dateOnly(row.task.dueDate), _dateOnly(now))) continue;
+          !_isSameDay(_dateOnly(row.task.dueDate), _dateOnly(now))) {
+        continue;
+      }
       final range = _scheduleRangeForTask(row.task);
       if (range == null) continue;
       taskEntries.add(_TodayScheduleEntry(
@@ -1638,9 +1475,10 @@ class _DashboardViewState extends State<DashboardView>
       entries.add(taskEntry);
       cursor = math.max(cursor, taskEntry.endMinutes);
     }
-    if (cursor < dayEnd)
+    if (cursor < dayEnd) {
       entries
           .add(_TodayScheduleEntry(startMinutes: cursor, endMinutes: dayEnd));
+    }
     return entries;
   }
 
@@ -1657,10 +1495,12 @@ class _DashboardViewState extends State<DashboardView>
     if (_isCompletedTask(row.task)) return _TodayScheduleState.completed;
     if (status == 'missed') return _TodayScheduleState.missed;
     final nowMinutes = now.hour * 60 + now.minute;
-    if (nowMinutes >= entry.startMinutes && nowMinutes < entry.endMinutes)
+    if (nowMinutes >= entry.startMinutes && nowMinutes < entry.endMinutes) {
       return _TodayScheduleState.active;
-    if (nowMinutes >= entry.endMinutes || row.group == _TodayTaskGroup.overdue)
+    }
+    if (nowMinutes >= entry.endMinutes || row.group == _TodayTaskGroup.overdue) {
       return _TodayScheduleState.overdue;
+    }
     if (nowMinutes < entry.startMinutes) return _TodayScheduleState.upcoming;
     return _TodayScheduleState.pending;
   }
@@ -1835,8 +1675,9 @@ class _DashboardViewState extends State<DashboardView>
     for (final task in tasks) {
       if (!task.repeatTask) continue;
       final frequency = _normalizedRepeatFrequency(task);
-      if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency))
+      if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency)) {
         continue;
+      }
       grouped.putIfAbsent(_recurringSeriesKey(task), () => <Task>[]).add(task);
     }
 
@@ -1938,8 +1779,9 @@ class _DashboardViewState extends State<DashboardView>
 
   String _pendingDisplayStatus(Task task) {
     final status = task.status.trim();
-    if (status.isEmpty || status.toLowerCase() == 'not updated')
+    if (status.isEmpty || status.toLowerCase() == 'not updated') {
       return 'Pending';
+    }
     return status;
   }
 
@@ -1950,8 +1792,9 @@ class _DashboardViewState extends State<DashboardView>
     for (final task in tasks) {
       if (!task.repeatTask) continue;
       final frequency = _normalizedRepeatFrequency(task);
-      if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency))
+      if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency)) {
         continue;
+      }
       grouped.putIfAbsent(_recurringSeriesKey(task), () => <Task>[]).add(task);
     }
 
@@ -2071,44 +1914,52 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   _RoutineMood _missedRoutineMood(int misses) {
-    if (misses >= 7)
+    if (misses >= 7) {
       return _RoutineMood(
           emoji: '😵',
           label: 'Burned Out',
           detail: 'Missed $misses consecutive occurrences',
           score: 0);
-    if (misses >= 4)
+    }
+    if (misses >= 4) {
       return _RoutineMood(
           emoji: '😫',
           label: 'Exhausted',
           detail: 'Missed $misses consecutive occurrences',
           score: 0);
-    if (misses >= 2)
+    }
+    if (misses >= 2) {
       return _RoutineMood(
           emoji: '😠',
           label: 'Angry',
           detail: 'Missed $misses consecutive occurrences',
           score: 0);
+    }
     return const _RoutineMood(
         emoji: '😞', label: 'Sad', detail: 'Missed today', score: 0);
   }
 
   _RoutineMood _routineMoodFromScore(int score, {required String detail}) {
-    if (score >= 90)
+    if (score >= 90) {
       return _RoutineMood(
           emoji: '🤩', label: 'Excellent', detail: detail, score: score);
-    if (score >= 75)
+    }
+    if (score >= 75) {
       return _RoutineMood(
           emoji: '😄', label: 'Happy', detail: detail, score: score);
-    if (score >= 60)
+    }
+    if (score >= 60) {
       return _RoutineMood(
           emoji: '🙂', label: 'Good', detail: detail, score: score);
-    if (score >= 40)
+    }
+    if (score >= 40) {
       return _RoutineMood(
           emoji: '😐', label: 'Neutral', detail: detail, score: score);
-    if (score >= 20)
+    }
+    if (score >= 20) {
       return _RoutineMood(
           emoji: '😕', label: 'Concerned', detail: detail, score: score);
+    }
     return _RoutineMood(
         emoji: '😞', label: 'Sad', detail: detail, score: score);
   }
@@ -2156,7 +2007,9 @@ class _DashboardViewState extends State<DashboardView>
         .values
         .expand((list) => list)) {
       if (!_isSameRoutineSeries(candidate, task) ||
-          !_isCompletedTask(candidate)) continue;
+          !_isCompletedTask(candidate)) {
+        continue;
+      }
       final occurrence =
           _routineOccurrenceDateFor(candidate, _dateOnly(candidate.dueDate));
       completedOccurrences.add(occurrence);
@@ -2246,14 +2099,19 @@ class _DashboardViewState extends State<DashboardView>
   List<Task> _filterAnalyticsTasks(List<Task> tasks) {
     return tasks.where((task) {
       if (!_isNonRoutineTask(task)) return false;
-      if (_selectedPriority != 'All' && task.priority != _selectedPriority)
+      if (_selectedPriority != 'All' && task.priority != _selectedPriority) {
         return false;
-      if (_selectedStatus != 'All' && task.status != _selectedStatus)
+      }
+      if (_selectedStatus != 'All' && task.status != _selectedStatus) {
         return false;
-      if (_selectedCategory != 'All' && task.category != _selectedCategory)
+      }
+      if (_selectedCategory != 'All' && task.category != _selectedCategory) {
         return false;
+      }
       if (_selectedPerson != 'All' &&
-          _delegateLabelForTask(task) != _selectedPerson) return false;
+          _delegateLabelForTask(task) != _selectedPerson) {
+        return false;
+      }
       return true;
     }).toList();
   }
@@ -2304,8 +2162,9 @@ class _DashboardViewState extends State<DashboardView>
     if (mood.score >= 75) return theme.success;
     if (mood.score >= 60) return theme.accent;
     if (mood.score >= 40) return theme.warning;
-    if (mood.score >= 20)
+    if (mood.score >= 20) {
       return Color.lerp(theme.warning, theme.danger, 0.35) ?? theme.warning;
+    }
     return theme.danger;
   }
 
@@ -2313,10 +2172,12 @@ class _DashboardViewState extends State<DashboardView>
       '${date.month}/${date.day}/${date.year}';
 
   String _formatCompactNumber(int value) {
-    if (value >= 100000)
+    if (value >= 100000) {
       return '${(value / 100000).toStringAsFixed(value % 100000 == 0 ? 0 : 1)}L';
-    if (value >= 1000)
+    }
+    if (value >= 1000) {
       return '${(value / 1000).toStringAsFixed(value % 1000 == 0 ? 0 : 1)}K';
+    }
     return '$value';
   }
 
@@ -2328,8 +2189,9 @@ class _DashboardViewState extends State<DashboardView>
         _isSameDay(dueDay, today) ? 'today' : '${dueDate.month}/${dueDate.day}';
     final hour = task.hourSlot ?? dueDate.hour;
     final minute = task.hourSlot == null ? dueDate.minute : 0;
-    if (hour == 0 && minute == 0 && task.hourSlot == null)
+    if (hour == 0 && minute == 0 && task.hourSlot == null) {
       return 'Due $dateLabel';
+    }
 
     final suffix = hour >= 12 ? 'PM' : 'AM';
     final displayHour = hour % 12 == 0 ? 12 : hour % 12;
@@ -2505,766 +2367,6 @@ class _DashboardViewState extends State<DashboardView>
     return ordered;
   }
 
-  Widget _buildDashboardHeader(RankProfile profile) {
-    final style = _dashboardStyle();
-    final avatar = ProfileAvatar(
-      profile: widget.hiveService.getUserProfile(),
-      radius: 22,
-      accentColor: style.primary,
-      showGlow: false,
-      onTap: _openProductivityTimeline,
-    );
-    final greeting = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Hello, ${profile.username}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
-              color: style.textPrimary),
-        ),
-        const SizedBox(height: 2),
-        Text('Focus. Plan. Achieve.', style: TextStyle(color: style.textMuted)),
-      ],
-    );
-    final actions = <Widget>[
-      _headerActionButton(
-        icon: Icons.notifications_none_rounded,
-        tooltip: 'Notifications',
-        style: style,
-        onTap: _openJournal,
-      ),
-      _instructionHeaderButton(style),
-      _goalHeaderButton(style),
-      _mottoHeaderButton(style),
-      _rewardMoneyBadge(style),
-      _headerActionButton(
-        icon: Icons.settings_rounded,
-        tooltip: 'Dashboard settings',
-        style: style,
-        onTap: _openSettingsPanel,
-      ),
-    ];
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth < 620) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  avatar,
-                  const SizedBox(width: 12),
-                  Expanded(child: greeting),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (var index = 0; index < actions.length; index++) ...[
-                      if (index > 0) const SizedBox(width: 8),
-                      actions[index],
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          );
-        }
-
-        return Row(
-          children: [
-            avatar,
-            const SizedBox(width: 12),
-            Expanded(child: greeting),
-            for (var index = 0; index < actions.length; index++) ...[
-              if (index > 0) const SizedBox(width: 8),
-              actions[index],
-            ],
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _instructionHeaderButton(DashboardThemeStyle style) {
-    return _headerActionButton(
-      icon: Icons.menu_book_rounded,
-      tooltip: 'Instruction dashboard',
-      style: style,
-      onTap: _openInstructionDashboard,
-    );
-  }
-
-  Widget _goalHeaderButton(DashboardThemeStyle style) {
-    return _headerActionButton(
-      icon: Icons.flag_circle_outlined,
-      tooltip: 'Goal dashboard',
-      style: style,
-      onTap: _openGoalDashboard,
-    );
-  }
-
-  Widget _mottoHeaderButton(DashboardThemeStyle style) {
-    return _headerActionButton(
-      icon: Icons.chat_bubble_outline_rounded,
-      tooltip: 'Motivation Motto',
-      style: style,
-      onTap: _openMotivationMottoDashboard,
-    );
-  }
-
-  Color _headerTabBackground(DashboardThemeStyle style) {
-    return Color.lerp(style.surface, style.primary, style.dark ? 0.18 : 0.10) ??
-        style.surface;
-  }
-
-  BoxShadow _headerTabShadow(DashboardThemeStyle style) {
-    return BoxShadow(
-      color: style.primary.withOpacity(style.dark ? 0.22 : 0.12),
-      blurRadius: 10,
-      offset: const Offset(0, 6),
-    );
-  }
-
-  Widget _rewardMoneyBadge(DashboardThemeStyle style) {
-    final rewardSummary = widget.hiveService.getRewardMoneySummary();
-    return Tooltip(
-      message: 'Reward money history',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: _openRewardMoneyHistory,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-            decoration: BoxDecoration(
-              color: _headerTabBackground(style),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: style.primary.withOpacity(0.22)),
-              boxShadow: [_headerTabShadow(style)],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.account_balance_wallet_outlined,
-                    color: style.primary, size: 18),
-                const SizedBox(width: 6),
-                Text(
-                  '₹${_formatCompactNumber(rewardSummary.availableRupees)}',
-                  style: TextStyle(
-                      color: style.textPrimary, fontWeight: FontWeight.w900),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _headerActionButton({
-    required IconData icon,
-    required String tooltip,
-    required DashboardThemeStyle style,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: _headerTabBackground(style),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: style.primary.withOpacity(0.22)),
-              boxShadow: [_headerTabShadow(style)],
-            ),
-            child: Icon(icon, color: style.primary, size: 22),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildThemeSelector() {
-    final style = _dashboardStyle();
-    final selectedTheme = widget.hiveService.getDashboardTheme();
-    final selectedPalette = widget.hiveService.getDashboardPalette();
-    final selectedFont = widget.hiveService.getAppFontFamily();
-    final selectedScale = widget.hiveService.getAppFontScale();
-    final selectedWeight = widget.hiveService.getAppFontWeight();
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 320),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: style.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: style.primary.withOpacity(0.18)),
-        boxShadow: [
-          BoxShadow(
-              color: style.primary.withOpacity(style.dark ? 0.18 : 0.08),
-              blurRadius: 14,
-              offset: const Offset(0, 6))
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.palette_outlined, color: style.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: Text('Dashboard Theme',
-                      style: TextStyle(
-                          color: style.textPrimary,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16))),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text('${selectedTheme.label} • ${selectedPalette.label}',
-              style: TextStyle(
-                  color: style.textMuted, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: DashboardThemeType.values.map((theme) {
-                final isSelected = theme == selectedTheme;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ThemeSettingTab(
-                    selected: isSelected,
-                    label: theme.label,
-                    icon: _themeIcon(theme),
-                    theme: style,
-                    onTap: () => widget.hiveService.setDashboardTheme(theme),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text('Color Palette',
-              style: TextStyle(
-                  color: style.textPrimary, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          _paletteSelectorGrid(
-            style: style,
-            selectedPalette: selectedPalette,
-          ),
-          const SizedBox(height: 14),
-          _buildTypographySelector(
-            style: style,
-            selectedFont: selectedFont,
-            selectedScale: selectedScale,
-            selectedWeight: selectedWeight,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${selectedTheme.description} • ${selectedPalette.label} palette • ${selectedFont.familyName} typography applied app-wide.',
-            style: TextStyle(color: style.textMuted, fontSize: 12),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _paletteSelectorGrid({
-    required DashboardThemeStyle style,
-    required DashboardPaletteType selectedPalette,
-  }) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final availableWidth = constraints.maxWidth;
-        final crossAxisCount = availableWidth >= 620
-            ? 4
-            : availableWidth >= 430
-                ? 3
-                : 2;
-        final spacing = 10.0;
-        final tileWidth = (availableWidth - (spacing * (crossAxisCount - 1))) /
-            crossAxisCount;
-
-        return AnimatedSwitcher(
-          duration: const Duration(milliseconds: 280),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          child: Wrap(
-            key: ValueKey(selectedPalette.storageKey),
-            spacing: spacing,
-            runSpacing: spacing,
-            children: dashboardThemePickerPalettes.map((palette) {
-              final isSelected = palette == selectedPalette;
-              return SizedBox(
-                width: tileWidth.clamp(132.0, 220.0).toDouble(),
-                child: _paletteSelectorTile(
-                  palette: palette,
-                  selected: isSelected,
-                  style: style,
-                  onTap: () => widget.hiveService.setDashboardPalette(palette),
-                ),
-              );
-            }).toList(),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _paletteSelectorTile({
-    required DashboardPaletteType palette,
-    required bool selected,
-    required DashboardThemeStyle style,
-    required VoidCallback onTap,
-  }) {
-    final theme = AppThemeColors.fromDashboardStyle(style);
-    final background = selected ? style.selectedTabBg : style.unselectedTabBg;
-    final borderColor = selected ? style.primary : style.tabBorder;
-    final textColor =
-        selected ? style.selectedTabText : style.unselectedTabText;
-    final recommendation = _paletteRecommendation(palette);
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: borderColor, width: selected ? 1.8 : 1),
-            boxShadow: [
-              BoxShadow(
-                color: selected
-                    ? style.primary.withOpacity(0.20)
-                    : theme.shadow.withOpacity(0.22),
-                blurRadius: selected ? 14 : 10,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(child: _paletteDots(palette, compact: false)),
-                  AnimatedOpacity(
-                    opacity: selected ? 1 : 0,
-                    duration: const Duration(milliseconds: 180),
-                    child: Icon(Icons.check_circle_rounded,
-                        size: 18, color: style.selectedTabText),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                palette.label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    color: textColor,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 12.5,
-                    height: 1.05),
-              ),
-              if (recommendation != null) ...[
-                const SizedBox(height: 6),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: theme.accent.withOpacity(style.dark ? 0.20 : 0.16),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: theme.accent.withOpacity(0.28)),
-                  ),
-                  child: Text(
-                    recommendation,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: theme.accent,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 10),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String? _paletteRecommendation(DashboardPaletteType palette) {
-    switch (palette) {
-      case DashboardPaletteType.forestGlow:
-        return 'Default';
-      case DashboardPaletteType.emeraldGrey:
-        return 'Fresh';
-      case DashboardPaletteType.oceanTeal:
-        return 'Calm';
-      case DashboardPaletteType.royalFocus:
-        return 'Professional';
-      case DashboardPaletteType.purpleHaze:
-        return 'Elegant';
-      case DashboardPaletteType.roseBlush:
-        return 'Expressive';
-      case DashboardPaletteType.sunsetOrange:
-        return 'Warm';
-      case DashboardPaletteType.minimalCream:
-        return 'Minimal';
-      case DashboardPaletteType.arcticBlue:
-        return 'Neutral';
-      case DashboardPaletteType.oliveLuxe:
-        return 'Natural';
-      case DashboardPaletteType.mochaEarth:
-        return 'Earthy';
-      case DashboardPaletteType.midnightNavy:
-        return 'Dark-first';
-      default:
-        return null;
-    }
-  }
-
-  Widget _paletteDots(DashboardPaletteType palette, {bool compact = false}) {
-    final size = compact ? 5.0 : 12.0;
-    return Wrap(
-      spacing: 2,
-      runSpacing: 2,
-      children: palette.colors
-          .map((color) => Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                      color:
-                          AppThemeColors.fromDashboardStyle(_dashboardStyle())
-                              .border),
-                ),
-              ))
-          .toList(),
-    );
-  }
-
-  Widget _buildTypographySelector({
-    required DashboardThemeStyle style,
-    required AppFontFamily selectedFont,
-    required AppFontScale selectedScale,
-    required AppFontWeightChoice selectedWeight,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(Icons.text_fields_rounded, color: style.primary, size: 18),
-            const SizedBox(width: 8),
-            Text('Typography',
-                style: TextStyle(
-                    color: style.textPrimary, fontWeight: FontWeight.w900)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '${selectedFont.familyName} • ${selectedScale.label} • ${selectedWeight.label}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
-                style: TextStyle(
-                    color: style.textMuted,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: AppFontFamily.values.map((font) {
-              final isSelected = font == selectedFont;
-              return Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: _fontChoiceCard(
-                  font: font,
-                  selected: isSelected,
-                  style: style,
-                  scale: selectedScale,
-                  weight: selectedWeight,
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text('Font Size',
-            style: TextStyle(
-                color: style.textPrimary,
-                fontWeight: FontWeight.w800,
-                fontSize: 12)),
-        const SizedBox(height: 6),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: AppFontScale.values.map((scale) {
-              final isSelected = scale == selectedScale;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ThemeSettingTab(
-                  selected: isSelected,
-                  label: scale.label,
-                  theme: style,
-                  onTap: () => widget.hiveService.setAppFontScale(scale),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text('Font Weight',
-            style: TextStyle(
-                color: style.textPrimary,
-                fontWeight: FontWeight.w800,
-                fontSize: 12)),
-        const SizedBox(height: 6),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: AppFontWeightChoice.values.map((weight) {
-              final isSelected = weight == selectedWeight;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ThemeSettingTab(
-                  selected: isSelected,
-                  label: weight.label,
-                  theme: style,
-                  onTap: () => widget.hiveService.setAppFontWeight(weight),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 10),
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 300),
-          width: double.infinity,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: AppThemeColors.fromDashboardStyle(style).card,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-                color: AppThemeColors.fromDashboardStyle(style).border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'The quick brown fox jumps over the lazy dog.',
-                style: _fontPreviewStyle(
-                    selectedFont, style, selectedScale, selectedWeight,
-                    size: 13),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                'Small Wins. Massive Progress.',
-                style: _fontPreviewStyle(
-                    selectedFont, style, selectedScale, selectedWeight,
-                    size: 16, heading: true),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _fontChoiceCard({
-    required AppFontFamily font,
-    required bool selected,
-    required DashboardThemeStyle style,
-    required AppFontScale scale,
-    required AppFontWeightChoice weight,
-  }) {
-    final cardColor = selected
-        ? style.primary
-        : (style.cardTint ?? style.elevatedSurface).withOpacity(0.50);
-    final foreground = selected ? style.selectedTabText : style.textPrimary;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => widget.hiveService.setAppFontFamily(font),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 300),
-          width: 220,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: cardColor,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-                color:
-                    selected ? style.primary : style.primary.withOpacity(0.20),
-                width: selected ? 1.5 : 1),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                        color: style.primary.withOpacity(0.22),
-                        blurRadius: 16,
-                        offset: const Offset(0, 8))
-                  ]
-                : [],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text('Aa',
-                      style: _fontPreviewStyle(font, style, scale, weight,
-                          size: 18, heading: true, color: foreground)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(font.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _fontPreviewStyle(font, style, scale, weight,
-                                size: 13, heading: true, color: foreground)),
-                        Text(font.familyName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _fontPreviewStyle(font, style, scale, weight,
-                                size: 11, color: foreground.withOpacity(0.75))),
-                      ],
-                    ),
-                  ),
-                  if (selected)
-                    Icon(Icons.check_circle_rounded,
-                        color: foreground, size: 18),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Small Wins. Massive Progress.',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _fontPreviewStyle(font, style, scale, weight,
-                    size: 12, color: foreground),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                font.description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    color: foreground.withOpacity(0.72),
-                    fontSize: 10.5,
-                    height: 1.15),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  TextStyle _fontPreviewStyle(
-    AppFontFamily font,
-    DashboardThemeStyle style,
-    AppFontScale scale,
-    AppFontWeightChoice weight, {
-    required double size,
-    bool heading = false,
-    Color? color,
-  }) {
-    final textStyle = TextStyle(
-      color: color ?? style.textPrimary,
-      fontSize: size * scale.scale,
-      fontWeight:
-          heading ? _strongerPreviewWeight(weight.weight, 2) : weight.weight,
-      letterSpacing:
-          heading && style.type == DashboardThemeType.minimal ? 0.4 : 0,
-      height: 1.18,
-    );
-    switch (font) {
-      case AppFontFamily.modern:
-        return GoogleFonts.inter(textStyle: textStyle);
-      case AppFontFamily.elegant:
-        return GoogleFonts.poppins(textStyle: textStyle);
-      case AppFontFamily.minimal:
-        return GoogleFonts.manrope(textStyle: textStyle);
-      case AppFontFamily.friendly:
-        return GoogleFonts.nunito(textStyle: textStyle);
-      case AppFontFamily.professional:
-        return GoogleFonts.roboto(textStyle: textStyle);
-      case AppFontFamily.premium:
-        return GoogleFonts.outfit(textStyle: textStyle);
-      case AppFontFamily.classic:
-        return GoogleFonts.lato(textStyle: textStyle);
-      case AppFontFamily.reading:
-        return GoogleFonts.merriweather(textStyle: textStyle);
-      case AppFontFamily.rounded:
-        return GoogleFonts.quicksand(textStyle: textStyle);
-      case AppFontFamily.tech:
-        return GoogleFonts.spaceGrotesk(textStyle: textStyle);
-      case AppFontFamily.luxury:
-        return GoogleFonts.plusJakartaSans(textStyle: textStyle);
-      case AppFontFamily.futuristic:
-        return GoogleFonts.sora(textStyle: textStyle);
-    }
-  }
-
-  FontWeight _strongerPreviewWeight(FontWeight weight, int steps) {
-    final nextIndex =
-        (weight.index + steps).clamp(0, FontWeight.values.length - 1).toInt();
-    return FontWeight.values[nextIndex];
-  }
-
-  Color _readableOn(Color color) {
-    return AppThemeColors.readableTextOn(color, _dashboardStyle());
-  }
-
-  IconData _themeIcon(DashboardThemeType theme) {
-    switch (theme) {
-      case DashboardThemeType.light:
-        return Icons.wb_sunny_outlined;
-      case DashboardThemeType.dark:
-        return Icons.nightlight_round;
-      case DashboardThemeType.gamified:
-        return Icons.workspace_premium_outlined;
-      case DashboardThemeType.calm:
-        return Icons.spa_outlined;
-      case DashboardThemeType.minimal:
-        return Icons.business_center_outlined;
-    }
-  }
-
   Widget _buildHeroCard(RankProfile profile, Map<String, int> summary) {
     final style = _dashboardStyle();
     final completed = summary['COMPLETED'] ?? 0;
@@ -3302,7 +2404,7 @@ class _DashboardViewState extends State<DashboardView>
                           boxShadow: [
                             BoxShadow(
                               color: style.primary
-                                  .withOpacity(style.dark ? 0.45 : 0.25),
+                                  .withAlpha((255.0 * (style.dark ? 0.45 : 0.25)).round()),
                               blurRadius: glow,
                               spreadRadius: 1,
                               offset: const Offset(0, 8),
@@ -3583,7 +2685,7 @@ class _DashboardViewState extends State<DashboardView>
                         color: style.surface,
                         borderRadius: BorderRadius.circular(16),
                         border:
-                            Border.all(color: style.primary.withOpacity(0.25))),
+                            Border.all(color: style.primary.withAlpha(64))),
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -3654,7 +2756,7 @@ class _DashboardViewState extends State<DashboardView>
                   decoration: BoxDecoration(
                     color: style.surface,
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: style.primary.withOpacity(0.14)),
+                    border: Border.all(color: style.primary.withAlpha(36)),
                   ),
                   child: TabBar(
                     isScrollable: true,
@@ -3876,10 +2978,10 @@ class _DashboardViewState extends State<DashboardView>
       decoration: BoxDecoration(
         color: style.surface,
         borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: color.withOpacity(0.22)),
+        border: Border.all(color: color.withAlpha(56)),
         boxShadow: [
           BoxShadow(
-              color: color.withOpacity(style.dark ? 0.16 : 0.08),
+              color: color.withAlpha((255.0 * (style.dark ? 0.16 : 0.08)).round()),
               blurRadius: 18,
               offset: const Offset(0, 8))
         ],
@@ -3910,9 +3012,9 @@ class _DashboardViewState extends State<DashboardView>
                 padding:
                     const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                 decoration: BoxDecoration(
-                    color: color.withOpacity(0.16),
+                    color: color.withAlpha(41),
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: color.withOpacity(0.28))),
+                    border: Border.all(color: color.withAlpha(71))),
                 child: Text('$percent%',
                     style: TextStyle(
                         color: color,
@@ -3925,7 +3027,7 @@ class _DashboardViewState extends State<DashboardView>
                     children: [
                       Row(children: [
                         CircleAvatar(
-                            backgroundColor: color.withOpacity(0.15),
+                            backgroundColor: color.withAlpha(38),
                             child: Icon(icon, color: color)),
                         const SizedBox(width: 12),
                         Expanded(child: titleBlock)
@@ -3936,7 +3038,7 @@ class _DashboardViewState extends State<DashboardView>
               }
               return Row(children: [
                 CircleAvatar(
-                    backgroundColor: color.withOpacity(0.15),
+                    backgroundColor: color.withAlpha(38),
                     child: Icon(icon, color: color)),
                 const SizedBox(width: 12),
                 Expanded(child: titleBlock),
@@ -3967,7 +3069,7 @@ class _DashboardViewState extends State<DashboardView>
       decoration: BoxDecoration(
           color: background,
           shape: BoxShape.circle,
-          border: Border.all(color: foreground.withOpacity(0.12))),
+          border: Border.all(color: foreground.withAlpha(31))),
       child: Text(label,
           style: TextStyle(
               color: foreground,
@@ -3984,7 +3086,7 @@ class _DashboardViewState extends State<DashboardView>
       decoration: BoxDecoration(
         color: style.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: style.primary.withOpacity(0.22)),
+        border: Border.all(color: style.primary.withAlpha(56)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -4119,7 +3221,7 @@ class _DashboardViewState extends State<DashboardView>
     final style = _dashboardStyle();
     final cardBackground = theme.card;
     final onCard = AppThemeColors.readableTextOn(cardBackground, style);
-    final iconBackground = theme.warning.withOpacity(0.14);
+    final iconBackground = theme.warning.withAlpha(36);
     return _darkSection(
       'Disabled Routine Tasks',
       Column(
@@ -4264,7 +3366,7 @@ class _DashboardViewState extends State<DashboardView>
                       child: LinearProgressIndicator(
                         value: progress.clamp(0.0, 1.0).toDouble(),
                         minHeight: 6,
-                        backgroundColor: Colors.white.withOpacity(0.16),
+                        backgroundColor: Colors.white.withAlpha(41),
                         color: done ? Colors.greenAccent : Colors.orangeAccent,
                       ),
                     ),
@@ -4298,9 +3400,9 @@ class _DashboardViewState extends State<DashboardView>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.16),
+        color: color.withAlpha(41),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withOpacity(0.35)),
+        border: Border.all(color: color.withAlpha(89)),
       ),
       child: Text(label,
           style: TextStyle(
@@ -4338,11 +3440,11 @@ class _DashboardViewState extends State<DashboardView>
       child: Container(
         decoration: BoxDecoration(
           color: style.surface,
-          border: Border.all(color: style.primary.withOpacity(0.24)),
+          border: Border.all(color: style.primary.withAlpha(61)),
           borderRadius: BorderRadius.circular(18),
           boxShadow: [
             BoxShadow(
-                color: style.primary.withOpacity(style.dark ? 0.16 : 0.08),
+                color: style.primary.withAlpha((255.0 * (style.dark ? 0.16 : 0.08)).round()),
                 blurRadius: style.animated ? 14 : 7,
                 offset: const Offset(0, 3))
           ],
@@ -4402,11 +3504,11 @@ class _DashboardViewState extends State<DashboardView>
       child: Container(
         decoration: BoxDecoration(
           color: style.surface,
-          border: Border.all(color: style.primary.withOpacity(0.24)),
+          border: Border.all(color: style.primary.withAlpha(61)),
           borderRadius: BorderRadius.circular(18),
           boxShadow: [
             BoxShadow(
-                color: style.primary.withOpacity(style.dark ? 0.14 : 0.08),
+                color: style.primary.withAlpha((255.0 * (style.dark ? 0.14 : 0.08)).round()),
                 blurRadius: style.animated ? 14 : 7,
                 offset: const Offset(0, 3))
           ],
@@ -4441,53 +3543,6 @@ class _DashboardViewState extends State<DashboardView>
                 ),
               )
               .toList(),
-        ),
-      ),
-    );
-  }
-
-  Widget _yearProgressPanel(Map<String, int> progress) {
-    final style = _dashboardStyle();
-    final percent = progress['progressPercent'] ?? 0;
-
-    return _panel(
-      title: 'YEAR PROGRESS OVERVIEW',
-      headerColor: const Color(0xFFC9BCE2),
-      child: Padding(
-        padding: const EdgeInsets.all(12.0),
-        child: Column(
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                    'Days Passed: ${progress['daysPassed']} / ${progress['totalDays']}',
-                    style: TextStyle(color: style.textPrimary)),
-                Text('Remaining: ${progress['daysRemaining']}',
-                    style: TextStyle(color: style.textPrimary)),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: percent / 100),
-              duration: const Duration(milliseconds: 1200),
-              curve: Curves.easeOutCubic,
-              builder: (context, value, child) => LinearProgressIndicator(
-                value: value,
-                minHeight: 8,
-                backgroundColor: style.elevatedSurface,
-                color: style.primary,
-              ),
-            ),
-            const SizedBox(height: 6),
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: percent.toDouble()),
-              duration: const Duration(milliseconds: 900),
-              builder: (context, value, child) => Text(
-                  '${value.toInt()}% of year completed',
-                  style: TextStyle(color: style.textPrimary)),
-            ),
-          ],
         ),
       ),
     );
@@ -4580,12 +3635,12 @@ class _DashboardViewState extends State<DashboardView>
                         selected: selected,
                         label: Text(tab),
                         selectedColor:
-                            style.primary.withOpacity(style.dark ? 0.34 : 0.18),
+                            style.primary.withAlpha((255.0 * (style.dark ? 0.34 : 0.18)).round()),
                         backgroundColor: style.elevatedSurface,
                         side: BorderSide(
                             color: selected
                                 ? style.primary
-                                : style.primary.withOpacity(0.18)),
+                                : style.primary.withAlpha(46)),
                         labelStyle: TextStyle(
                           color: selected ? style.primary : style.textMuted,
                           fontWeight: FontWeight.w800,
@@ -4642,9 +3697,9 @@ class _DashboardViewState extends State<DashboardView>
         width: 150,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: style.elevatedSurface.withOpacity(style.dark ? 0.72 : 0.56),
+          color: style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.72 : 0.56)).round()),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: style.primary.withOpacity(0.16)),
+          border: Border.all(color: style.primary.withAlpha(41)),
         ),
         child: Row(
           children: [
@@ -4713,7 +3768,7 @@ class _DashboardViewState extends State<DashboardView>
                     strokeWidth: 24,
                     color: style.primary,
                     backgroundColor:
-                        style.primary.withOpacity(style.dark ? 0.16 : 0.10),
+                        style.primary.withAlpha((255.0 * (style.dark ? 0.16 : 0.10)).round()),
                   ),
                 ),
                 Column(
@@ -4790,7 +3845,7 @@ class _DashboardViewState extends State<DashboardView>
                     builder: (context, value, child) => LinearProgressIndicator(
                       value: value,
                       minHeight: 10,
-                      backgroundColor: style.primary.withOpacity(0.12),
+                      backgroundColor: style.primary.withAlpha(31),
                       color: style.primary,
                     ),
                   ),
@@ -4853,14 +3908,14 @@ class _DashboardViewState extends State<DashboardView>
                             begin: Alignment.bottomCenter,
                             end: Alignment.topCenter,
                             colors: [
-                              style.primary.withOpacity(0.45),
+                              style.primary.withAlpha(115),
                               style.secondary
                             ]),
                         borderRadius: BorderRadius.circular(10),
                         boxShadow: [
                           BoxShadow(
                               color: style.primary
-                                  .withOpacity(style.dark ? 0.26 : 0.12),
+                                  .withAlpha((255.0 * (style.dark ? 0.26 : 0.12)).round()),
                               blurRadius: 12)
                         ],
                       ),
@@ -4900,9 +3955,9 @@ class _DashboardViewState extends State<DashboardView>
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
-            color: style.elevatedSurface.withOpacity(style.dark ? 0.72 : 0.54),
+            color: style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.72 : 0.54)).round()),
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: style.primary.withOpacity(0.14)),
+            border: Border.all(color: style.primary.withAlpha(36)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -4964,7 +4019,7 @@ class _DashboardViewState extends State<DashboardView>
           decoration: BoxDecoration(
             color: style.surface,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: style.primary.withOpacity(0.28)),
+            border: Border.all(color: style.primary.withAlpha(71)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -5056,9 +4111,9 @@ class _DashboardViewState extends State<DashboardView>
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
-                    color: theme.success.withOpacity(0.14),
+                    color: theme.success.withAlpha(36),
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: theme.success.withOpacity(0.34)),
+                    border: Border.all(color: theme.success.withAlpha(87)),
                   ),
                   child: Text('${stats.completionRate}% Complete',
                       style: TextStyle(
@@ -5097,7 +4152,7 @@ class _DashboardViewState extends State<DashboardView>
                                             border: Border(
                                                 top: BorderSide(
                                                     color: theme.border
-                                                        .withOpacity(0.35)))))),
+                                                        .withAlpha(89)))))),
                               ],
                             ),
                           ),
@@ -5164,15 +4219,15 @@ class _DashboardViewState extends State<DashboardView>
           child: Container(
             padding: EdgeInsets.all(compact ? 4 : 12),
             decoration: BoxDecoration(
-              color: baseColor.withOpacity(opacity),
+              color: baseColor.withAlpha((255.0 * (opacity)).round()),
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                  color: baseColor.withOpacity(active ? pulse : 0.38),
+                  color: baseColor.withAlpha((255.0 * (active ? pulse : 0.38)).round()),
                   width: active ? 2 : 1),
               boxShadow: active
                   ? [
                       BoxShadow(
-                          color: theme.accent.withOpacity(pulse),
+                          color: theme.accent.withAlpha((255.0 * (pulse)).round()),
                           blurRadius: 20,
                           spreadRadius: 1)
                     ]
@@ -5260,44 +4315,13 @@ class _DashboardViewState extends State<DashboardView>
     );
   }
 
-  Widget _freeTimeTile(
-      {required int start, required int end, VoidCallback? onTap}) {
-    final style = _dashboardStyle();
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: style.elevatedSurface.withOpacity(0.58),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: style.textMuted.withOpacity(0.16)),
-        ),
-        child: Row(
-          children: [
-            SizedBox(
-                width: 76,
-                child: Text(_formatScheduleTime(start),
-                    style: TextStyle(
-                        color: style.textMuted, fontWeight: FontWeight.w800))),
-            Expanded(
-                child: Text(
-                    '${_formatScheduleTime(start)} - ${_formatScheduleTime(end)}\nFree Time',
-                    style: TextStyle(
-                        color: style.textMuted, fontWeight: FontWeight.w800))),
-            Icon(Icons.add_circle_outline, color: style.primary),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _openQuickAddForNow() {
     showTaskFormDialog(context,
             date: DateTime.now(), title: 'Add Task', actionLabel: 'Add Task')
         .then((task) {
-      if (task != null)
+      if (task != null) {
         widget.hiveService.addTask(_dateOnly(task.dueDate), task);
+      }
     });
   }
 
@@ -5346,7 +4370,7 @@ class _DashboardViewState extends State<DashboardView>
                                     pendingColor: pendingColor,
                                     overdueColor: overdueColor,
                                     backgroundColor: style.primary
-                                        .withOpacity(style.dark ? 0.14 : 0.08),
+                                        .withAlpha((255.0 * (style.dark ? 0.14 : 0.08)).round()),
                                   ),
                                 ),
                                 Column(
@@ -5387,10 +4411,10 @@ class _DashboardViewState extends State<DashboardView>
                                     horizontal: 12, vertical: 9),
                                 decoration: BoxDecoration(
                                   color: badge.color
-                                      .withOpacity(style.dark ? 0.20 : 0.12),
+                                      .withAlpha((255.0 * (style.dark ? 0.20 : 0.12)).round()),
                                   borderRadius: BorderRadius.circular(999),
                                   border: Border.all(
-                                      color: badge.color.withOpacity(0.40)),
+                                      color: badge.color.withAlpha(102)),
                                 ),
                                 child: Text(
                                   '${badge.label} ${badge.emoji}',
@@ -5464,7 +4488,7 @@ class _DashboardViewState extends State<DashboardView>
                 color: color,
                 shape: BoxShape.circle,
                 boxShadow: [
-                  BoxShadow(color: color.withOpacity(0.34), blurRadius: 8)
+                  BoxShadow(color: color.withAlpha(87), blurRadius: 8)
                 ]),
           ),
           const SizedBox(width: 8),
@@ -5495,9 +4519,9 @@ class _DashboardViewState extends State<DashboardView>
         width: 150,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: style.elevatedSurface.withOpacity(style.dark ? 0.72 : 0.52),
+          color: style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.72 : 0.52)).round()),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: style.primary.withOpacity(0.16)),
+          border: Border.all(color: style.primary.withAlpha(41)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -5528,15 +4552,18 @@ class _DashboardViewState extends State<DashboardView>
 
   _ProductivityBadge _productivityBadge(int rate) {
     final theme = AppThemeColors.fromDashboardStyle(_dashboardStyle());
-    if (rate <= 25)
+    if (rate <= 25) {
       return _ProductivityBadge(
           label: 'Needs Attention', emoji: '🔴', color: theme.danger);
-    if (rate <= 50)
+    }
+    if (rate <= 50) {
       return _ProductivityBadge(
           label: 'Getting Started', emoji: '🟠', color: theme.warning);
-    if (rate <= 75)
+    }
+    if (rate <= 75) {
       return _ProductivityBadge(
           label: 'Productive', emoji: '🟢', color: theme.success);
+    }
     return _ProductivityBadge(
         label: 'Excellent', emoji: '🔥', color: theme.accent);
   }
@@ -5572,7 +4599,7 @@ class _DashboardViewState extends State<DashboardView>
 
     return _panel(
       title: 'INSTRUCTION PRODUCTIVITY',
-      headerColor: style.primary.withOpacity(style.dark ? 0.24 : 0.14),
+      headerColor: style.primary.withAlpha((255.0 * (style.dark ? 0.24 : 0.14)).round()),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -5666,7 +4693,7 @@ class _DashboardViewState extends State<DashboardView>
                   contentPadding: EdgeInsets.zero,
                   leading: CircleAvatar(
                     backgroundColor:
-                        Color(instruction.colorValue).withOpacity(0.14),
+                        Color(instruction.colorValue).withAlpha(36),
                     child: Icon(Icons.rule_folder_outlined,
                         color: Color(instruction.colorValue)),
                   ),
@@ -5717,9 +4744,9 @@ class _DashboardViewState extends State<DashboardView>
         width: 156,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: color.withOpacity(style.dark ? 0.18 : 0.10),
+          color: color.withAlpha((255.0 * (style.dark ? 0.18 : 0.10)).round()),
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: color.withOpacity(0.18)),
+          border: Border.all(color: color.withAlpha(46)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -5751,7 +4778,7 @@ class _DashboardViewState extends State<DashboardView>
         children: [
           Container(
             width: double.infinity,
-            color: style.primary.withOpacity(style.dark ? 0.22 : 0.14),
+            color: style.primary.withAlpha((255.0 * (style.dark ? 0.22 : 0.14)).round()),
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text('TASK',
                 textAlign: TextAlign.center,
@@ -5870,7 +4897,7 @@ class _DashboardViewState extends State<DashboardView>
           Container(
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-            color: style.elevatedSurface.withOpacity(style.dark ? 0.66 : 0.42),
+            color: style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.66 : 0.42)).round()),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -5882,12 +4909,12 @@ class _DashboardViewState extends State<DashboardView>
                       label: Text(filter),
                       selected: isSelected,
                       selectedColor:
-                          style.primary.withOpacity(style.dark ? 0.34 : 0.20),
+                          style.primary.withAlpha((255.0 * (style.dark ? 0.34 : 0.20)).round()),
                       backgroundColor: style.surface,
                       side: BorderSide(
                           color: isSelected
                               ? style.primary
-                              : style.primary.withOpacity(0.18)),
+                              : style.primary.withAlpha(46)),
                       labelStyle: TextStyle(
                         color: isSelected ? style.primary : style.textMuted,
                         fontWeight: FontWeight.w800,
@@ -5922,7 +4949,7 @@ class _DashboardViewState extends State<DashboardView>
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 6),
                       color:
-                          style.primary.withOpacity(style.dark ? 0.24 : 0.16),
+                          style.primary.withAlpha((255.0 * (style.dark ? 0.24 : 0.16)).round()),
                       child: Text('$activeFilter:',
                           style: TextStyle(
                               color: style.textPrimary,
@@ -5934,7 +4961,7 @@ class _DashboardViewState extends State<DashboardView>
                         duration:
                             Duration(milliseconds: style.animated ? 280 : 120),
                         color: style.elevatedSurface
-                            .withOpacity(style.dark ? 0.72 : 0.55),
+                            .withAlpha((255.0 * (style.dark ? 0.72 : 0.55)).round()),
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
@@ -6001,7 +5028,7 @@ class _DashboardViewState extends State<DashboardView>
           color: taskColor,
           borderRadius: BorderRadius.circular(99),
           boxShadow: [
-            BoxShadow(color: taskColor.withOpacity(0.35), blurRadius: 10)
+            BoxShadow(color: taskColor.withAlpha(89), blurRadius: 10)
           ],
         ),
       ),
@@ -6021,7 +5048,7 @@ class _DashboardViewState extends State<DashboardView>
             child: LinearProgressIndicator(
               value: progress,
               minHeight: 5,
-              backgroundColor: style.primary.withOpacity(0.12),
+              backgroundColor: style.primary.withAlpha(31),
               color: taskColor,
             ),
           ),
@@ -6058,11 +5085,11 @@ class _DashboardViewState extends State<DashboardView>
       child: Container(
         decoration: BoxDecoration(
           color: style.surface,
-          border: Border.all(color: style.primary.withOpacity(0.22)),
+          border: Border.all(color: style.primary.withAlpha(56)),
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
-                color: style.primary.withOpacity(style.dark ? 0.14 : 0.08),
+                color: style.primary.withAlpha((255.0 * (style.dark ? 0.14 : 0.08)).round()),
                 blurRadius: style.animated ? 14 : 8,
                 offset: const Offset(0, 4))
           ],
@@ -6074,8 +5101,8 @@ class _DashboardViewState extends State<DashboardView>
               width: double.infinity,
               decoration: BoxDecoration(
                 gradient: LinearGradient(colors: [
-                  style.primary.withOpacity(style.dark ? 0.34 : 0.18),
-                  style.secondary.withOpacity(style.dark ? 0.24 : 0.12)
+                  style.primary.withAlpha((255.0 * (style.dark ? 0.34 : 0.18)).round()),
+                  style.secondary.withAlpha((255.0 * (style.dark ? 0.24 : 0.12)).round())
                 ]),
               ),
               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
@@ -6114,7 +5141,7 @@ class _DashboardViewState extends State<DashboardView>
           end: Alignment.bottomCenter,
           colors: [
             style.surface,
-            style.elevatedSurface.withOpacity(style.dark ? 0.72 : 0.46)
+            style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.72 : 0.46)).round())
           ],
         ),
       ),
@@ -6122,7 +5149,7 @@ class _DashboardViewState extends State<DashboardView>
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         itemCount: children.length,
         separatorBuilder: (context, index) =>
-            Divider(height: 1, color: style.primary.withOpacity(0.16)),
+            Divider(height: 1, color: style.primary.withAlpha(41)),
         itemBuilder: (context, index) => TweenAnimationBuilder<double>(
           tween: Tween(begin: 0.0, end: 1.0),
           duration:
@@ -6514,8 +5541,8 @@ extension DashboardThemeSettingColors on DashboardThemeStyle {
   Color get selectedTabText => onPrimary;
   Color get unselectedTabBg => surface;
   Color get unselectedTabText => textPrimary;
-  Color get softTabBg => primary.withOpacity(0.10);
-  Color get tabBorder => primary.withOpacity(0.22);
+  Color get softTabBg => primary.withAlpha(26);
+  Color get tabBorder => primary.withAlpha(56);
 }
 
 class ThemeSettingTab extends StatelessWidget {
@@ -6558,7 +5585,7 @@ class ThemeSettingTab extends StatelessWidget {
             boxShadow: selected
                 ? [
                     BoxShadow(
-                        color: theme.primary.withOpacity(0.22),
+                        color: theme.primary.withAlpha(56),
                         blurRadius: 14,
                         offset: const Offset(0, 6))
                   ]
@@ -6586,346 +5613,6 @@ class ThemeSettingTab extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _DashboardSettingsPanel extends StatelessWidget {
-  final HiveService hiveService;
-  final VoidCallback onClose;
-  final WidgetBuilder themeSelectorBuilder;
-
-  const _DashboardSettingsPanel({
-    required this.hiveService,
-    required this.onClose,
-    required this.themeSelectorBuilder,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: hiveService.getBoxListenable(),
-      builder: (context, box, _) {
-        final style = DashboardThemeStyle.of(hiveService.getDashboardTheme(),
-            palette: hiveService.getDashboardPalette());
-        final speed = hiveService.getDashboardAnimationSpeed();
-        return AnimatedContainer(
-          duration: speed.duration,
-          curve: Curves.easeOutCubic,
-          decoration: BoxDecoration(
-            color: style.background,
-            boxShadow: const [
-              BoxShadow(
-                  color: Color(0x33000000),
-                  blurRadius: 24,
-                  offset: Offset(-8, 0))
-            ],
-          ),
-          child: SafeArea(
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 16, 12),
-                  child: Row(
-                    children: [
-                      Icon(Icons.settings_rounded,
-                          color: style.primary, size: 28),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Dashboard Settings',
-                                style: TextStyle(
-                                    color: style.textPrimary,
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.w900)),
-                            Text(
-                                'Appearance, typography, layout, charts, and motion',
-                                style: TextStyle(
-                                    color: style.textMuted,
-                                    fontWeight: FontWeight.w600)),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Close settings',
-                        onPressed: onClose,
-                        icon:
-                            Icon(Icons.close_rounded, color: style.textPrimary),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                    children: [
-                      themeSelectorBuilder(context),
-                      const SizedBox(height: 14),
-                      _settingsSection(
-                        style: style,
-                        icon: Icons.dashboard_customize_rounded,
-                        title: 'Dashboard Layout Style',
-                        child: _wrapChoiceChips(
-                          children: DashboardLayoutStyle.values.map((layout) {
-                            final selected =
-                                layout == hiveService.getDashboardLayoutStyle();
-                            return _simpleSettingsChip(
-                              style: style,
-                              label: layout.label,
-                              selected: selected,
-                              onTap: () =>
-                                  hiveService.setDashboardLayoutStyle(layout),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                      _settingsSection(
-                        style: style,
-                        icon: Icons.animation_rounded,
-                        title: 'Card Animation Style',
-                        child: _wrapChoiceChips(
-                          children: DashboardCardAnimationStyle.values
-                              .map((animation) {
-                            final selected = animation ==
-                                hiveService.getDashboardCardAnimationStyle();
-                            return _simpleSettingsChip(
-                              style: style,
-                              label: animation.label,
-                              selected: selected,
-                              onTap: () => hiveService
-                                  .setDashboardCardAnimationStyle(animation),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                      _settingsSection(
-                        style: style,
-                        icon: Icons.speed_rounded,
-                        title: 'UI Animation Speed',
-                        child: _wrapChoiceChips(
-                          children:
-                              DashboardAnimationSpeed.values.map((speedOption) {
-                            final selected = speedOption ==
-                                hiveService.getDashboardAnimationSpeed();
-                            return _simpleSettingsChip(
-                              style: style,
-                              label: speedOption.label,
-                              selected: selected,
-                              onTap: () => hiveService
-                                  .setDashboardAnimationSpeed(speedOption),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                      _settingsSection(
-                        style: style,
-                        icon: Icons.bar_chart_rounded,
-                        title: 'Chart Style',
-                        child: _wrapChoiceChips(
-                          children: DashboardChartStyle.values.map((chart) {
-                            final selected =
-                                chart == hiveService.getDashboardChartStyle();
-                            return _simpleSettingsChip(
-                              style: style,
-                              label: chart.label,
-                              selected: selected,
-                              onTap: () =>
-                                  hiveService.setDashboardChartStyle(chart),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                      _settingsSection(
-                        style: style,
-                        icon: Icons.interests_rounded,
-                        title: 'Icon Pack',
-                        child: _wrapChoiceChips(
-                          children: DashboardIconPack.values.map((pack) {
-                            final selected =
-                                pack == hiveService.getDashboardIconPack();
-                            return _simpleSettingsChip(
-                              style: style,
-                              label: pack.label,
-                              selected: selected,
-                              onTap: () =>
-                                  hiveService.setDashboardIconPack(pack),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                      _settingsSection(
-                        style: style,
-                        icon: Icons.brightness_auto_rounded,
-                        title: 'Dynamic Theme',
-                        child: Column(
-                          children: [
-                            _settingsSwitch(
-                              style: style,
-                              title: 'Follow System Theme',
-                              value: hiveService.getFollowSystemTheme(),
-                              onChanged: hiveService.setFollowSystemTheme,
-                            ),
-                            _settingsSwitch(
-                              style: style,
-                              title: 'Auto Day/Night',
-                              value: hiveService.getAutoDayNight(),
-                              onChanged: hiveService.setAutoDayNight,
-                            ),
-                            _settingsSwitch(
-                              style: style,
-                              title: 'Adaptive Colors',
-                              value: hiveService.getAdaptiveColors(),
-                              onChanged: hiveService.setAdaptiveColors,
-                            ),
-                          ],
-                        ),
-                      ),
-                      _settingsSection(
-                        style: style,
-                        icon: Icons.preview_rounded,
-                        title: 'Live Preview',
-                        child: _livePreview(style),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _settingsSection(
-      {required DashboardThemeStyle style,
-      required IconData icon,
-      required String title,
-      required Widget child}) {
-    return AnimatedContainer(
-      duration: hiveService.getDashboardAnimationSpeed().duration,
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: style.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: style.primary.withOpacity(0.18)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: style.primary, size: 19),
-              const SizedBox(width: 8),
-              Text(title,
-                  style: TextStyle(
-                      color: style.textPrimary,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 16)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          child,
-        ],
-      ),
-    );
-  }
-
-  Widget _wrapChoiceChips({required List<Widget> children}) {
-    return Wrap(spacing: 8, runSpacing: 8, children: children);
-  }
-
-  Widget _simpleSettingsChip(
-      {required DashboardThemeStyle style,
-      required String label,
-      required bool selected,
-      required VoidCallback onTap}) {
-    return ThemeSettingTab(
-      label: label,
-      selected: selected,
-      onTap: onTap,
-      theme: style,
-    );
-  }
-
-  Widget _settingsSwitch(
-      {required DashboardThemeStyle style,
-      required String title,
-      required bool value,
-      required ValueChanged<bool> onChanged}) {
-    return SwitchListTile.adaptive(
-      contentPadding: EdgeInsets.zero,
-      title: Text(title,
-          style:
-              TextStyle(color: style.textPrimary, fontWeight: FontWeight.w800)),
-      value: value,
-      activeColor: style.primary,
-      onChanged: onChanged,
-    );
-  }
-
-  Widget _livePreview(DashboardThemeStyle style) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        gradient:
-            LinearGradient(colors: [style.elevatedSurface, style.surface]),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: style.primary.withOpacity(0.2)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Dashboard Preview',
-              style: TextStyle(
-                  color: style.textMuted, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          Text('Hello, Rohan',
-              style: TextStyle(
-                  color: style.textPrimary,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 18)),
-          const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-                value: 0.85,
-                minHeight: 10,
-                backgroundColor: style.elevatedSurface,
-                color: style.primary),
-          ),
-          const SizedBox(height: 8),
-          Text('Daily Progress 85%',
-              style: TextStyle(
-                  color: style.textPrimary, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(child: _previewPill(style, 'Today Tasks')),
-              const SizedBox(width: 8),
-              Expanded(child: _previewPill(style, 'Analytics')),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _previewPill(DashboardThemeStyle style, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-          color: style.primary.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(12)),
-      child: Text(label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-              color: style.textPrimary,
-              fontWeight: FontWeight.w800,
-              fontSize: 12)),
     );
   }
 }

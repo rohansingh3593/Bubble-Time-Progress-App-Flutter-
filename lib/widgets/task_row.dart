@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/task_model.dart';
 import '../services/hive_service.dart';
 import 'task_completion.dart';
@@ -37,14 +37,16 @@ class _TaskRowState extends State<TaskRow> {
     setState(() => _busy = true);
     try {
       await widget.service.saveTaskChanges(original, moved);
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(
                 'Task moved to ${MaterialLocalizations.of(context).formatMediumDate(date)}')));
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('Could not move this task. Please retry.')));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -176,14 +178,15 @@ class _TaskRowState extends State<TaskRow> {
               enabled: !_busy,
               tooltip: 'Actions for ${task.task}',
               onSelected: (value) {
-                if (value == 'edit')
+                if (value == 'edit') {
                   widget.onEdit?.call();
-                else if (value == 'today')
+                } else if (value == 'today') {
                   _moveTo(today);
-                else if (value == 'tomorrow')
+                } else if (value == 'tomorrow') {
                   _moveTo(tomorrow);
-                else
+                } else {
                   widget.onDelete?.call();
+                }
               },
               itemBuilder: (_) => [
                 if (widget.onEdit != null)

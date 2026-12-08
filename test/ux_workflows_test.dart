@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -145,8 +145,9 @@ void main() {
                     onPressed: () => showTaskFormDialog(context,
                             date: DateTime.now(), onSave: (task) async {
                           attempts++;
-                          if (attempts == 1)
+                          if (attempts == 1) {
                             throw StateError('disk unavailable');
+                          }
                           await service.addTask(task.dueDate, task);
                         }),
                     child: const Text('Create'))))));

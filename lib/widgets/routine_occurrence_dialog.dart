@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/instruction.dart';
 import '../models/task_model.dart';
@@ -180,9 +180,9 @@ Future<RoutineOccurrenceAction?> showRoutineOccurrenceDialog({
                         margin: const EdgeInsets.only(bottom: 10),
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: Color(instruction.colorValue).withOpacity(0.08),
+                          color: Color(instruction.colorValue).withAlpha(20),
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: Color(instruction.colorValue).withOpacity(0.18)),
+                          border: Border.all(color: Color(instruction.colorValue).withAlpha(46)),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

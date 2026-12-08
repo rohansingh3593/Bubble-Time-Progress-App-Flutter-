@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../widgets/recoverable_delete.dart';
 
 import '../constants/dashboard_themes.dart';
@@ -92,7 +92,7 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
             onChanged: (value) => widget.hiveService.saveMottoReminderSettings(MottoReminderSettings(popupEnabled: value, frequencyMinutes: settings.frequencyMinutes, activeOnly: settings.activeOnly)),
           ),
           DropdownButtonFormField<int>(
-            value: selectedFrequency,
+            initialValue: selectedFrequency,
             decoration: const InputDecoration(labelText: 'Frequency'),
             items: frequencies.map((m) => DropdownMenuItem(value: m, child: Text(_frequencyLabel(m)))).toList(),
             onChanged: (value) {
@@ -126,11 +126,35 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
               FilterChip(label: const Text('Pinned'), selected: motto.pinned, onSelected: (_) => widget.hiveService.setMotivationMottoFlag(motto.id, pinned: !motto.pinned)),
               FilterChip(label: const Text('Today’s Motto'), selected: motto.todaysMotto, onSelected: (_) => widget.hiveService.setMotivationMottoFlag(motto.id, todaysMotto: !motto.todaysMotto)),
             ]),
-            ButtonBar(children: [
-              TextButton(onPressed: () => _showMottoEditor(motto: motto), child: const Text('Edit')),
-              TextButton(onPressed: () => widget.hiveService.setMotivationMottoFlag(motto.id, enabled: !motto.enabled), child: Text(motto.enabled ? 'Disable' : 'Enable')),
-              TextButton(onPressed: () => recoverableDelete(context, label: 'quote', remove: () => widget.hiveService.deleteMotivationMotto(motto.id), restore: () => widget.hiveService.saveMotivationMotto(motto)), child: const Text('Delete')),
-            ]),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: OverflowBar(
+                alignment: MainAxisAlignment.end,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed: () => _showMottoEditor(motto: motto),
+                    child: const Text('Edit'),
+                  ),
+                  TextButton(
+                    onPressed: () => widget.hiveService.setMotivationMottoFlag(
+                      motto.id, enabled: !motto.enabled,
+                    ),
+                    child: Text(motto.enabled ? 'Disable' : 'Enable'),
+                  ),
+                  TextButton(
+                    onPressed: () => recoverableDelete(
+                      context,
+                      label: 'quote',
+                      remove: () => widget.hiveService.deleteMotivationMotto(motto.id),
+                      restore: () => widget.hiveService.saveMotivationMotto(motto),
+                    ),
+                    child: const Text('Delete'),
+                  ),
+                ],
+              ),
+            ),
           ]),
         ),
       );
@@ -159,7 +183,7 @@ class _MotivationMottoDashboardViewState extends State<MotivationMottoDashboardV
         TextField(controller: title, decoration: const InputDecoration(labelText: 'Title (Optional)')),
         TextField(controller: quote, maxLines: 3, decoration: InputDecoration(labelText: 'Quote / Motto *', errorText: error)),
         TextField(controller: author, decoration: const InputDecoration(labelText: 'Author / Source (Optional)')),
-        DropdownButtonFormField<String>(value: category, decoration: const InputDecoration(labelText: 'Category'), items: categories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(), onChanged: (v) => setDialogState(() => category = v ?? category)),
+        DropdownButtonFormField<String>(initialValue: category, decoration: const InputDecoration(labelText: 'Category'), items: categories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(), onChanged: (v) => setDialogState(() => category = v ?? category)),
         TextField(controller: mood, decoration: const InputDecoration(labelText: 'Mood')),
         SwitchListTile(value: enabled, title: const Text('Enable'), onChanged: (v) => setDialogState(() => enabled = v)),
       ])),

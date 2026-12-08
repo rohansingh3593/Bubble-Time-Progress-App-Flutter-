@@ -43,10 +43,16 @@ android {
         }
     }
 
+    val existingDebugKeystore = providers.environmentVariable("MOMENTUM_ANDROID_DEBUG_KEYSTORE").orNull
+    if (!existingDebugKeystore.isNullOrBlank()) {
+        val keystoreFile = file(existingDebugKeystore)
+        require(keystoreFile.isFile) { "Android debug keystore file not found: $keystoreFile" }
+        signingConfigs.getByName("debug").storeFile = keystoreFile
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Safe APKs use the same debug signing identity in both build modes.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

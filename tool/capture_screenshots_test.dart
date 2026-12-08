@@ -2,7 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -232,7 +232,7 @@ void main() {
     // Real glyphs for text that does not inherit Google Fonts. Font binaries
     // remain in the existing system/cache directories, never in the repository.
     await tester.runAsync(() async {
-      print('Capture setup: loading fonts');
+      stdout.writeln('Capture setup: loading fonts');
       final cachedFonts = Directory(fontPath)
           .listSync()
           .whereType<File>()
@@ -283,12 +283,12 @@ void main() {
               .load();
         }
       }
-      print('Capture setup: opening isolated storage');
+      stdout.writeln('Capture setup: opening isolated storage');
       Hive.init(temp.path);
       await hive.init();
-      print('Capture setup: adding sample data');
+      stdout.writeln('Capture setup: adding sample data');
       await seed(hive);
-      print('Capture setup: ready');
+      stdout.writeln('Capture setup: ready');
     });
     FlutterError.onError = (details) {
       // Preserve defects in the image and report; this is not a passing-layout assertion.
@@ -356,16 +356,17 @@ void main() {
         await screenshot(name, page,
             note: 'Continuation of main vertical scroll');
         if (position.pixels >= position.maxScrollExtent - 1) break;
-        if (page == 18)
+        if (page == 18) {
           issues.add(
               {'screen': name, 'error': 'Scroll capture capped at 18 pages.'});
+        }
       }
       position.jumpTo(0);
       await pump();
     }
 
     try {
-      print('Capture: mounting app');
+      stdout.writeln('Capture: mounting app');
       await tester.pumpWidget(RepaintBoundary(
           key: boundaryKey,
           child: MyApp(hiveService: hive, fontFamilyOverride: 'CaptureFont')));
@@ -386,7 +387,7 @@ void main() {
           )));
       expect(MediaQuery.sizeOf(tester.element(find.byType(MainScreen))),
           const Size(390, 844));
-      print('Capture: rendering');
+      stdout.writeln('Capture: rendering');
       await pump();
       if (selectedScreens.isEmpty || selectedScreens.contains('00-app-shell')) {
         await capturePages('00-app-shell', scroll: false);
@@ -436,8 +437,9 @@ void main() {
             VoiceTasksScreen(hiveService: hive, capture: ReferenceCapture()),
       };
       for (final entry in screens.entries) {
-        if (selectedScreens.isNotEmpty && !selectedScreens.contains(entry.key))
+        if (selectedScreens.isNotEmpty && !selectedScreens.contains(entry.key)) {
           continue;
+        }
         activeScreen = entry.key;
         navigator.push(MaterialPageRoute<void>(builder: (_) => entry.value));
         await pump();
@@ -551,8 +553,7 @@ void main() {
           'Representative states/forms, not every interaction combination.'
         ],
       }));
-      // ignore: avoid_print
-      print(
+      stdout.writeln(
           'CAPTURE RESULT: ${captures.length} images; ${issues.length} recorded issues; ${output.path}');
     }
   }, timeout: const Timeout(Duration(minutes: 12)));

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../constants/colors.dart';
 import '../constants/dashboard_themes.dart';
@@ -23,7 +23,7 @@ class StreakView extends StatelessWidget {
   final HiveService hiveService;
   final VoidCallback? onGoToDashboard;
 
-  StreakView({super.key, required this.hiveService, this.onGoToDashboard});
+  const StreakView({super.key, required this.hiveService, this.onGoToDashboard});
 
   @override
   Widget build(BuildContext context) {
@@ -130,7 +130,7 @@ class _InstructionStreakPanel extends StatelessWidget {
   final HiveService hiveService;
   final DateTime today;
 
-  _InstructionStreakPanel({required this.hiveService, required this.today});
+  const _InstructionStreakPanel({required this.hiveService, required this.today});
 
   @override
   Widget build(BuildContext context) {
@@ -144,7 +144,7 @@ class _InstructionStreakPanel extends StatelessWidget {
         color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
-            color: Theme.of(context).colorScheme.primary.withOpacity(0.14)),
+            color: Theme.of(context).colorScheme.primary.withAlpha(36)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -174,7 +174,7 @@ class _InstructionStreakPanel extends StatelessWidget {
                 margin: EdgeInsets.only(bottom: 10),
                 padding: EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                    color: color.withOpacity(0.10),
+                    color: color.withAlpha(26),
                     borderRadius: BorderRadius.circular(16)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -233,7 +233,7 @@ class _InstructionDateBubble extends StatelessWidget {
   final InstructionRule instruction;
   final DateTime today;
 
-  _InstructionDateBubble(
+  const _InstructionDateBubble(
       {required this.date,
       required this.entry,
       required this.instruction,
@@ -632,7 +632,7 @@ class _HeroStreakCard extends StatelessWidget {
   final VoidCallback onProfileTap;
   final VoidCallback onJourneyTap;
 
-  _HeroStreakCard(
+  const _HeroStreakCard(
       {required this.stats,
       required this.style,
       required this.profile,
@@ -699,7 +699,7 @@ class _HeroStreakCard extends StatelessWidget {
                     Text(
                         'Level ${profile.level} · ${profile.activeStreak} day streak',
                         style: TextStyle(
-                            color: contentColor.withOpacity(0.86),
+                            color: contentColor.withAlpha(219),
                             fontWeight: FontWeight.w600)),
                   ],
                 ),
@@ -723,7 +723,7 @@ class _HeroStreakCard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    color: contentColor.withOpacity(0.88),
+                    color: contentColor.withAlpha(224),
                     fontWeight: FontWeight.w600),
               );
               if (constraints.maxWidth < 280) {
@@ -747,14 +747,14 @@ class _HeroStreakCard extends StatelessWidget {
               value: profile.levelProgress.clamp(0.0, 1.0).toDouble(),
               minHeight: 4,
               color: scheme.primary,
-              backgroundColor: contentColor.withOpacity(0.25),
+              backgroundColor: contentColor.withAlpha(64),
             ),
           ),
           SizedBox(height: 10),
           Text(
             'Tap your profile to reflect on your day and track your growth journey.',
             style: TextStyle(
-                color: contentColor.withOpacity(0.84),
+                color: contentColor.withAlpha(214),
                 fontWeight: FontWeight.w600),
           ),
           SizedBox(height: 14),
@@ -763,7 +763,7 @@ class _HeroStreakCard extends StatelessWidget {
               Container(
                 padding: EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                    color: contentColor.withOpacity(0.20),
+                    color: contentColor.withAlpha(51),
                     shape: BoxShape.circle),
                 child: Icon(Icons.local_fire_department,
                     color: contentColor, size: 32),
@@ -798,7 +798,7 @@ class _HeroStreakCard extends StatelessWidget {
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               foregroundColor: contentColor,
-              side: BorderSide(color: contentColor.withOpacity(0.65)),
+              side: BorderSide(color: contentColor.withAlpha(166)),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(999)),
             ),
@@ -882,8 +882,9 @@ class _HeroStreakCard extends StatelessWidget {
       ),
     );
     controller.dispose();
-    if (username != null && username.trim().isNotEmpty)
+    if (username != null && username.trim().isNotEmpty) {
       await onUsernameChanged(username.trim());
+    }
   }
 }
 
@@ -892,7 +893,7 @@ class _HeroMetric extends StatelessWidget {
   final String value;
   final Color contentColor;
 
-  _HeroMetric(
+  const _HeroMetric(
       {required this.label, required this.value, required this.contentColor});
 
   @override
@@ -900,9 +901,9 @@ class _HeroMetric extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 10, vertical: 12),
       decoration: BoxDecoration(
-        color: contentColor.withOpacity(0.16),
+        color: contentColor.withAlpha(41),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: contentColor.withOpacity(0.18)),
+        border: Border.all(color: contentColor.withAlpha(46)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -919,7 +920,7 @@ class _HeroMetric extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                  color: contentColor.withOpacity(0.82),
+                  color: contentColor.withAlpha(209),
                   fontSize: responsiveFont(context, 10))),
         ],
       ),
@@ -930,7 +931,7 @@ class _HeroMetric extends StatelessWidget {
 class _TodayWeeklyPanel extends StatelessWidget {
   final _JourneyStats stats;
 
-  _TodayWeeklyPanel({required this.stats});
+  const _TodayWeeklyPanel({required this.stats});
 
   @override
   Widget build(BuildContext context) {
@@ -967,7 +968,7 @@ class _ProgressTile extends StatelessWidget {
   final double ratio;
   final Color color;
 
-  _ProgressTile(
+  const _ProgressTile(
       {required this.icon,
       required this.title,
       required this.value,
@@ -994,7 +995,7 @@ class _ProgressTile extends StatelessWidget {
             minHeight: 8,
             borderRadius: BorderRadius.circular(99),
             color: color,
-            backgroundColor: color.withOpacity(0.16),
+            backgroundColor: color.withAlpha(41),
           ),
         ],
       ),
@@ -1005,7 +1006,7 @@ class _ProgressTile extends StatelessWidget {
 class _YearProgressPanel extends StatelessWidget {
   final _JourneyStats stats;
 
-  _YearProgressPanel({required this.stats});
+  const _YearProgressPanel({required this.stats});
 
   @override
   Widget build(BuildContext context) {
@@ -1040,7 +1041,7 @@ class _YearProgressPanel extends StatelessWidget {
             minHeight: 12,
             borderRadius: BorderRadius.circular(99),
             color: style.primary,
-            backgroundColor: style.primary.withOpacity(0.14),
+            backgroundColor: style.primary.withAlpha(36),
           ),
           SizedBox(height: 14),
           Wrap(
@@ -1070,7 +1071,7 @@ class _StatPill extends StatelessWidget {
   final String label;
   final String value;
 
-  _StatPill({required this.label, required this.value});
+  const _StatPill({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
@@ -1208,11 +1209,12 @@ class _ActivityHeatmapState extends State<_ActivityHeatmap> {
   }
 
   Color _heatColor(_DayActivity activity) {
-    if (activity.completed > 0)
+    if (activity.completed > 0) {
       return Color(
-          activity.completedColorValue ?? AppColors.taskCompleted.value);
+          activity.completedColorValue ?? AppColors.taskCompleted.toARGB32());
+    }
     if (activity.activityCount > 0) return Colors.redAccent;
-    if (activity.journaled) return AppColors.accent.withOpacity(0.65);
+    if (activity.journaled) return AppColors.accent.withAlpha(166);
     return Color(0xFF263238);
   }
 }
@@ -1220,7 +1222,7 @@ class _ActivityHeatmapState extends State<_ActivityHeatmap> {
 class _WeeklyDateIndicator extends StatelessWidget {
   final DateTime today;
 
-  _WeeklyDateIndicator({required this.today});
+  const _WeeklyDateIndicator({required this.today});
 
   @override
   Widget build(BuildContext context) {
@@ -1286,7 +1288,7 @@ class _WeeklyDateIndicator extends StatelessWidget {
 }
 
 class _StreakEmojiLegend extends StatelessWidget {
-  _StreakEmojiLegend();
+  const _StreakEmojiLegend();
 
   @override
   Widget build(BuildContext context) {
@@ -1320,7 +1322,7 @@ class _RecurringTaskListView extends StatelessWidget {
   final List<_HabitTracker> habits;
   final DateTime today;
 
-  _RecurringTaskListView(
+  const _RecurringTaskListView(
       {required this.hiveService, required this.habits, required this.today});
 
   @override
@@ -1370,7 +1372,7 @@ class _RecurringTaskListView extends StatelessWidget {
 class _ProjectProgressSection extends StatelessWidget {
   final List<_ProjectProgressItem> items;
 
-  _ProjectProgressSection({required this.items});
+  const _ProjectProgressSection({required this.items});
 
   @override
   Widget build(BuildContext context) {
@@ -1400,7 +1402,7 @@ class _ProjectProgressSection extends StatelessWidget {
 
 class _ProjectProgressCard extends StatelessWidget {
   final _ProjectProgressItem item;
-  _ProjectProgressCard({required this.item});
+  const _ProjectProgressCard({required this.item});
 
   @override
   Widget build(BuildContext context) {
@@ -1547,7 +1549,7 @@ class _DailyStreakBoard extends StatefulWidget {
   final List<DateTime> dates;
   final DateTime today;
 
-  _DailyStreakBoard(
+  const _DailyStreakBoard(
       {required this.hiveService,
       required this.habits,
       required this.dates,
@@ -1737,7 +1739,7 @@ class _StreakBoardTaskHeader extends StatelessWidget {
   final Color color;
   final _StreakBoardLayout layout;
 
-  _StreakBoardTaskHeader({required this.color, required this.layout});
+  const _StreakBoardTaskHeader({required this.color, required this.layout});
 
   @override
   Widget build(BuildContext context) {
@@ -1759,7 +1761,7 @@ class _StreakBoardDateHeader extends StatelessWidget {
   final DateTime today;
   final _StreakBoardLayout layout;
 
-  _StreakBoardDateHeader(
+  const _StreakBoardDateHeader(
       {required this.dates, required this.today, required this.layout});
 
   @override
@@ -1809,7 +1811,7 @@ class _StreakBoardTaskNameCell extends StatelessWidget {
   final DateTime today;
   final _StreakBoardLayout layout;
 
-  _StreakBoardTaskNameCell(
+  const _StreakBoardTaskNameCell(
       {required this.hiveService,
       required this.habit,
       required this.today,
@@ -1829,9 +1831,9 @@ class _StreakBoardTaskNameCell extends StatelessWidget {
             bottom: layout.rowSpacing, right: layout.cellSpacing * 2),
         padding: EdgeInsets.symmetric(horizontal: layout.horizontalPadding),
         decoration: BoxDecoration(
-          color: taskColor.withOpacity(0.10),
+          color: taskColor.withAlpha(26),
           borderRadius: BorderRadius.circular(layout.radius + 6),
-          border: Border.all(color: taskColor.withOpacity(0.18)),
+          border: Border.all(color: taskColor.withAlpha(46)),
         ),
         child: Row(
           children: [
@@ -1880,7 +1882,7 @@ class _StreakBoardActivityRow extends StatelessWidget {
   final DateTime today;
   final _StreakBoardLayout layout;
 
-  _StreakBoardActivityRow(
+  const _StreakBoardActivityRow(
       {required this.hiveService,
       required this.habit,
       required this.dates,
@@ -1959,16 +1961,18 @@ _HabitDayStatus _boardStatusFor(
     _HabitTracker habit, DateTime date, DateTime today) {
   final day = _dateOnly(date);
   if (day.isAfter(_dateOnly(today)) ||
-      day.isBefore(_dateOnly(habit.firstTrackedDate)))
+      day.isBefore(_dateOnly(habit.firstTrackedDate))) {
     return _HabitDayStatus.none;
+  }
   return habit.statusFor(day);
 }
 
 String _habitMoodEmojiForDate(HiveService hiveService, _HabitTracker habit,
     DateTime date, DateTime today, _HabitDayStatus status) {
   final day = _dateOnly(date);
-  if (status == _HabitDayStatus.none || day.isAfter(_dateOnly(today)))
+  if (status == _HabitDayStatus.none || day.isAfter(_dateOnly(today))) {
     return '➖';
+  }
   if (status == _HabitDayStatus.completed) {
     final linkedInstructions = hiveService
         .getTaskLinkedInstructions()
@@ -2018,7 +2022,7 @@ class _HabitTrackerSection extends StatelessWidget {
   final List<_HabitTracker> habits;
   final DateTime today;
 
-  _HabitTrackerSection({
+  const _HabitTrackerSection({
     required this.hiveService,
     required this.habits,
     required this.today,
@@ -2102,7 +2106,7 @@ class _HabitCard extends StatelessWidget {
   final _HabitTracker habit;
   final DateTime today;
 
-  _HabitCard(
+  const _HabitCard(
       {required this.hiveService, required this.habit, required this.today});
 
   @override
@@ -2137,7 +2141,7 @@ class _HabitCard extends StatelessWidget {
                     padding: EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: _statusColor(todayStatus, taskColor)
-                          .withOpacity(0.14),
+                          .withAlpha(36),
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: Icon(Icons.repeat, color: taskColor),
@@ -2315,7 +2319,7 @@ class _HabitActivityGrid extends StatelessWidget {
   final _HabitTracker habit;
   final DateTime today;
 
-  _HabitActivityGrid(
+  const _HabitActivityGrid(
       {required this.hiveService, required this.habit, required this.today});
 
   @override
@@ -2375,7 +2379,7 @@ class _HabitStatusButton extends StatelessWidget {
   final DashboardThemeStyle style;
   final VoidCallback onPressed;
 
-  _HabitStatusButton({
+  const _HabitStatusButton({
     required this.label,
     required this.icon,
     required this.color,
@@ -2404,7 +2408,7 @@ class _HabitStatusButton extends StatelessWidget {
       style: OutlinedButton.styleFrom(
         foregroundColor: selected ? _readableThemeOn(color, style) : color,
         backgroundColor: selected ? color : style.surface,
-        side: BorderSide(color: color.withOpacity(0.7)),
+        side: BorderSide(color: color.withAlpha(179)),
         minimumSize: Size.fromHeight(50),
         padding:
             EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 12),
@@ -2420,7 +2424,7 @@ class _StatusBadge extends StatelessWidget {
   final Color? taskColor;
   final DashboardThemeStyle? style;
 
-  _StatusBadge({required this.status, this.taskColor, this.style});
+  const _StatusBadge({required this.status, this.taskColor, this.style});
 
   @override
   Widget build(BuildContext context) {
@@ -2437,13 +2441,13 @@ class _StatusBadge extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 9, vertical: 7),
       decoration: BoxDecoration(
-          color: color.withOpacity(0.14),
+          color: color.withAlpha(36),
           borderRadius: BorderRadius.circular(99)),
       child: Text(
         _statusLabel(status),
         style: TextStyle(
             color: AppThemeColors.readableTextOn(
-                color.withOpacity(0.14), resolvedStyle),
+                color.withAlpha(36), resolvedStyle),
             fontWeight: FontWeight.w600,
             fontSize: 11),
       ),
@@ -2600,8 +2604,9 @@ class _HabitTracker {
   static bool _weekHasCompletedTask(
       Map<DateTime, Task> tasksByDate, DateTime weekStart) {
     for (var index = 0; index < 7; index++) {
-      if (_isTaskCompleted(tasksByDate[weekStart.add(Duration(days: index))]))
+      if (_isTaskCompleted(tasksByDate[weekStart.add(Duration(days: index))])) {
         return true;
+      }
     }
     return false;
   }
@@ -2688,7 +2693,7 @@ class _DailyTaskCards extends StatelessWidget {
   final List<Task> tasks;
   final DateTime today;
 
-  _DailyTaskCards(
+  const _DailyTaskCards(
       {required this.hiveService, required this.tasks, required this.today});
 
   @override
@@ -2720,7 +2725,7 @@ class _TaskJourneyCard extends StatelessWidget {
   final Task task;
   final DateTime today;
 
-  _TaskJourneyCard(
+  const _TaskJourneyCard(
       {required this.hiveService, required this.task, required this.today});
 
   @override
@@ -2783,7 +2788,7 @@ class _TaskJourneyCard extends StatelessWidget {
               value: progress,
               minHeight: 8,
               borderRadius: BorderRadius.circular(99),
-              color: isCompleted ? taskColor : taskColor.withOpacity(0.55),
+              color: isCompleted ? taskColor : taskColor.withAlpha(140),
               backgroundColor: Colors.white,
             ),
             SizedBox(height: 10),
@@ -2836,8 +2841,9 @@ _HabitTracker _habitForTask(
   final habits =
       _HabitTracker.buildHabits(hiveService.getAllTasksByDate(), today);
   for (final habit in habits) {
-    if (habit.title.trim().toLowerCase() == task.task.trim().toLowerCase())
+    if (habit.title.trim().toLowerCase() == task.task.trim().toLowerCase()) {
       return habit;
+    }
   }
 
   return _HabitTracker(
@@ -2856,7 +2862,7 @@ class _TaskPerformanceDetailView extends StatelessWidget {
   final _HabitTracker initialHabit;
   final DateTime today;
 
-  _TaskPerformanceDetailView({
+  const _TaskPerformanceDetailView({
     required this.hiveService,
     required this.initialHabit,
     required this.today,
@@ -2921,7 +2927,9 @@ class _TaskPerformanceDetailView extends StatelessWidget {
         _HabitTracker.buildHabits(hiveService.getAllTasksByDate(), today);
     for (final habit in habits) {
       if (habit.title.trim().toLowerCase() ==
-          initialHabit.title.trim().toLowerCase()) return habit;
+          initialHabit.title.trim().toLowerCase()) {
+        return habit;
+      }
     }
     return initialHabit;
   }
@@ -3075,7 +3083,7 @@ class _TaskPerformanceHero extends StatelessWidget {
   final _TaskPerformanceMetrics metrics;
   final Color color;
 
-  _TaskPerformanceHero(
+  const _TaskPerformanceHero(
       {required this.habit,
       required this.status,
       required this.metrics,
@@ -3096,7 +3104,7 @@ class _TaskPerformanceHero extends StatelessWidget {
                 width: 54,
                 height: 54,
                 decoration: BoxDecoration(
-                    color: color.withOpacity(0.20),
+                    color: color.withAlpha(51),
                     borderRadius: BorderRadius.circular(18)),
                 child: Icon(Icons.analytics, color: color, size: 30),
               ),
@@ -3162,7 +3170,7 @@ class _TaskStartInfoCard extends StatelessWidget {
   final _TaskPerformanceMetrics metrics;
   final Color color;
 
-  _TaskStartInfoCard({required this.metrics, required this.color});
+  const _TaskStartInfoCard({required this.metrics, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -3195,7 +3203,7 @@ class _TaskPerformanceBreakdown extends StatelessWidget {
   final _TaskPerformanceMetrics metrics;
   final Color color;
 
-  _TaskPerformanceBreakdown({required this.metrics, required this.color});
+  const _TaskPerformanceBreakdown({required this.metrics, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -3249,7 +3257,7 @@ class _TaskStreakAnalytics extends StatelessWidget {
   final _TaskPerformanceMetrics metrics;
   final Color color;
 
-  _TaskStreakAnalytics({required this.metrics, required this.color});
+  const _TaskStreakAnalytics({required this.metrics, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -3291,7 +3299,7 @@ class _TaskHabitCalendar extends StatefulWidget {
   final List<JourneyEntry> notes;
   final Color color;
 
-  _TaskHabitCalendar(
+  const _TaskHabitCalendar(
       {required this.metrics, required this.notes, required this.color});
 
   @override
@@ -3478,8 +3486,9 @@ class _TaskHabitCalendarState extends State<_TaskHabitCalendar> {
   _HabitDayStatus _calendarStatusFor(DateTime date, _TaskTimelineRow? row) {
     final day = _dateOnly(date);
     final today = _dateOnly(DateTime.now());
-    if (day.isAfter(today) || day.isBefore(widget.metrics.startDate))
+    if (day.isAfter(today) || day.isBefore(widget.metrics.startDate)) {
       return _HabitDayStatus.none;
+    }
     return row?.status ?? _HabitDayStatus.none;
   }
 
@@ -3555,7 +3564,7 @@ class _TaskHabitCalendarState extends State<_TaskHabitCalendar> {
 class _CalendarWeekHeader extends StatelessWidget {
   final Color color;
 
-  _CalendarWeekHeader({required this.color});
+  const _CalendarWeekHeader({required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -3580,7 +3589,7 @@ class _CalendarWeekHeader extends StatelessWidget {
 class _CalendarLegend extends StatelessWidget {
   final Color color;
 
-  _CalendarLegend({required this.color});
+  const _CalendarLegend({required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -3602,16 +3611,16 @@ class _CalendarLegendItem extends StatelessWidget {
   final String label;
   final Color color;
 
-  _CalendarLegendItem({required this.label, required this.color});
+  const _CalendarLegendItem({required this.label, required this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-          color: color.withOpacity(0.10),
+          color: color.withAlpha(26),
           borderRadius: BorderRadius.circular(99),
-          border: Border.all(color: color.withOpacity(0.18))),
+          border: Border.all(color: color.withAlpha(46))),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -3644,9 +3653,9 @@ class _CalendarDayColors {
     final color = statusColor(status, row, taskColor);
     final isNeutral = status == _HabitDayStatus.none;
     return _CalendarDayColors(
-      background: isNeutral ? color.withOpacity(0.08) : color.withOpacity(0.18),
-      foreground: isNeutral ? color.withOpacity(0.72) : color,
-      border: isToday ? taskColor : color.withOpacity(isNeutral ? 0.12 : 0.30),
+      background: isNeutral ? color.withAlpha(20) : color.withAlpha(46),
+      foreground: isNeutral ? color.withAlpha(184) : color,
+      border: isToday ? taskColor : color.withAlpha((255.0 * (isNeutral ? 0.12 : 0.30)).round()),
     );
   }
 
@@ -3671,7 +3680,7 @@ class _TaskPerformancePanel extends StatelessWidget {
   final Color color;
   final List<Widget> children;
 
-  _TaskPerformancePanel(
+  const _TaskPerformancePanel(
       {required this.title,
       required this.icon,
       required this.color,
@@ -3709,7 +3718,7 @@ class _TaskInfoRow extends StatelessWidget {
   final IconData icon;
   final Color color;
 
-  _TaskInfoRow(
+  const _TaskInfoRow(
       {required this.label,
       required this.value,
       required this.icon,
@@ -3724,7 +3733,7 @@ class _TaskInfoRow extends StatelessWidget {
           Container(
             padding: EdgeInsets.all(8),
             decoration: BoxDecoration(
-                color: color.withOpacity(0.12),
+                color: color.withAlpha(31),
                 borderRadius: BorderRadius.circular(12)),
             child: Icon(icon, color: color, size: 18),
           ),
@@ -3747,7 +3756,7 @@ class _PerformanceSummaryTile extends StatelessWidget {
   final IconData icon;
   final Color color;
 
-  _PerformanceSummaryTile(
+  const _PerformanceSummaryTile(
       {required this.label,
       required this.value,
       required this.icon,
@@ -3759,9 +3768,9 @@ class _PerformanceSummaryTile extends StatelessWidget {
       width: 145,
       padding: EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.10),
+        color: color.withAlpha(26),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withOpacity(0.16)),
+        border: Border.all(color: color.withAlpha(41)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3788,7 +3797,7 @@ class _PerformanceMetricChip extends StatelessWidget {
   final IconData icon;
   final Color color;
 
-  _PerformanceMetricChip(
+  const _PerformanceMetricChip(
       {required this.label,
       required this.value,
       required this.icon,
@@ -3799,9 +3808,9 @@ class _PerformanceMetricChip extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withOpacity(0.78),
+        color: Theme.of(context).colorScheme.surface.withAlpha(199),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withOpacity(0.18)),
+        border: Border.all(color: color.withAlpha(46)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -3829,7 +3838,7 @@ class _TaskPerformanceActions extends StatelessWidget {
   final VoidCallback onAddNote;
   final VoidCallback onAddPicture;
 
-  _TaskPerformanceActions(
+  const _TaskPerformanceActions(
       {required this.color,
       required this.onDone,
       required this.onAddNote,
@@ -3856,7 +3865,7 @@ class _TaskPerformanceActions extends StatelessWidget {
             label: Text('Add Note'),
             style: OutlinedButton.styleFrom(
                 foregroundColor: color,
-                side: BorderSide(color: color.withOpacity(0.55))),
+                side: BorderSide(color: color.withAlpha(140))),
           ),
         ),
         SizedBox(width: 8),
@@ -3867,7 +3876,7 @@ class _TaskPerformanceActions extends StatelessWidget {
             label: Text('Add Picture'),
             style: OutlinedButton.styleFrom(
                 foregroundColor: color,
-                side: BorderSide(color: color.withOpacity(0.55))),
+                side: BorderSide(color: color.withAlpha(140))),
           ),
         ),
       ],
@@ -3880,7 +3889,7 @@ class _TaskHistoryTimeline extends StatelessWidget {
   final List<JourneyEntry> notes;
   final Color color;
 
-  _TaskHistoryTimeline(
+  const _TaskHistoryTimeline(
       {required this.metrics, required this.notes, required this.color});
 
   @override
@@ -3967,7 +3976,7 @@ class _TaskTimelineTile extends StatelessWidget {
   final List<JourneyEntry> notes;
   final Color color;
 
-  _TaskTimelineTile(
+  const _TaskTimelineTile(
       {required this.row, required this.notes, required this.color});
 
   @override
@@ -3983,9 +3992,9 @@ class _TaskTimelineTile extends StatelessWidget {
       margin: EdgeInsets.only(bottom: 10),
       padding: EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: blockColor.withOpacity(0.10),
+        color: blockColor.withAlpha(26),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: blockColor.withOpacity(0.16)),
+        border: Border.all(color: blockColor.withAlpha(41)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -4043,7 +4052,7 @@ class _TaskNoteTile extends StatelessWidget {
   final JourneyEntry entry;
   final Color color;
 
-  _TaskNoteTile({required this.entry, required this.color});
+  const _TaskNoteTile({required this.entry, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -4051,9 +4060,9 @@ class _TaskNoteTile extends StatelessWidget {
       margin: EdgeInsets.only(bottom: 8),
       padding: EdgeInsets.all(10),
       decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface.withOpacity(0.72),
+          color: Theme.of(context).colorScheme.surface.withAlpha(184),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withOpacity(0.16))),
+          border: Border.all(color: color.withAlpha(41))),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -4256,8 +4265,9 @@ String _relativeDateLabel(DateTime date) {
   final today = _dateOnly(DateTime.now());
   final day = _dateOnly(date);
   if (_isSameDate(day, today)) return 'Today • ${_formatFullDate(day)}';
-  if (_isSameDate(day, today.subtract(Duration(days: 1))))
+  if (_isSameDate(day, today.subtract(Duration(days: 1)))) {
     return 'Yesterday • ${_formatFullDate(day)}';
+  }
   return _formatFullDate(day);
 }
 
@@ -4268,7 +4278,7 @@ class _Tag extends StatelessWidget {
   final IconData icon;
   final Color? color;
 
-  _Tag({required this.label, required this.icon, this.color});
+  const _Tag({required this.label, required this.icon, this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -4277,9 +4287,9 @@ class _Tag extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withOpacity(0.78),
+        color: Theme.of(context).colorScheme.surface.withAlpha(199),
         borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: accent.withOpacity(0.16)),
+        border: Border.all(color: accent.withAlpha(41)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -4297,7 +4307,7 @@ class _Tag extends StatelessWidget {
 class _PerformanceInsights extends StatelessWidget {
   final _JourneyStats stats;
 
-  _PerformanceInsights({required this.stats});
+  const _PerformanceInsights({required this.stats});
 
   @override
   Widget build(BuildContext context) {
@@ -4337,7 +4347,7 @@ class _InsightRow extends StatelessWidget {
   final String title;
   final String value;
 
-  _InsightRow({required this.icon, required this.title, required this.value});
+  const _InsightRow({required this.icon, required this.title, required this.value});
 
   @override
   Widget build(BuildContext context) {
@@ -4349,7 +4359,7 @@ class _InsightRow extends StatelessWidget {
           Container(
             padding: EdgeInsets.all(8),
             decoration: BoxDecoration(
-                color: AppColors.accent.withOpacity(0.12),
+                color: AppColors.accent.withAlpha(31),
                 borderRadius: BorderRadius.circular(12)),
             child: Icon(icon, color: AppColors.accent, size: 20),
           ),
@@ -4378,9 +4388,6 @@ DashboardThemeStyle _streakThemeStyle(HiveService hiveService) {
   return DashboardThemeStyle.of(hiveService.getDashboardTheme(),
       palette: hiveService.getDashboardPalette());
 }
-
-AppThemeColors _streakThemeColors(HiveService hiveService) =>
-    AppThemeColors.fromDashboardStyle(_streakThemeStyle(hiveService));
 
 Color _themeAccent(HiveService hiveService) =>
     _streakThemeStyle(hiveService).accent;
@@ -4417,14 +4424,14 @@ BoxDecoration _softTaskDecoration(Color taskColor,
     DashboardThemeStyle? style}) {
   final theme = style == null ? null : AppThemeColors.fromDashboardStyle(style);
   final fill = theme == null
-      ? taskColor.withOpacity(0.10)
+      ? taskColor.withAlpha(26)
       : style!.dark
           ? theme.cardDark
           : Color.lerp(theme.card, taskColor, 0.06) ?? theme.card;
   final borderColor = theme == null
-      ? taskColor.withOpacity(borderOpacity)
+      ? taskColor.withAlpha((255.0 * (borderOpacity)).round())
       : Color.lerp(theme.border, taskColor, 0.42)!
-          .withOpacity(borderOpacity + 0.10);
+          .withAlpha((255.0 * (borderOpacity + 0.10)).round());
   return BoxDecoration(
     color: fill,
     borderRadius: BorderRadius.circular(radius),
@@ -4435,7 +4442,7 @@ BoxDecoration _softTaskDecoration(Color taskColor,
 class _EmptyState extends StatelessWidget {
   final String message;
 
-  _EmptyState({required this.message});
+  const _EmptyState({required this.message});
 
   @override
   Widget build(BuildContext context) {

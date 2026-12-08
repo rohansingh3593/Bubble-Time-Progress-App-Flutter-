@@ -1,11 +1,9 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../widgets/recoverable_delete.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../constants/colors.dart';
 import '../models/instruction.dart';
 import '../models/task_model.dart';
 import '../services/hive_service.dart';
@@ -15,7 +13,7 @@ import '../utils/text_formatters.dart';
 class InstructionDashboardView extends StatefulWidget {
   final HiveService hiveService;
 
-  InstructionDashboardView({super.key, required this.hiveService});
+  const InstructionDashboardView({super.key, required this.hiveService});
 
   @override
   State<InstructionDashboardView> createState() => _InstructionDashboardViewState();
@@ -296,21 +294,25 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
                       SizedBox(height: 12),
                     ],
                     Text('Status', style: TextStyle(fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface)),
-                    RadioListTile<String>(
-                      value: InstructionHistoryEntry.statusFollowed,
+                    RadioGroup<String>(
                       groupValue: status,
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('Followed'),
                       onChanged: (value) => setDialogState(() => status = value ?? status),
-                    ),
-                    RadioListTile<String>(
-                      value: InstructionHistoryEntry.statusMissed,
-                      groupValue: status,
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('Missed'),
-                      onChanged: (value) => setDialogState(() => status = value ?? status),
+                      child: const Column(
+                        children: [
+                          RadioListTile<String>(
+                            value: InstructionHistoryEntry.statusFollowed,
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('Followed'),
+                          ),
+                          RadioListTile<String>(
+                            value: InstructionHistoryEntry.statusMissed,
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('Missed'),
+                          ),
+                        ],
+                      ),
                     ),
                     if (instruction.options.isNotEmpty) ...[
                       SizedBox(height: 8),
@@ -432,7 +434,6 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
     final bonusController = TextEditingController(text: instruction == null ? '20' : '${instruction.bonusPoints}');
     final xpController = TextEditingController(text: instruction == null ? '5' : '${instruction.pointsEarned}');
     final unitController = TextEditingController(text: instruction?.unit ?? 'km');
-    var instructionType = InstructionRule.typeMultipleOption;
     var levels = [...(instruction?.levels ?? <InstructionLevel>[])];
     var options = [...(instruction?.options ?? <InstructionOption>[])];
     if (options.isEmpty) {
@@ -552,9 +553,9 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
                         width: double.infinity,
                         padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surface.withOpacity(0.88),
+                          color: Theme.of(context).colorScheme.surface.withAlpha(224),
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Theme.of(context).colorScheme.primary.withOpacity(0.22)),
+                          border: Border.all(color: Theme.of(context).colorScheme.primary.withAlpha(56)),
                         ),
                         child: Row(
                           children: [
@@ -594,7 +595,7 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
                     if (availablePhases.isNotEmpty) ...[
                       SizedBox(height: 12),
                       DropdownButtonFormField<String>(
-                        value: linkedPhase.isEmpty ? 'All Phases' : linkedPhase,
+                        initialValue: linkedPhase.isEmpty ? 'All Phases' : linkedPhase,
                         decoration: InputDecoration(labelText: 'Linked Phase (Optional)'),
                         items: ['All Phases', ...availablePhases]
                             .map((phase) => DropdownMenuItem(value: phase, child: Text(phase)))
@@ -603,119 +604,13 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
                       ),
                     ],
                     DropdownButtonFormField<String>(
-                      value: repeatType,
+                      initialValue: repeatType,
                       decoration: InputDecoration(labelText: 'Repeat Type'),
                       items: [InstructionRule.repeatDaily, InstructionRule.repeatWeekly, InstructionRule.repeatMonthly, InstructionRule.repeatYearly, InstructionRule.repeatOneTime]
                           .map((item) => DropdownMenuItem(value: item, child: Text(item)))
                           .toList(),
                       onChanged: (value) => setDialogState(() => repeatType = value ?? repeatType),
                     ),
-                    if (false) ...[
-                      TextField(controller: unitController, decoration: InputDecoration(labelText: 'Unit')),
-                      SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(child: Text('Levels', style: TextStyle(fontWeight: FontWeight.w600))),
-                          TextButton.icon(
-                            onPressed: () async {
-                              final level = await _showInstructionLevelDialog(defaultUnit: unitController.text.trim(), index: levels.length);
-                              if (level != null) setDialogState(() => levels = [...levels, level]);
-                            },
-                            icon: Icon(Icons.add),
-                            label: Text('Add Level'),
-                          ),
-                        ],
-                      ),
-                      ...levels.asMap().entries.map((entry) {
-                        final index = entry.key;
-                        final level = entry.value;
-                        return Card(
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(14, 10, 8, 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(level.displayLabel, style: TextStyle(fontWeight: FontWeight.w600)),
-                                SizedBox(height: 4),
-                                Text('+${level.bonusPoints} points • ${level.pointsEarned} Points', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w700)),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: Wrap(
-                                    spacing: 2,
-                                    children: [
-                                      IconButton(tooltip: 'Move up', icon: Icon(Icons.arrow_upward, size: 18), onPressed: index == 0 ? null : () => setDialogState(() { final updated = [...levels]; final item = updated.removeAt(index); updated.insert(index - 1, item); levels = updated; })),
-                                      IconButton(tooltip: 'Move down', icon: Icon(Icons.arrow_downward, size: 18), onPressed: index == levels.length - 1 ? null : () => setDialogState(() { final updated = [...levels]; final item = updated.removeAt(index); updated.insert(index + 1, item); levels = updated; })),
-                                      IconButton(tooltip: 'Edit', icon: Icon(Icons.edit_outlined, size: 18), onPressed: () async { final updatedLevel = await _showInstructionLevelDialog(existing: level, defaultUnit: unitController.text.trim(), index: index); if (updatedLevel != null) setDialogState(() { final updated = [...levels]; updated[index] = updatedLevel; levels = updated; }); }),
-                                      IconButton(tooltip: 'Delete', icon: Icon(Icons.delete_outline, size: 18), onPressed: () => setDialogState(() => levels = levels.where((item) => item.id != level.id).toList())),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
-                    ] else ...[
-                      Row(
-                        children: [
-                          Expanded(child: Text('Options', style: TextStyle(fontWeight: FontWeight.w600))),
-                          TextButton.icon(
-                            onPressed: () async {
-                              final option = await _showInstructionOptionDialog(index: options.length);
-                              if (option != null) setDialogState(() => options = [...options, option]);
-                            },
-                            icon: Icon(Icons.add),
-                            label: Text('Add Option'),
-                          ),
-                        ],
-                      ),
-                      ...options.asMap().entries.map((entry) {
-                        final index = entry.key;
-                        final option = entry.value;
-                        return Card(
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(14, 10, 8, 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    SizedBox(width: 34, child: Text(option.emoji, style: TextStyle(fontSize: 22))),
-                                    SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(option.name, style: TextStyle(fontWeight: FontWeight.w600)),
-                                          SizedBox(height: 4),
-                                          Text(
-                                            '+${option.bonusPoints} points • ${option.pointsEarned} Points${option.description.isEmpty ? '' : ' • ${option.description}'}',
-                                            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w700),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: Wrap(
-                                    spacing: 2,
-                                    children: [
-                                      IconButton(tooltip: 'Move up', icon: Icon(Icons.arrow_upward, size: 18), onPressed: index == 0 ? null : () => setDialogState(() { final updated = [...options]; final item = updated.removeAt(index); updated.insert(index - 1, item); options = updated; })),
-                                      IconButton(tooltip: 'Move down', icon: Icon(Icons.arrow_downward, size: 18), onPressed: index == options.length - 1 ? null : () => setDialogState(() { final updated = [...options]; final item = updated.removeAt(index); updated.insert(index + 1, item); options = updated; })),
-                                      IconButton(tooltip: 'Edit', icon: Icon(Icons.edit_outlined, size: 18), onPressed: () async { final updatedOption = await _showInstructionOptionDialog(existing: option, index: index); if (updatedOption != null) setDialogState(() { final updated = [...options]; updated[index] = updatedOption; options = updated; }); }),
-                                      IconButton(tooltip: 'Delete', icon: Icon(Icons.delete_outline, size: 18), onPressed: () => setDialogState(() => options = options.where((item) => item.id != option.id).toList())),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
-                    ],
                     SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -786,146 +681,6 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
 
 
 
-  Future<InstructionOption?> _showInstructionOptionDialog({InstructionOption? existing, required int index}) async {
-    final nameController = TextEditingController(text: existing?.name ?? 'Option ${index + 1}');
-    final bonusController = TextEditingController(text: existing == null ? '10' : '${existing.bonusPoints}');
-    final xpController = TextEditingController(text: existing == null ? '2' : '${existing.pointsEarned}');
-    final emojiController = TextEditingController(text: existing?.emoji ?? '🥤');
-    final linkController = TextEditingController();
-    final descriptionController = TextEditingController(text: existing?.description ?? '');
-    var imagePaths = [...(existing?.imagePaths ?? <String>[])];
-    var linkUrls = [...(existing?.effectiveLinks ?? <String>[])];
-    var coverImagePath = existing?.coverImagePath ?? '';
-    return showDialog<InstructionOption>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(existing == null ? 'Add Option' : 'Edit Option'),
-          content: SingleChildScrollView(
-            child: SizedBox(
-              width: 430,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(controller: nameController, decoration: InputDecoration(labelText: 'Option Name')),
-                  TextField(controller: bonusController, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Bonus Points')),
-                  TextField(controller: xpController, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Points')),
-                  TextField(controller: emojiController, decoration: InputDecoration(labelText: 'Emoji')),
-                  SizedBox(height: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Option Images (${imagePaths.length})', style: TextStyle(fontWeight: FontWeight.w600)),
-                      SizedBox(height: 4),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                        onPressed: () async {
-                          final picked = await ImagePicker().pickMultiImage();
-                          if (picked.isEmpty) return;
-                          setDialogState(() {
-                            imagePaths = [...imagePaths, ...picked.map((image) => image.path)];
-                            if (coverImagePath.isEmpty && imagePaths.isNotEmpty) coverImagePath = imagePaths.first;
-                          });
-                        },
-                        icon: Icon(Icons.add_photo_alternate_outlined),
-                        label: Text(imagePaths.isEmpty ? 'Choose From Gallery' : 'Add More Images'),
-                      ),
-                    ],
-                  ),
-                  if (imagePaths.isEmpty)
-                    Text('No images added yet.', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w700))
-                  else
-                    ...imagePaths.map((path) => ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(path == coverImagePath ? Icons.star_rounded : Icons.image_outlined, color: path == coverImagePath ? Colors.amber : null),
-                          title: Text(path.split('/').last, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(path == coverImagePath ? 'Cover image' : 'Image'),
-                          trailing: Wrap(
-                            spacing: 2,
-                            children: [
-                              IconButton(tooltip: 'View', icon: Icon(Icons.visibility_outlined, size: 18), onPressed: () => _showImagePathDialog(path)),
-                              IconButton(tooltip: 'Change Cover', icon: Icon(Icons.star_border_rounded, size: 18), onPressed: () => setDialogState(() => coverImagePath = path)),
-                              IconButton(
-                                tooltip: 'Remove',
-                                icon: Icon(Icons.delete_outline, size: 18),
-                                onPressed: () => setDialogState(() {
-                                  imagePaths = imagePaths.where((item) => item != path).toList();
-                                  if (coverImagePath == path) coverImagePath = imagePaths.isEmpty ? '' : imagePaths.first;
-                                }),
-                              ),
-                            ],
-                          ),
-                        )),
-                  SizedBox(height: 10),
-                  Text('Website / Video Links Optional', style: TextStyle(fontWeight: FontWeight.w600)),
-                  Row(
-                    children: [
-                      Expanded(child: TextField(controller: linkController, decoration: InputDecoration(hintText: 'https://youtube.com/...'))),
-                      IconButton(
-                        tooltip: 'Add Link',
-                        icon: Icon(Icons.add_link),
-                        onPressed: () => setDialogState(() {
-                          final link = linkController.text.trim();
-                          if (link.isEmpty || linkUrls.contains(link)) return;
-                          linkUrls = [...linkUrls, link];
-                          linkController.clear();
-                        }),
-                      ),
-                    ],
-                  ),
-                  if (linkUrls.isEmpty)
-                    Text('No links added yet.', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w700))
-                  else
-                    ...linkUrls.map((link) => ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(Icons.link),
-                          title: Text(link, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          trailing: Wrap(
-                            spacing: 2,
-                            children: [
-                              TextButton.icon(onPressed: () => _openOptionLink(link), icon: Icon(Icons.open_in_new, size: 18), label: Text('Open Link')),
-                              IconButton(
-                                tooltip: 'Remove Link',
-                                icon: Icon(Icons.delete_outline, size: 18),
-                                onPressed: () => setDialogState(() => linkUrls = linkUrls.where((item) => item != link).toList()),
-                              ),
-                            ],
-                          ),
-                        )),
-                  TextField(controller: descriptionController, maxLines: 2, decoration: InputDecoration(labelText: 'Description')),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: Text('Cancel')),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(
-                context,
-                InstructionOption(
-                  id: existing?.id ?? 'option_${DateTime.now().microsecondsSinceEpoch}',
-                  name: nameController.text.trim().isEmpty ? 'Option ${index + 1}' : nameController.text.trim(),
-                  bonusPoints: int.tryParse(bonusController.text.trim()) ?? 0,
-                  pointsEarned: int.tryParse(xpController.text.trim()) ?? 0,
-                  emoji: emojiController.text.trim().isEmpty ? '🥤' : emojiController.text.trim(),
-                  description: descriptionController.text.trim(),
-                  imagePaths: imagePaths,
-                  coverImagePath: coverImagePath,
-                  linkUrl: linkUrls.isEmpty ? '' : linkUrls.first,
-                  linkUrls: linkUrls,
-                ),
-              ),
-              child: Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _showImagePathDialog(String path) {
     final title = _imageTitleFromPath(path);
     showDialog<void>(
@@ -969,57 +724,6 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
   }
 
 
-  Future<void> _openOptionLink(String rawLink) async {
-    final link = rawLink.trim();
-    if (link.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: link));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Link copied: $link')));
-  }
-
-
-  Future<InstructionLevel?> _showInstructionLevelDialog({InstructionLevel? existing, required String defaultUnit, required int index}) async {
-    final nameController = TextEditingController(text: existing?.name ?? 'Level ${index + 1}');
-    final targetController = TextEditingController(text: existing == null ? '' : (existing.target % 1 == 0 ? existing.target.toStringAsFixed(0) : existing.target.toStringAsFixed(1)));
-    final unitController = TextEditingController(text: existing?.unit ?? (defaultUnit.isEmpty ? 'km' : defaultUnit));
-    final bonusController = TextEditingController(text: existing == null ? '30' : '${existing.bonusPoints}');
-    final xpController = TextEditingController(text: existing == null ? '5' : '${existing.pointsEarned}');
-    return showDialog<InstructionLevel>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(existing == null ? 'Add Level' : 'Edit Level'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameController, decoration: InputDecoration(labelText: 'Level Name')),
-              TextField(controller: targetController, keyboardType: TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: 'Target')),
-              TextField(controller: unitController, decoration: InputDecoration(labelText: 'Unit')),
-              TextField(controller: bonusController, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Bonus Points')),
-              TextField(controller: xpController, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Points')),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text('Cancel')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(
-              context,
-              InstructionLevel(
-                id: existing?.id ?? 'level_${DateTime.now().microsecondsSinceEpoch}',
-                name: nameController.text.trim().isEmpty ? 'Level ${index + 1}' : nameController.text.trim(),
-                target: double.tryParse(targetController.text.trim()) ?? 0,
-                unit: unitController.text.trim(),
-                bonusPoints: int.tryParse(bonusController.text.trim()) ?? 0,
-                pointsEarned: int.tryParse(xpController.text.trim()) ?? 0,
-              ),
-            ),
-            child: Text('Save'),
-          ),
-        ],
-      ),
-    );
-  }
 
   List<_InstructionTaskOption> _taskOptions() {
     final deduped = <String, _InstructionTaskOption>{};
@@ -1140,7 +844,7 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
             contentPadding: EdgeInsets.zero,
             secondary: CircleAvatar(
               radius: 14,
-              backgroundColor: option.isRoutine ? Colors.green.withOpacity(0.14) : Colors.blue.withOpacity(0.14),
+              backgroundColor: option.isRoutine ? Colors.green.withAlpha(36) : Colors.blue.withAlpha(36),
               child: Icon(option.isRoutine ? Icons.repeat_rounded : Icons.folder_copy_outlined, color: option.isRoutine ? Colors.green : Colors.blue, size: 16),
             ),
             title: Text(option.title, style: TextStyle(fontWeight: FontWeight.w600)),
@@ -1204,7 +908,7 @@ class _InstructionSummaryPanel extends StatelessWidget {
   final ValueChanged<String> onPeriodChanged;
   final void Function(String title, List<InstructionRule> instructions) onOpenList;
 
-  _InstructionSummaryPanel({required this.hiveService, required this.instructions, required this.today, required this.period, required this.onPeriodChanged, required this.onOpenList});
+  const _InstructionSummaryPanel({required this.hiveService, required this.instructions, required this.today, required this.period, required this.onPeriodChanged, required this.onOpenList});
 
   @override
   Widget build(BuildContext context) {
@@ -1213,7 +917,7 @@ class _InstructionSummaryPanel extends StatelessWidget {
     final periodLabel = _periodLabel(period);
     return Container(
       padding: EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface.withOpacity(0.9), borderRadius: BorderRadius.circular(24), border: Border.all(color: Theme.of(context).colorScheme.primary.withOpacity(0.14))),
+      decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface.withAlpha(230), borderRadius: BorderRadius.circular(24), border: Border.all(color: Theme.of(context).colorScheme.primary.withAlpha(36))),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1228,7 +932,7 @@ class _InstructionSummaryPanel extends StatelessWidget {
                 selected: selected,
                 label: Text(item),
                 onSelected: (_) => onPeriodChanged(item),
-                selectedColor: Theme.of(context).colorScheme.primary.withOpacity(0.18),
+                selectedColor: Theme.of(context).colorScheme.primary.withAlpha(46),
                 labelStyle: TextStyle(fontWeight: FontWeight.w600, color: selected ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.onSurface),
               );
             }).toList(),
@@ -1389,7 +1093,7 @@ class _InstructionCard extends StatelessWidget {
   final DateTime today;
   final VoidCallback onTap;
 
-  _InstructionCard({required this.hiveService, required this.instruction, required this.today, required this.onTap});
+  const _InstructionCard({required this.hiveService, required this.instruction, required this.today, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1403,10 +1107,10 @@ class _InstructionCard extends StatelessWidget {
       child: Container(
         margin: EdgeInsets.only(bottom: 12),
         padding: EdgeInsets.all(14),
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface.withOpacity(0.92), borderRadius: BorderRadius.circular(22), border: Border.all(color: color.withOpacity(0.18))),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface.withAlpha(235), borderRadius: BorderRadius.circular(22), border: Border.all(color: color.withAlpha(46))),
         child: Row(
           children: [
-            CircleAvatar(backgroundColor: color.withOpacity(0.14), child: Icon(Icons.rule_folder_outlined, color: color)),
+            CircleAvatar(backgroundColor: color.withAlpha(36), child: Icon(Icons.rule_folder_outlined, color: color)),
             SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1418,7 +1122,7 @@ class _InstructionCard extends StatelessWidget {
             ),
             Container(
               padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(color: statusColor.withOpacity(0.12), borderRadius: BorderRadius.circular(999)),
+              decoration: BoxDecoration(color: statusColor.withAlpha(31), borderRadius: BorderRadius.circular(999)),
               child: Text(toTitleCase(status), style: TextStyle(color: statusColor, fontWeight: FontWeight.w600, fontSize: 12)),
             ),
           ],
@@ -1434,7 +1138,7 @@ class _InstructionProductivityPie extends StatelessWidget {
   final int missed;
   final int pending;
 
-  _InstructionProductivityPie({required this.followed, required this.missed, required this.pending});
+  const _InstructionProductivityPie({required this.followed, required this.missed, required this.pending});
 
   @override
   Widget build(BuildContext context) {
@@ -1498,7 +1202,7 @@ class _InstructionProductivityPiePainter extends CustomPainter {
       ..strokeWidth = 18
       ..strokeCap = StrokeCap.round;
     if (total == 0) {
-      canvas.drawArc(rect.deflate(12), -1.5708, 6.2832, false, strokePaint..color = Colors.grey.withOpacity(0.24));
+      canvas.drawArc(rect.deflate(12), -1.5708, 6.2832, false, strokePaint..color = Colors.grey.withAlpha(61));
       return;
     }
     var start = -1.5708;
@@ -1524,7 +1228,7 @@ class _PieLegendDot extends StatelessWidget {
   final Color color;
   final String label;
 
-  _PieLegendDot({required this.color, required this.label});
+  const _PieLegendDot({required this.color, required this.label});
 
   @override
   Widget build(BuildContext context) {
@@ -1545,7 +1249,7 @@ class _InstructionStat extends StatelessWidget {
   final Color? color;
   final VoidCallback? onTap;
 
-  _InstructionStat({required this.label, required this.value, this.color, this.onTap});
+  const _InstructionStat({required this.label, required this.value, this.color, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1567,13 +1271,13 @@ class _InstructionStat extends StatelessWidget {
 }
 
 class _EmptyInstructionCard extends StatelessWidget {
-  _EmptyInstructionCard();
+  const _EmptyInstructionCard();
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.all(18),
-      decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface.withOpacity(0.9), borderRadius: BorderRadius.circular(22)),
+      decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface.withAlpha(230), borderRadius: BorderRadius.circular(22)),
       child: Text('No instructions yet. Tap “Add Instruction” to create your first productivity rule.', style: TextStyle(fontWeight: FontWeight.w800, color: Theme.of(context).colorScheme.onSurfaceVariant)),
     );
   }

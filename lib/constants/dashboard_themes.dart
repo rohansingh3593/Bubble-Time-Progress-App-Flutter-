@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 enum AppFontFamily {
   modern,
@@ -1438,7 +1438,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
       warning: warning,
       danger: danger,
       border: Color.lerp(style.textMuted, style.primary, 0.32)!
-          .withOpacity(style.dark ? 0.38 : 0.26),
+          .withAlpha((255.0 * (style.dark ? 0.38 : 0.26)).round()),
       divider:
           Color.lerp(style.surface, style.textMuted, style.dark ? 0.30 : 0.18)!,
       textPrimary: style.textPrimary,
@@ -1450,7 +1450,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
       selectedBorder: style.accent,
       chipBackground: chipBackground,
       chipText: readableTextOn(chipBackground, style),
-      shadow: style.primary.withOpacity(style.dark ? 0.36 : 0.24),
+      shadow: style.primary.withAlpha((255.0 * (style.dark ? 0.36 : 0.24)).round()),
       chartColors: [
         style.primary,
         style.secondary,
@@ -1468,7 +1468,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
   Color get primaryCard => card;
   Color get secondaryCard => surfaceVariant;
   Color get elevatedCard => surfaceVariant;
-  Color get disabledCard => surfaceVariant.withOpacity(0.62);
+  Color get disabledCard => surfaceVariant.withAlpha(158);
   Color get selectedCard => selectedBackground;
   Color get cardTint => primarySoft;
   Color get filledButton => buttonBackground;
@@ -1482,7 +1482,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
   Color get body => textPrimary;
   Color get caption => textMuted;
   Color get hint => textMuted;
-  Color get disabledText => textMuted.withOpacity(0.64);
+  Color get disabledText => textMuted.withAlpha(163);
   Color get inverseText => buttonText;
   Color get progress => primary;
   Color get track => surfaceVariant;
@@ -1498,11 +1498,11 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
   Color get coins => accent;
   Color get points => secondary;
   Color get muted => textMuted;
-  Color get mutedSurface => surfaceVariant.withOpacity(0.70);
+  Color get mutedSurface => surfaceVariant.withAlpha(179);
   Color get primaryLight => primarySoft;
-  Color get successLight => success.withOpacity(0.18);
+  Color get successLight => success.withAlpha(46);
   Color get neutral => secondary;
-  Color get primaryGlow => primary.withOpacity(0.08);
+  Color get primaryGlow => primary.withAlpha(20);
 
   static Color readableTextOn(Color background, DashboardThemeStyle style) {
     return background.computeLuminance() < 0.45

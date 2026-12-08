@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../constants/dashboard_themes.dart';
 import '../models/instruction.dart';
@@ -188,7 +188,7 @@ class _LogEarnViewState extends State<LogEarnView> {
                             _selectedFilter = filter;
                             _selectedIds.clear();
                           }),
-                  selectedColor: style.primary.withOpacity(.18),
+                  selectedColor: style.primary.withAlpha(46),
                 ),
               );
             }).toList(),
@@ -456,12 +456,6 @@ class _LogEarnViewState extends State<LogEarnView> {
             ])));
   }
 
-  Widget _meta(DashboardThemeStyle style, IconData icon, String text) =>
-      Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 14, color: style.textMuted),
-        const SizedBox(width: 4),
-        Text(text, style: TextStyle(color: style.textMuted, fontSize: 12))
-      ]);
   Widget _empty(DashboardThemeStyle style) => Padding(
       padding: const EdgeInsets.all(32),
       child: Center(
@@ -477,7 +471,7 @@ class _LogEarnViewState extends State<LogEarnView> {
             Expanded(
                 child: _summaryValue(style, 'Points earned today', '+$points')),
             Container(
-                width: 1, height: 42, color: style.textMuted.withOpacity(.2)),
+                width: 1, height: 42, color: style.textMuted.withAlpha(51)),
             Expanded(
                 child: _summaryValue(
                     style, 'Tasks completed', '$completed / $total'))
@@ -538,7 +532,9 @@ class _LogEarnViewState extends State<LogEarnView> {
     for (final task in selected) {
       if (!mounted) break;
       if (!await changeTaskCompletion(
-          context, widget.hiveService, task, _day, true)) break;
+          context, widget.hiveService, task, _day, true)) {
+        break;
+      }
       _selectedIds.remove(task.id);
       completed++;
     }
@@ -644,26 +640,16 @@ class _LogEarnViewState extends State<LogEarnView> {
         initialDate: _day,
         firstDate: DateTime(2000),
         lastDate: DateTime.now().add(const Duration(days: 3650)));
-    if (picked != null && mounted)
+    if (picked != null && mounted) {
       setState(() {
         _selectedDate = picked;
         _selectedIds.clear();
       });
+    }
   }
 
   bool _isCompleted(Task task) =>
       task.done || task.status.toLowerCase() == 'completed';
-  int _taskEarned(Task task) {
-    final events = widget.hiveService
-        .calculateProductivitySnapshotForDate(_day)
-        .pointEvents;
-    final normalized = task.task.trim().toLowerCase();
-    return events
-        .where(
-            (event) => event.title.trim().toLowerCase().startsWith(normalized))
-        .fold<int>(0, (total, event) => total + event.totalPoints);
-  }
-
   String? _scheduleLabel(Task task) {
     if (task.hourSlot == null) return null;
     final startMinutes = task.hourSlot! * 60;
@@ -751,25 +737,4 @@ class _LogEarnViewState extends State<LogEarnView> {
     return '${_sameDay(_day, DateTime.now()) ? 'Today, ' : ''}${_day.day} ${months[_day.month - 1]} ${_day.year}';
   }
 
-  String _hour(int hour) {
-    final h = hour % 12 == 0 ? 12 : hour % 12;
-    return '$h:00 ${hour < 12 ? 'AM' : 'PM'}';
-  }
-
-  IconData _categoryIcon(String category) {
-    switch (category.toLowerCase()) {
-      case 'health':
-        return Icons.favorite_rounded;
-      case 'work':
-        return Icons.work_rounded;
-      case 'study':
-        return Icons.menu_book_rounded;
-      case 'finance':
-        return Icons.savings_rounded;
-      case 'journal':
-        return Icons.auto_stories_rounded;
-      default:
-        return Icons.checklist_rounded;
-    }
-  }
 }

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'voice_tasks_screen.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/task_row.dart';
@@ -94,12 +94,14 @@ class _DayViewState extends State<DayView> {
     );
   }
 
-  Future<void> _editTask(Task task, {int? index}) async {
+  Future<void> _editTask(Task task) async {
     if (isRoutineTask(task) ||
         hasTaskLinkedInstructions(widget.hiveService, task)) {
       final action = await showRoutineOccurrenceDialog(
           context: context, task: task, hiveService: widget.hiveService);
-      if (action == null || action == RoutineOccurrenceAction.close) return;
+      if (!mounted || action == null || action == RoutineOccurrenceAction.close) {
+        return;
+      }
 
       switch (action) {
         case RoutineOccurrenceAction.openJournal:
@@ -342,8 +344,9 @@ class _DayViewState extends State<DayView> {
       entries.add(entry);
       if (entry.endMinutes > cursor) cursor = entry.endMinutes;
     }
-    if (cursor < dayEnd)
+    if (cursor < dayEnd) {
       entries.add(_DayScheduleEntry(startMinutes: cursor, endMinutes: dayEnd));
+    }
     return entries;
   }
 
@@ -515,7 +518,9 @@ class _DayViewState extends State<DayView> {
         hour < 0 ||
         hour > 23 ||
         minute < 0 ||
-        minute > 59) return null;
+        minute > 59) {
+      return null;
+    }
     return hour * 60 + minute;
   }
 
@@ -539,8 +544,9 @@ class _DayViewState extends State<DayView> {
     if (selectedDay.isBefore(today)) return _DayScheduleStatus.overdue;
     if (selectedDay.isAfter(today)) return _DayScheduleStatus.upcoming;
     final nowMinutes = _scheduleNow.hour * 60 + _scheduleNow.minute;
-    if (nowMinutes >= entry.startMinutes && nowMinutes < entry.endMinutes)
+    if (nowMinutes >= entry.startMinutes && nowMinutes < entry.endMinutes) {
       return _DayScheduleStatus.active;
+    }
     if (nowMinutes >= entry.endMinutes) return _DayScheduleStatus.overdue;
     return _DayScheduleStatus.upcoming;
   }
@@ -839,7 +845,7 @@ class _DayViewState extends State<DayView> {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: theme.surface,
-        border: Border.all(color: theme.primary.withOpacity(0.18)),
+        border: Border.all(color: theme.primary.withAlpha(46)),
         borderRadius: BorderRadius.circular(22),
       ),
       child: Column(
@@ -884,11 +890,11 @@ class _DayViewState extends State<DayView> {
                   return Container(
                     decoration: BoxDecoration(
                       color: preview
-                          ? theme.primary.withOpacity(0.06)
+                          ? theme.primary.withAlpha(15)
                           : Colors.transparent,
                       borderRadius: BorderRadius.circular(18),
                       border: preview
-                          ? Border.all(color: theme.primary.withOpacity(0.28))
+                          ? Border.all(color: theme.primary.withAlpha(71))
                           : null,
                     ),
                     child: SizedBox(
@@ -923,7 +929,7 @@ class _DayViewState extends State<DayView> {
                                             border: Border(
                                                 top: BorderSide(
                                                     color: theme.textMuted
-                                                        .withOpacity(0.35)))),
+                                                        .withAlpha(89)))),
                                       ),
                                     ),
                                   ],
@@ -996,9 +1002,9 @@ class _DayViewState extends State<DayView> {
           padding: returning ? const EdgeInsets.all(10) : EdgeInsets.zero,
           decoration: returning
               ? BoxDecoration(
-                  color: theme.primary.withOpacity(0.08),
+                  color: theme.primary.withAlpha(20),
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: theme.primary.withOpacity(0.30)),
+                  border: Border.all(color: theme.primary.withAlpha(77)),
                 )
               : null,
           child: tasks.isEmpty
@@ -1007,9 +1013,9 @@ class _DayViewState extends State<DayView> {
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: (theme.cardTint ?? theme.elevatedSurface)
-                        .withOpacity(0.45),
+                        .withAlpha(115),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: theme.primary.withOpacity(0.16)),
+                    border: Border.all(color: theme.primary.withAlpha(41)),
                   ),
                   child: Text(
                     returning
@@ -1054,10 +1060,10 @@ class _DayViewState extends State<DayView> {
       width: 170,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: (theme.cardTint ?? theme.elevatedSurface).withOpacity(0.82),
+        color: (theme.cardTint ?? theme.elevatedSurface).withAlpha(209),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-            color: theme.primary.withOpacity(0.34), style: BorderStyle.solid),
+            color: theme.primary.withAlpha(87), style: BorderStyle.solid),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1250,7 +1256,7 @@ class _DayViewState extends State<DayView> {
           child: Icon(Icons.remove_circle_outline,
               size: 18,
               color: resolvedIndex <= 0
-                  ? theme.textMuted.withOpacity(0.45)
+                  ? theme.textMuted.withAlpha(115)
                   : theme.primary),
         ),
         Padding(
@@ -1269,41 +1275,10 @@ class _DayViewState extends State<DayView> {
           child: Icon(Icons.add_circle_outline,
               size: 18,
               color: resolvedIndex >= _scheduleDurationSteps.length - 1
-                  ? theme.textMuted.withOpacity(0.45)
+                  ? theme.textMuted.withAlpha(115)
                   : theme.primary),
         ),
       ],
-    );
-  }
-
-  Widget _freeScheduleTile(DashboardThemeStyle theme, int start, int end) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () =>
-          showQuickAddTaskDialog(context, _currentDay, widget.hiveService),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: theme.elevatedSurface.withOpacity(0.58),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: theme.textMuted.withOpacity(0.16)),
-        ),
-        child: Row(
-          children: [
-            SizedBox(
-                width: 72,
-                child: Text(_formatScheduleTime(start),
-                    style: TextStyle(
-                        color: theme.textMuted, fontWeight: FontWeight.w800))),
-            Expanded(
-                child: Text(
-                    '${_formatScheduleTime(start)} - ${_formatScheduleTime(end)}\nFree Time',
-                    style: TextStyle(
-                        color: theme.textMuted, fontWeight: FontWeight.w800))),
-            Icon(Icons.add_circle_outline, color: theme.primary),
-          ],
-        ),
-      ),
     );
   }
 

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../widgets/recoverable_delete.dart';
 
 import '../constants/colors.dart';
@@ -6,13 +6,12 @@ import '../models/journal_entry.dart';
 import '../models/journey_entry.dart';
 import '../models/task_model.dart';
 import '../services/hive_service.dart';
-import '../widgets/profile_avatar.dart';
 import '../utils/text_formatters.dart';
 
 class JourneyTimelineView extends StatelessWidget {
   final HiveService hiveService;
 
-  JourneyTimelineView({super.key, required this.hiveService});
+  const JourneyTimelineView({super.key, required this.hiveService});
 
   @override
   Widget build(BuildContext context) {
@@ -128,8 +127,9 @@ class _DailyJourney {
   }
 
   Color get accentColor {
-    if (completedTasks.isNotEmpty)
+    if (completedTasks.isNotEmpty) {
       return Color(completedTasks.first.colorValue);
+    }
     if (habitUpdates.isNotEmpty) return Color(habitUpdates.first.colorValue);
     if (tasks.isNotEmpty) return Color(tasks.first.colorValue);
     if (manualEntries.isNotEmpty) return Color(manualEntries.first.colorValue);
@@ -163,8 +163,9 @@ class _DailyJourney {
         .map((date) {
           final entries = (manualByDate[date] ?? <JourneyEntry>[]).toList()
             ..sort((a, b) {
-              if (a.isAutoDailySummary != b.isAutoDailySummary)
+              if (a.isAutoDailySummary != b.isAutoDailySummary) {
                 return a.isAutoDailySummary ? -1 : 1;
+              }
               return b.date.compareTo(a.date);
             });
           return _DailyJourney(
@@ -188,7 +189,7 @@ class _DailyJourney {
 class _TimelineSectionHeader extends StatelessWidget {
   final String label;
 
-  _TimelineSectionHeader({required this.label});
+  const _TimelineSectionHeader({required this.label});
 
   @override
   Widget build(BuildContext context) {
@@ -209,7 +210,7 @@ class _DailyJourneyCard extends StatelessWidget {
   final _DailyJourney journey;
   final Future<void> Function(String id) onDeleteEntry;
 
-  _DailyJourneyCard({required this.journey, required this.onDeleteEntry});
+  const _DailyJourneyCard({required this.journey, required this.onDeleteEntry});
 
   @override
   Widget build(BuildContext context) {
@@ -295,7 +296,7 @@ class _DailyJourneyCard extends StatelessWidget {
 class _MoodReflectionPanel extends StatelessWidget {
   final JournalEntry journal;
 
-  _MoodReflectionPanel({required this.journal});
+  const _MoodReflectionPanel({required this.journal});
 
   @override
   Widget build(BuildContext context) {
@@ -305,9 +306,9 @@ class _MoodReflectionPanel extends StatelessWidget {
       width: double.infinity,
       padding: EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
+        color: color.withAlpha(31),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: color.withOpacity(0.24)),
+        border: Border.all(color: color.withAlpha(61)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -338,7 +339,7 @@ class _TaskWrap extends StatelessWidget {
   final List<Task> tasks;
   final IconData icon;
 
-  _TaskWrap({required this.title, required this.tasks, required this.icon});
+  const _TaskWrap({required this.title, required this.tasks, required this.icon});
 
   @override
   Widget build(BuildContext context) {
@@ -360,81 +361,11 @@ class _TaskWrap extends StatelessWidget {
   }
 }
 
-class _JourneyHero extends StatelessWidget {
-  final VoidCallback onAdd;
-  final HiveService hiveService;
-
-  _JourneyHero({required this.onAdd, required this.hiveService});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFF7E57C2), Color(0xFF1E88E5)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.accent.withOpacity(0.18),
-            blurRadius: 18,
-            offset: Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              ProfileAvatar(
-                  profile: hiveService.getUserProfile(),
-                  radius: 24,
-                  accentColor: AppColors.accent,
-                  showGlow: false),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Personal Journey Timeline',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 20),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: 8),
-          Text(
-            'Log habit progress, milestone wins, reflections, routines, and optional progress images in one personal growth feed.',
-            style: TextStyle(
-                color: Colors.white.withOpacity(0.88),
-                fontWeight: FontWeight.w600),
-          ),
-          SizedBox(height: 14),
-          ElevatedButton.icon(
-            onPressed: onAdd,
-            icon: Icon(Icons.add),
-            label: Text('Add journey entry'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: AppColors.accent,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _JourneyEntryCard extends StatelessWidget {
   final JourneyEntry entry;
   final VoidCallback onDelete;
 
-  _JourneyEntryCard({required this.entry, required this.onDelete});
+  const _JourneyEntryCard({required this.entry, required this.onDelete});
 
   @override
   Widget build(BuildContext context) {
@@ -444,9 +375,9 @@ class _JourneyEntryCard extends StatelessWidget {
       margin: EdgeInsets.only(bottom: 12),
       padding: EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: accent.withOpacity(0.10),
+        color: accent.withAlpha(26),
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: accent.withOpacity(0.24)),
+        border: Border.all(color: accent.withAlpha(61)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -458,7 +389,7 @@ class _JourneyEntryCard extends StatelessWidget {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: accent.withOpacity(0.18),
+                  color: accent.withAlpha(46),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Icon(_iconForType(entry.type), color: accent),
@@ -534,7 +465,7 @@ class _RelatedTaskDropdownItem extends StatelessWidget {
   final Task task;
   final bool compact;
 
-  _RelatedTaskDropdownItem({required this.task, this.compact = false});
+  const _RelatedTaskDropdownItem({required this.task, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
@@ -564,16 +495,16 @@ class _JourneyChip extends StatelessWidget {
   final IconData icon;
   final Color color;
 
-  _JourneyChip({required this.label, required this.icon, required this.color});
+  const _JourneyChip({required this.label, required this.icon, required this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withOpacity(0.78),
+        color: Theme.of(context).colorScheme.surface.withAlpha(199),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withOpacity(0.22)),
+        border: Border.all(color: color.withAlpha(56)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -592,7 +523,7 @@ class _JourneyImagePreview extends StatelessWidget {
   final String imageUrl;
   final Color color;
 
-  _JourneyImagePreview({required this.imageUrl, required this.color});
+  const _JourneyImagePreview({required this.imageUrl, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -604,7 +535,7 @@ class _JourneyImagePreview extends StatelessWidget {
       child: Container(
         width: double.infinity,
         constraints: BoxConstraints(minHeight: 72),
-        color: Colors.white.withOpacity(0.68),
+        color: Colors.white.withAlpha(173),
         child: isNetworkImage
             ? Image.network(imageUrl, fit: BoxFit.cover)
             : Padding(
@@ -625,7 +556,7 @@ class _JourneyImagePreview extends StatelessWidget {
 }
 
 class _EmptyJourneyState extends StatelessWidget {
-  _EmptyJourneyState();
+  const _EmptyJourneyState();
 
   @override
   Widget build(BuildContext context) {
@@ -659,7 +590,7 @@ class _JourneyEntryDialog extends StatefulWidget {
   final List<Task> tasks;
 
   final Future<void> Function(JourneyEntry) onSave;
-  _JourneyEntryDialog({required this.tasks, required this.onSave});
+  const _JourneyEntryDialog({required this.tasks, required this.onSave});
 
   @override
   State<_JourneyEntryDialog> createState() => _JourneyEntryDialogState();
@@ -696,7 +627,7 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
   @override
   Widget build(BuildContext context) {
     final taskOptions = _uniqueTaskOptions(widget.tasks);
-    final accent = Color(_relatedTask?.colorValue ?? AppColors.accent.value);
+    final accent = Color(_relatedTask?.colorValue ?? AppColors.accent.toARGB32());
 
     return AlertDialog(
       title: Text('Add journey entry'),
@@ -717,7 +648,7 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
             ),
             SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              value: _type,
+              initialValue: _type,
               decoration: InputDecoration(
                 labelText: 'Entry type',
                 border:
@@ -731,7 +662,7 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
             ),
             SizedBox(height: 12),
             DropdownButtonFormField<Task?>(
-              value: _relatedTask,
+              initialValue: _relatedTask,
               isExpanded: true,
               decoration: InputDecoration(
                 labelText: 'Related habit/task',
@@ -760,9 +691,9 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
               width: double.infinity,
               padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: accent.withOpacity(0.08),
+                color: accent.withAlpha(20),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: accent.withOpacity(0.20)),
+                border: Border.all(color: accent.withAlpha(51)),
               ),
               child: Row(
                 children: [
@@ -834,7 +765,7 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
       title: title,
       description: _descriptionController.text.trim(),
       relatedTaskName: _relatedTask?.task,
-      colorValue: _relatedTask?.colorValue ?? AppColors.accent.value,
+      colorValue: _relatedTask?.colorValue ?? AppColors.accent.toARGB32(),
       imageUrl: _imageController.text.trim().isEmpty
           ? null
           : _imageController.text.trim(),
@@ -848,11 +779,12 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
       await widget.onSave(entry);
       if (mounted) Navigator.pop(context, entry);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _saving = false;
           _error = 'Could not save. Please retry.';
         });
+      }
     }
   }
 

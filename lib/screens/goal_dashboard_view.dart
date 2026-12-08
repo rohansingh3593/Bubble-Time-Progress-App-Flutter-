@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../utils/text_formatters.dart';
@@ -11,7 +11,7 @@ import '../services/hive_service.dart';
 class GoalDashboardView extends StatefulWidget {
   final HiveService hiveService;
 
-  GoalDashboardView({super.key, required this.hiveService});
+  const GoalDashboardView({super.key, required this.hiveService});
 
   @override
   State<GoalDashboardView> createState() => _GoalDashboardViewState();
@@ -96,7 +96,7 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
           label: Text(filter),
           onSelected: (_) => setState(() => _filter = filter),
           selectedColor:
-              Theme.of(context).colorScheme.primary.withOpacity(0.18),
+              Theme.of(context).colorScheme.primary.withAlpha(46),
           labelStyle: TextStyle(
               fontWeight: FontWeight.w600,
               color: selected
@@ -165,17 +165,19 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                                       amountRupees: value,
                                       note: note.text.trim());
                                   if (dialog.mounted) Navigator.pop(dialog);
-                                  if (mounted)
+                                  if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
                                             content:
                                                 Text('Goal money updated')));
+                                  }
                                 } catch (_) {
-                                  if (dialog.mounted)
+                                  if (dialog.mounted) {
                                     update(() {
                                       saving = false;
                                       error = 'Could not save. Please retry.';
                                     });
+                                  }
                                 }
                               },
                         child: Text(saving ? 'Saving...' : 'Add money'))
@@ -294,7 +296,7 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                       );
                     }),
                     DropdownButtonFormField<String>(
-                      value: category,
+                      initialValue: category,
                       decoration: InputDecoration(labelText: 'Goal Category'),
                       items: [
                         'Personal',
@@ -327,9 +329,10 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                                       DateTime.now(),
                               firstDate: DateTime(2000),
                               lastDate: DateTime(2100));
-                          if (picked != null && context.mounted)
+                          if (picked != null && context.mounted) {
                             setDialogState(() => startDateController.text =
                                 _formatIsoDate(picked));
+                          }
                         }),
                     TextFormField(
                         controller: deadlineController,
@@ -345,12 +348,13 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                                       DateTime.now(),
                               firstDate: DateTime(2000),
                               lastDate: DateTime(2100));
-                          if (picked != null && context.mounted)
+                          if (picked != null && context.mounted) {
                             setDialogState(() => deadlineController.text =
                                 _formatIsoDate(picked));
+                          }
                         }),
                     DropdownButtonFormField<String>(
-                      value: priority,
+                      initialValue: priority,
                       decoration: InputDecoration(labelText: 'Priority'),
                       items: ['Low', 'Medium', 'High', 'Critical']
                           .map((item) =>
@@ -360,7 +364,7 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                           setDialogState(() => priority = value ?? priority),
                     ),
                     DropdownButtonFormField<String>(
-                      value: status,
+                      initialValue: status,
                       decoration: InputDecoration(labelText: 'Status'),
                       items: [
                         RewardGoal.statusInProgress,
@@ -388,12 +392,13 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                           onPressed: () async {
                             final path =
                                 await _pickGoalImage(ImageSource.gallery);
-                            if (path != null)
+                            if (path != null) {
                               setDialogState(() => images = [
                                     ...images,
                                     RewardGoalImage(
                                         path: path, dateAdded: DateTime.now())
                                   ]);
+                            }
                           },
                           icon: Icon(Icons.photo_library_outlined),
                           label: Text('Add from Gallery'),
@@ -402,12 +407,13 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                           onPressed: () async {
                             final path =
                                 await _pickGoalImage(ImageSource.camera);
-                            if (path != null)
+                            if (path != null) {
                               setDialogState(() => images = [
                                     ...images,
                                     RewardGoalImage(
                                         path: path, dateAdded: DateTime.now())
                                   ]);
+                            }
                           },
                           icon: Icon(Icons.photo_camera_outlined),
                           label: Text('Add from Camera'),
@@ -534,11 +540,12 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                         await widget.hiveService.saveRewardGoal(result);
                         if (context.mounted) Navigator.pop(context, result);
                       } catch (_) {
-                        if (context.mounted)
+                        if (context.mounted) {
                           setDialogState(() {
                             saving = false;
                             error = 'Could not save. Please retry.';
                           });
+                        }
                       }
                     },
               child: Text('Save Goal'),
@@ -672,7 +679,7 @@ class _GoalImageThumb extends StatelessWidget {
   final VoidCallback? onMoveLeft;
   final VoidCallback? onMoveRight;
 
-  _GoalImageThumb(
+  const _GoalImageThumb(
       {required this.image,
       required this.isCover,
       this.onMakeCover,
@@ -751,7 +758,7 @@ class _ThumbActionButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onPressed;
 
-  _ThumbActionButton(
+  const _ThumbActionButton(
       {required this.tooltip, required this.icon, required this.onPressed});
 
   @override
@@ -770,7 +777,7 @@ class _ThumbActionButton extends StatelessWidget {
 class _GoalSummaryPanel extends StatelessWidget {
   final RewardMoneySummary summary;
 
-  _GoalSummaryPanel({required this.summary});
+  const _GoalSummaryPanel({required this.summary});
 
   @override
   Widget build(BuildContext context) {
@@ -834,7 +841,7 @@ class _GoalStat extends StatelessWidget {
   final String value;
   final Color? color;
 
-  _GoalStat({required this.label, required this.value, this.color});
+  const _GoalStat({required this.label, required this.value, this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -872,7 +879,7 @@ class _GoalCard extends StatelessWidget {
   final VoidCallback onFund;
   final VoidCallback onView;
 
-  _GoalCard(
+  const _GoalCard(
       {required this.goal,
       required this.availableBalance,
       required this.onEdit,
@@ -1032,7 +1039,7 @@ class _GoalCard extends StatelessWidget {
 class _StatusPill extends StatelessWidget {
   final String status;
 
-  _StatusPill({required this.status});
+  const _StatusPill({required this.status});
 
   @override
   Widget build(BuildContext context) {
@@ -1055,14 +1062,14 @@ class _StatusPill extends StatelessWidget {
 }
 
 class _EmptyGoalsCard extends StatelessWidget {
-  _EmptyGoalsCard();
+  const _EmptyGoalsCard();
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.all(18),
       decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface.withOpacity(0.9),
+          color: Theme.of(context).colorScheme.surface.withAlpha(230),
           borderRadius: BorderRadius.circular(22)),
       child: Text(
           'No goals yet. Tap “Add Goal” to create your first offline reward goal.',

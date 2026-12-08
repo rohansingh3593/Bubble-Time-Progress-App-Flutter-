@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../constants/colors.dart';
 import '../models/journal_entry.dart';
@@ -11,7 +11,7 @@ class JournalView extends StatefulWidget {
   final VoidCallback? onGoToDashboard;
   final DateTime? initialDate;
 
-  JournalView(
+  const JournalView(
       {super.key,
       required this.hiveService,
       this.onGoToDashboard,
@@ -165,11 +165,12 @@ class _JournalViewState extends State<JournalView> {
     if (_saving || _leaving) return;
     _leaving = true;
     final safe = await _flushDraft();
-    if (mounted && safe)
+    if (mounted && safe) {
       setState(() {
         _selectedDate = _selectedDate.add(Duration(days: days));
         _loadEntry();
       });
+    }
     _leaving = false;
   }
 
@@ -228,9 +229,10 @@ class _JournalViewState extends State<JournalView> {
             .showSnackBar(SnackBar(content: Text('Journal entry saved')));
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error =
             'Could not save the entry. Your writing is still here; please retry.');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -344,7 +346,7 @@ class _JournalViewState extends State<JournalView> {
 class _JournalAnalyticsPanel extends StatelessWidget {
   final _JournalAnalytics analytics;
 
-  _JournalAnalyticsPanel({required this.analytics});
+  const _JournalAnalyticsPanel({required this.analytics});
 
   @override
   Widget build(BuildContext context) {
@@ -392,7 +394,7 @@ class _JournalHistory extends StatelessWidget {
   final List<JournalEntry> entries;
   final Map<DateTime, List<Task>> tasksByDate;
 
-  _JournalHistory({required this.entries, required this.tasksByDate});
+  const _JournalHistory({required this.entries, required this.tasksByDate});
 
   @override
   Widget build(BuildContext context) {
@@ -423,7 +425,7 @@ class _HistoryTile extends StatelessWidget {
   final JournalEntry entry;
   final List<Task> tasks;
 
-  _HistoryTile({required this.entry, required this.tasks});
+  const _HistoryTile({required this.entry, required this.tasks});
 
   @override
   Widget build(BuildContext context) {
@@ -435,9 +437,9 @@ class _HistoryTile extends StatelessWidget {
       margin: EdgeInsets.only(bottom: 10),
       padding: EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: accent.withOpacity(0.08),
+        color: accent.withAlpha(20),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: accent.withOpacity(0.24)),
+        border: Border.all(color: accent.withAlpha(61)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -446,7 +448,7 @@ class _HistoryTile extends StatelessWidget {
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: accent.withOpacity(0.16),
+              color: accent.withAlpha(41),
               borderRadius: BorderRadius.circular(14),
             ),
             alignment: Alignment.center,
@@ -484,45 +486,11 @@ class _HistoryTile extends StatelessWidget {
   }
 }
 
-class _MiniStat extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color? accentColor;
-
-  _MiniStat({required this.label, required this.value, this.accentColor});
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = accentColor ?? AppColors.accent;
-    return Container(
-      padding: EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: accent.withOpacity(0.09),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: accent.withOpacity(0.18)),
-      ),
-      child: Column(
-        children: [
-          Text(value,
-              style: TextStyle(
-                  fontWeight: FontWeight.w600, fontSize: 16, color: accent)),
-          SizedBox(height: 2),
-          Text(label,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontSize: 11)),
-        ],
-      ),
-    );
-  }
-}
-
 class _AnalyticsPill extends StatelessWidget {
   final String label;
   final String value;
 
-  _AnalyticsPill({required this.label, required this.value});
+  const _AnalyticsPill({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
@@ -541,41 +509,6 @@ class _AnalyticsPill extends StatelessWidget {
               style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                   fontSize: 11)),
-        ],
-      ),
-    );
-  }
-}
-
-class _JournalTaskChip extends StatelessWidget {
-  final Task task;
-
-  _JournalTaskChip({required this.task});
-
-  @override
-  Widget build(BuildContext context) {
-    final taskColor = Color(task.colorValue);
-    final isCompleted = task.done || task.status == 'Completed';
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: BoxDecoration(
-        color: taskColor.withOpacity(isCompleted ? 0.18 : 0.10),
-        borderRadius: BorderRadius.circular(999),
-        border:
-            Border.all(color: taskColor.withOpacity(isCompleted ? 0.38 : 0.22)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(isCompleted ? Icons.check_circle : Icons.circle_outlined,
-              size: 15, color: taskColor),
-          SizedBox(width: 6),
-          Text(
-            task.task,
-            style: TextStyle(
-                color: taskColor, fontSize: 12, fontWeight: FontWeight.w800),
-          ),
         ],
       ),
     );

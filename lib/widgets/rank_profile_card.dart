@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../constants/colors.dart';
 import '../constants/dashboard_themes.dart';
@@ -36,7 +36,7 @@ class RankProfileCard extends StatelessWidget {
     final style = dashboardStyle;
     final gradientColors = style?.heroGradient.isNotEmpty == true
         ? style!.heroGradient
-        : [rankColor.withOpacity(0.95), AppColors.primaryDark];
+        : [rankColor.withAlpha(242), AppColors.primaryDark];
     final accentColor = style?.accent ?? rankColor;
     final contentColor = style == null ? Colors.white : AppThemeColors.readableTextOn(gradientColors.first, style);
 
@@ -54,7 +54,7 @@ class RankProfileCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(24),
           boxShadow: [
             BoxShadow(
-              color: (style?.primary ?? rankColor).withOpacity(0.22),
+              color: (style?.primary ?? rankColor).withAlpha(56),
               blurRadius: 20,
               offset: const Offset(0, 10),
             ),
@@ -99,7 +99,7 @@ class RankProfileCard extends StatelessWidget {
                       ),
                       Text(
                         'Level: ${profile.level}  •  Current Streak: ${profile.activeStreak} Days',
-                        style: TextStyle(color: contentColor.withOpacity(0.86), fontWeight: FontWeight.w600),
+                        style: TextStyle(color: contentColor.withAlpha(219), fontWeight: FontWeight.w600),
                       ),
                     ],
                   ),
@@ -119,7 +119,7 @@ class RankProfileCard extends StatelessWidget {
                   profile.nextRank == null ? 'Top Rank' : 'Next: ${profile.nextRank!.name}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: contentColor.withOpacity(0.88), fontWeight: FontWeight.w600),
+                  style: TextStyle(color: contentColor.withAlpha(224), fontWeight: FontWeight.w600),
                 );
                 if (constraints.maxWidth < 260) {
                   return Column(
@@ -147,7 +147,7 @@ class RankProfileCard extends StatelessWidget {
                 value: profile.levelProgress.clamp(0.0, 1.0).toDouble(),
                 minHeight: 10,
                 color: contentColor,
-                backgroundColor: contentColor.withOpacity(0.25),
+                backgroundColor: contentColor.withAlpha(64),
               ),
             ),
             if (!compact) ...[
@@ -156,7 +156,7 @@ class RankProfileCard extends StatelessWidget {
                 onTap == null
                     ? 'Your productivity growth dashboard'
                     : 'Tap your profile to reflect on your day and track your growth journey.',
-                style: TextStyle(color: contentColor.withOpacity(0.84), fontWeight: FontWeight.w600),
+                style: TextStyle(color: contentColor.withAlpha(214), fontWeight: FontWeight.w600),
               ),
               if (onJourneyTap != null) ...[
                 const SizedBox(height: 12),
@@ -166,7 +166,7 @@ class RankProfileCard extends StatelessWidget {
                   label: const Text('Open Journey Timeline'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: contentColor,
-                    side: BorderSide(color: contentColor.withOpacity(0.65)),
+                    side: BorderSide(color: contentColor.withAlpha(166)),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                   ),
                 ),
@@ -230,16 +230,16 @@ class _RankMetric extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
       decoration: BoxDecoration(
-        color: contentColor.withOpacity(0.16),
+        color: contentColor.withAlpha(41),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: contentColor.withOpacity(0.12)),
+        border: Border.all(color: contentColor.withAlpha(31)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(value, style: TextStyle(color: contentColor, fontWeight: FontWeight.w900, fontSize: responsiveFont(context, 16))),
-          Text(label, style: TextStyle(color: contentColor.withOpacity(0.82), fontSize: responsiveFont(context, 11))),
+          Text(label, style: TextStyle(color: contentColor.withAlpha(209), fontSize: responsiveFont(context, 11))),
         ],
       ),
     );

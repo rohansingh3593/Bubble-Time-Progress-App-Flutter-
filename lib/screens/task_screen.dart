@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/hive_service.dart';
 import '../models/task_model.dart';
 import '../widgets/quick_add_task_dialog.dart';
@@ -132,10 +132,12 @@ class _TaskScreenState extends State<TaskScreen> {
                             .values
                             .expand((tasks) => tasks)
                             .where((task) {
-                          if (widget.hiveService.isDailyJournalTask(task))
+                          if (widget.hiveService.isDailyJournalTask(task)) {
                             return false;
-                          if (!task.task.toLowerCase().contains(_query))
+                          }
+                          if (!task.task.toLowerCase().contains(_query)) {
                             return false;
+                          }
                           final complete =
                               task.done || task.status == 'Completed';
                           final today = DateUtils.dateOnly(DateTime.now());
@@ -157,11 +159,12 @@ class _TaskScreenState extends State<TaskScreen> {
                           };
                         }).toList()
                           ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
-                        if (tasks.isEmpty)
+                        if (tasks.isEmpty) {
                           return const Center(
                               child: Padding(
                                   padding: EdgeInsets.all(24),
                                   child: Text('No matching tasks')));
+                        }
                         return ListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
                             itemCount: tasks.length,

@@ -154,20 +154,22 @@ class VoiceTaskParser {
           'Deletion and negative commands are not applied. Please edit the transcript to state the intended task.');
     }
     final creationLead = _rx(
-        r'^(?:remind me to|remind me|i (?:need|have|want) to|मुझे|mujhe)\s+');
+        r'^(?:remind me to|remind me|i (?:need|have|want) to|मुझे|mujhe)(?:\s+|$)');
     final conversationalCreation = creationLead.hasMatch(text);
     if (conversationalCreation) text = text.replaceFirst(creationLead, '');
-    final explicitCreation = conversationalCreation ||
-        _rx(r'^(?:add|create|new|जोड़ो|बनाओ)\s+').hasMatch(text);
+    final createPrefix = _rx(
+        r'^(?:add|create|new|जोड़ो|बनाओ)(?:\s+(?:a|task|टास्क|काम))*(?:\s+|$)');
+    final explicitCreation =
+        conversationalCreation || createPrefix.hasMatch(text);
     final completePrefix =
-        _rx(r'^(?:complete|finish|mark)\s+(.+?)(?:\s+(?:as\s+)?(?:done|complete|completed))?$')
+        _rx(r'^(?:complete|finish|mark)(?:\s+(.+?)(?:\s+(?:as\s+)?(?:done|complete|completed))?)?$')
             .firstMatch(text);
     final completeSuffix =
         _rx(r'^(.+?)\s+(?:को\s+)?(?:पूरा|कम्प्लीट|complete|done)\s*(?:कर\s*दो|करो|karo|kar do)?$')
             .firstMatch(text);
     if (!explicitCreation &&
         (completePrefix != null || completeSuffix != null)) {
-      final target = _clean((completePrefix ?? completeSuffix)![1]!);
+      final target = _clean((completePrefix ?? completeSuffix)![1] ?? '');
       if (target.isEmpty) {
         throw const FormatException('Name the task to complete.');
       }
@@ -178,25 +180,26 @@ class VoiceTaskParser {
             'Review the selected task. Completing a project also completes its unfinished steps.'
           ]);
     }
-    final rename = _rx(r'^rename\s+(.+?)\s+to\s+(.+)$').firstMatch(text) ??
+    final rename = _rx(r'^rename(?:\s+(?:(.+?)\s+)?to(?:\s+(.+))?)?$')
+            .firstMatch(text) ??
         _rx(r'^(.+?)\s+का\s+नाम\s+(.+?)\s+(?:करो|कर\s*दो)$').firstMatch(text);
     if (!explicitCreation && rename != null) {
+      final target = _clean(rename[1] ?? '');
+      final title = _clean(rename[2] ?? '');
+      if (target.isEmpty || title.isEmpty) {
+        throw const FormatException('Name the task and its new title.');
+      }
       return VoiceTaskDraft(
-          action: VoiceTaskAction.edit,
-          target: _clean(rename[1]!),
-          title: _clean(rename[2]!));
+          action: VoiceTaskAction.edit, target: target, title: title);
     }
 
+    final editPrefix = _rx(r'^(?:edit|change|reschedule|set|बदलो)(?:\s+|$)');
     var action = VoiceTaskAction.add;
-    if (!explicitCreation &&
-        _rx(r'^(edit|change|reschedule|set|बदलो)\s+').hasMatch(text)) {
+    if (!explicitCreation && editPrefix.hasMatch(text)) {
       action = VoiceTaskAction.edit;
-      text =
-          text.replaceFirst(_rx(r'^(edit|change|reschedule|set|बदलो)\s+'), '');
+      text = text.replaceFirst(editPrefix, '');
     } else {
-      text = text.replaceFirst(
-          _rx(r'^(?:add|create|new|जोड़ो|बनाओ)(?:\s+(?:a|task|टास्क|काम))*\s+'),
-          '');
+      text = text.replaceFirst(createPrefix, '');
       text = text.replaceFirst(
           _rx(r'\s+(?:जोड़\s*दो|जोड़ो|ऐड\s*करो|add\s*(?:karo|kar do)|बना\s*दो|याद\s*दिलाना|yaad\s*dilana)$'),
           '');

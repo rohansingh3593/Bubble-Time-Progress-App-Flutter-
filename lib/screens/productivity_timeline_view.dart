@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/productivity_snapshot.dart';
@@ -17,7 +17,7 @@ import '../widgets/app_text.dart';
 class ProductivityTimelineView extends StatefulWidget {
   final HiveService hiveService;
 
-  ProductivityTimelineView({super.key, required this.hiveService});
+  const ProductivityTimelineView({super.key, required this.hiveService});
 
   @override
   State<ProductivityTimelineView> createState() =>
@@ -248,7 +248,7 @@ class _LifetimePerformanceCard extends StatelessWidget {
   final UserProfile userProfile;
   final HiveService hiveService;
 
-  _LifetimePerformanceCard(
+  const _LifetimePerformanceCard(
       {required this.username,
       required this.stats,
       required this.userProfile,
@@ -419,7 +419,7 @@ class _LifetimePerformanceCard extends StatelessWidget {
                 label: Text(
                     '${achievement.name} (${_formatInt(achievement.points)})'),
                 backgroundColor: unlocked
-                    ? Theme.of(context).colorScheme.primary.withOpacity(0.14)
+                    ? Theme.of(context).colorScheme.primary.withAlpha(36)
                     : Colors.grey.shade200,
                 labelStyle: TextStyle(
                     fontWeight: FontWeight.w800,
@@ -513,6 +513,7 @@ class _LifetimePerformanceCard extends StatelessWidget {
       return;
     }
 
+    if (!context.mounted) return;
     final source =
         action == 'camera' ? ImageSource.camera : ImageSource.gallery;
     await _pickAndSaveProfilePhoto(context, source);
@@ -594,7 +595,7 @@ class _LifetimePerformanceCard extends StatelessWidget {
                     decoration:
                         InputDecoration(labelText: 'Birthday (Optional)')),
                 DropdownButtonFormField<String>(
-                  value: selectedTheme,
+                  initialValue: selectedTheme,
                   decoration: InputDecoration(labelText: 'Favorite Theme'),
                   items: themeOptions
                       .map((theme) =>
@@ -604,7 +605,7 @@ class _LifetimePerformanceCard extends StatelessWidget {
                       () => selectedTheme = value ?? selectedTheme),
                 ),
                 DropdownButtonFormField<String>(
-                  value: selectedFrame,
+                  initialValue: selectedFrame,
                   decoration: InputDecoration(labelText: 'Avatar Border Style'),
                   items: frameOptions
                       .map((frame) =>
@@ -649,7 +650,7 @@ class _LifetimePerformanceCard extends StatelessWidget {
 
 class _PhotoGalleryCard extends StatelessWidget {
   final UserProfile userProfile;
-  _PhotoGalleryCard({required this.userProfile});
+  const _PhotoGalleryCard({required this.userProfile});
 
   @override
   Widget build(BuildContext context) {
@@ -719,7 +720,7 @@ class _TimelineFollowedPieCard extends StatelessWidget {
   final _TimelineFollowedCounts counts;
   final ValueChanged<String> onPeriodChanged;
 
-  _TimelineFollowedPieCard({
+  const _TimelineFollowedPieCard({
     required this.period,
     required this.counts,
     required this.onPeriodChanged,
@@ -831,7 +832,7 @@ class _TimelinePieLegendTile extends StatelessWidget {
   final _TimelinePieSegment segment;
   final int total;
 
-  _TimelinePieLegendTile({required this.segment, required this.total});
+  const _TimelinePieLegendTile({required this.segment, required this.total});
 
   @override
   Widget build(BuildContext context) {
@@ -901,7 +902,7 @@ class _PointsTotalsCard extends StatelessWidget {
   final List<ProductivitySnapshot> snapshots;
   final LifetimeProductivityStats stats;
 
-  _PointsTotalsCard({required this.snapshots, required this.stats});
+  const _PointsTotalsCard({required this.snapshots, required this.stats});
 
   @override
   Widget build(BuildContext context) {
@@ -931,7 +932,7 @@ class _PointsTotalsCard extends StatelessWidget {
 class _PointsAnalyticsCard extends StatelessWidget {
   final List<ProductivitySnapshot> snapshots;
 
-  _PointsAnalyticsCard({required this.snapshots});
+  const _PointsAnalyticsCard({required this.snapshots});
 
   @override
   Widget build(BuildContext context) {
@@ -965,7 +966,7 @@ class _PointsAnalyticsCard extends StatelessWidget {
 class _OverviewCards extends StatelessWidget {
   final LifetimeProductivityStats stats;
 
-  _OverviewCards({required this.stats});
+  const _OverviewCards({required this.stats});
 
   @override
   Widget build(BuildContext context) {
@@ -998,7 +999,7 @@ class _OverviewCards extends StatelessWidget {
 class _RewardMoneyCard extends StatelessWidget {
   final HiveService hiveService;
 
-  _RewardMoneyCard({required this.hiveService});
+  const _RewardMoneyCard({required this.hiveService});
 
   @override
   Widget build(BuildContext context) {
@@ -1166,10 +1167,12 @@ class _RewardMoneyCard extends StatelessWidget {
                   decoration: InputDecoration(labelText: 'Amount (₹)'),
                   validator: (value) {
                     final amount = int.tryParse(value?.trim() ?? '');
-                    if (amount == null || amount <= 0)
+                    if (amount == null || amount <= 0) {
                       return 'Enter a whole amount greater than zero';
-                    if (amount > summary.availableRupees)
+                    }
+                    if (amount > summary.availableRupees) {
                       return 'Amount exceeds your available reward budget';
+                    }
                     return null;
                   },
                 ),
@@ -1317,7 +1320,7 @@ class _RewardMoneyCard extends StatelessWidget {
                     decoration: InputDecoration(
                         labelText: 'Deadline (YYYY-MM-DD, Optional)')),
                 DropdownButtonFormField<String>(
-                  value: priority,
+                  initialValue: priority,
                   decoration: InputDecoration(labelText: 'Priority'),
                   items: ['Low', 'Medium', 'High']
                       .map((value) =>
@@ -1335,8 +1338,9 @@ class _RewardMoneyCard extends StatelessWidget {
                       onPressed: () async {
                         final path =
                             await _pickGoalImage(context, ImageSource.gallery);
-                        if (path != null)
+                        if (path != null) {
                           setDialogState(() => imagePath = path);
+                        }
                       },
                       icon: Icon(Icons.photo_library_outlined),
                       label: Text('Choose from Gallery'),
@@ -1345,8 +1349,9 @@ class _RewardMoneyCard extends StatelessWidget {
                       onPressed: () async {
                         final path =
                             await _pickGoalImage(context, ImageSource.camera);
-                        if (path != null)
+                        if (path != null) {
                           setDialogState(() => imagePath = path);
+                        }
                       },
                       icon: Icon(Icons.photo_camera_outlined),
                       label: Text('Take Photo'),
@@ -1435,7 +1440,7 @@ class _RewardStat extends StatelessWidget {
   final String value;
   final Color? color;
 
-  _RewardStat({required this.label, required this.value, this.color});
+  const _RewardStat({required this.label, required this.value, this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -1476,7 +1481,7 @@ class _RewardGoalTile extends StatelessWidget {
   final VoidCallback onFund;
   final VoidCallback onEdit;
 
-  _RewardGoalTile(
+  const _RewardGoalTile(
       {required this.goal,
       required this.availableBalance,
       required this.onFund,
@@ -1561,10 +1566,10 @@ class _RewardGoalTile extends StatelessWidget {
     return Container(
       padding: EdgeInsets.all(12),
       decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface.withOpacity(0.9),
+          color: Theme.of(context).colorScheme.surface.withAlpha(230),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-              color: Theme.of(context).colorScheme.primary.withOpacity(0.14))),
+              color: Theme.of(context).colorScheme.primary.withAlpha(36))),
       child: LayoutBuilder(
         builder: (context, constraints) {
           if (constraints.maxWidth < 360) {
@@ -1600,7 +1605,7 @@ class _TrendCard extends StatelessWidget {
   final String selectedRange;
   final ValueChanged<String> onRangeChanged;
 
-  _TrendCard(
+  const _TrendCard(
       {required this.snapshots,
       required this.selectedRange,
       required this.onRangeChanged});
@@ -1721,7 +1726,7 @@ class _HeatMapCard extends StatelessWidget {
   final List<ProductivitySnapshot> snapshots;
   final ValueChanged<ProductivitySnapshot> onTapSnapshot;
 
-  _HeatMapCard({required this.snapshots, required this.onTapSnapshot});
+  const _HeatMapCard({required this.snapshots, required this.onTapSnapshot});
 
   @override
   Widget build(BuildContext context) {
@@ -1764,7 +1769,7 @@ class _HeatMapCard extends StatelessWidget {
 class _ReportsCard extends StatelessWidget {
   final List<ProductivitySnapshot> snapshots;
 
-  _ReportsCard({required this.snapshots});
+  const _ReportsCard({required this.snapshots});
 
   @override
   Widget build(BuildContext context) {
@@ -1814,7 +1819,7 @@ class _HistoryList extends StatelessWidget {
   final List<ProductivitySnapshot> snapshots;
   final ValueChanged<ProductivitySnapshot> onTapSnapshot;
 
-  _HistoryList({required this.snapshots, required this.onTapSnapshot});
+  const _HistoryList({required this.snapshots, required this.onTapSnapshot});
 
   @override
   Widget build(BuildContext context) {
@@ -1850,7 +1855,7 @@ class _HistoryList extends StatelessWidget {
 }
 
 class _DailyHistoryHeader extends StatelessWidget {
-  _DailyHistoryHeader();
+  const _DailyHistoryHeader();
 
   @override
   Widget build(BuildContext context) {
@@ -1890,7 +1895,7 @@ class _TimelineSection extends StatelessWidget {
   final Widget child;
   final Widget? trailing;
 
-  _TimelineSection({required this.title, required this.child, this.trailing});
+  const _TimelineSection({required this.title, required this.child, this.trailing});
 
   @override
   Widget build(BuildContext context) {
@@ -1973,7 +1978,7 @@ class _StatTile extends StatelessWidget {
   final String label;
   final String value;
 
-  _StatTile({required this.label, required this.value});
+  const _StatTile({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
@@ -1993,7 +1998,7 @@ class _ReportRow extends StatelessWidget {
   final String label;
   final _ProductivityReport report;
 
-  _ReportRow({required this.label, required this.report});
+  const _ReportRow({required this.label, required this.report});
 
   @override
   Widget build(BuildContext context) {
@@ -2027,7 +2032,7 @@ class _TrendPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
     final fillPaint = Paint()
-      ..color = primary.withOpacity(0.08)
+      ..color = primary.withAlpha(20)
       ..style = PaintingStyle.fill;
     final chart = Rect.fromLTWH(0, 8, size.width, size.height - 32);
 

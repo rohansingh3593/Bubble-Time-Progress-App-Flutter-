@@ -7,11 +7,13 @@ Builds, verifies, installs, and launches Momentum's safe debug APK on an Android
 Run the examples from the repository root. Resolves the Flutter project and Android SDK,
 selects Java 17 or 21, and waits for the requested Android virtual device (AVD) to boot.
 Creates a missing AVD with an Android 35 Google APIs x86_64 image and backs up orphaned
-AVD files before recovery. The default workflow cleans generated Flutter files, fetches
-dependencies, runs tests, and builds the APK.
+AVD files before recovery. Every run clears the Android and Flutter build outputs, fetches
+dependencies, runs tests unless skipped, and builds a fresh APK. Test run reports and
+local test dependencies are kept.
 
-The script verifies the APK size, timestamp, SHA256 and package ID, replaces the installed
-app on the selected emulator while preserving app data, and launches the updated app.
+The script checks the APK size and timestamp, calculates its SHA256 and reads its
+package ID. The script installs the verified APK while
+preserving app data, and launches it on the selected emulator.
 Use activate.ps1 -AndroidEmulator for an interactive run with hot reload.
 
 .PARAMETER EmulatorId
@@ -25,17 +27,17 @@ otherwise lib/main.dart.
 Skips flutter test before building. Also enabled by SKIP_FLUTTER_TESTS=1.
 
 .PARAMETER SkipFlutterClean
-Keeps generated build files by skipping flutter clean. Also enabled by SKIP_FLUTTER_CLEAN=1.
+Deprecated. Accepted for compatibility with older commands. Every APK build is clean.
 
 .EXAMPLE
 .\script\android_activate.ps1
 
 .EXAMPLE
-.\script\android_activate.ps1 -EmulatorId Medium_Phone_API_37.0 -SkipFlutterTests -SkipFlutterClean
+.\script\android_activate.ps1 -EmulatorId Medium_Phone_API_37.0 -SkipFlutterTests
 Use flutter emulators to list the available AVD names.
 
 .EXAMPLE
-.\script\android_activate.ps1 -EntryPoint lib/main.dart -SkipFlutterClean
+.\script\android_activate.ps1 -EntryPoint lib/main.dart
 
 .NOTES
 Requires Windows PowerShell 5.1 or later, Flutter, Android SDK Platform-Tools, Build-Tools,
@@ -55,6 +57,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+Import-Module -Name (Join-Path $PSScriptRoot 'AndroidBuild.psm1') -ErrorAction Stop
 
 # ---------------- CONFIGURATION ----------------
 
@@ -67,7 +70,6 @@ $desiredAvd = if ($EmulatorId) {
 $flutterFlavor = 'safe'
 
 $skipTests = $SkipFlutterTests
-$skipClean = $SkipFlutterClean
 
 $systemImage = 'system-images;android-35;google_apis;x86_64'
 
@@ -675,12 +677,13 @@ try {
 
     # -------- STEP 6 --------
 
-    Section '6. Refresh Latest Flutter Code'
+    Section '6. Clean Build Outputs and Refresh Flutter Dependencies'
 
-    if (-not $skipClean) {
-        & flutter clean
-        Check-Exit 'flutter clean'
+    if ($SkipFlutterClean) {
+        Write-Warning 'SkipFlutterClean is deprecated. Every APK build starts clean.'
     }
+
+    Clear-AndroidBuildOutputs -ProjectRoot $projectRoot
 
     & flutter pub get
     Check-Exit 'flutter pub get'
@@ -694,7 +697,7 @@ try {
 
     # -------- STEP 7 --------
 
-    $buildStarted = Get-Date
+    $buildStartedUtc = [DateTime]::UtcNow
 
     $logPath = Join-Path $projectRoot `
         'flutter_android_build.log'
@@ -727,13 +730,13 @@ try {
         throw 'Generated APK is empty.'
     }
 
-    if ($apkInfo.LastWriteTime -lt $buildStarted.AddSeconds(-3)) {
-        throw 'APK timestamp is older than the current build.'
+    if ($apkInfo.LastWriteTimeUtc -lt $buildStartedUtc.AddSeconds(-3)) {
+        throw 'APK timestamp is older than the current clean build.'
     }
 
     $apkHash = Get-FileHash -LiteralPath $apkPath -Algorithm SHA256
 
-    Write-Host "[OK] APK generated" -ForegroundColor Green
+    Write-Host '[OK] APK file is present and nonempty.' -ForegroundColor Green
     Write-Host "[OK] File: $apkPath"
     Write-Host "[OK] Size: $([math]::Round($apkInfo.Length / 1MB, 2)) MB"
     Write-Host "[OK] SHA256: $($apkHash.Hash)"
@@ -818,15 +821,23 @@ try {
 
     Section '11. Launch Updated Flutter App'
 
-    $launchOutput = @(
-        & $adb -s $currentDevice shell monkey `
-            -p $packageName `
-            -c android.intent.category.LAUNCHER 1
-    )
-
-    Check-Exit 'Launching Android app'
+    # Monkey writes its normal argument trace to stderr on Android.
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $launchOutput = @(
+            & $adb -s $currentDevice shell monkey `
+                -p $packageName `
+                -c android.intent.category.LAUNCHER 1 2>&1 |
+                ForEach-Object { $_.ToString() }
+        )
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
 
     $launchOutput | Out-Host
+    Check-Exit 'Launching Android app'
 
     if (($launchOutput -join "`n") -match
         'No activities found|monkey aborted') {

@@ -16,7 +16,16 @@ Opens an independent PowerShell window, selects an AVD through Flutter, waits fo
 to boot, and runs the safe flavor in debug mode.
 
 .PARAMETER AndroidApks
-Builds the safe debug and release APKs in build/app/outputs/flutter-apk.
+Cleans generated outputs before each safe APK build. Writes the fresh debug and release
+APKs to build/app/outputs/flutter-apk and keeps local test reports.
+
+.PARAMETER AndroidDebugKeystore
+Path to an existing Android debug keystore to use for both APKs. For an in-place update,
+use the keystore that signed the app already installed on the phone.
+
+.PARAMETER AndroidUpdateSignerSha256
+Optional 64-character SHA-256 fingerprint of the installed app's signing certificate.
+Requires AndroidDebugKeystore. A mismatch stops the build before cleaning its outputs.
 
 .PARAMETER RunInCurrentTerminal
 Runs the Android emulator session in the calling terminal. Used internally by the launcher
@@ -37,6 +46,9 @@ to keep the child terminal from opening another window.
 .EXAMPLE
 .\script\activate.ps1 -AndroidApks
 
+.EXAMPLE
+.\script\activate.ps1 -AndroidApks -AndroidDebugKeystore 'C:\Signing\original-debug.keystore'
+
 .NOTES
 Use one launch switch at a time. Set ANDROID_EMULATOR_ID to choose a configured AVD.
 Android build setup updates the project's Gradle, Android Gradle Plugin, and Kotlin versions.
@@ -49,12 +61,31 @@ param(
     [switch]$Chrome,
     [switch]$AndroidApks,
     [switch]$AndroidEmulator,
+    [string]$AndroidDebugKeystore,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')]
+    [string]$AndroidUpdateSignerSha256,
     [Parameter(DontShow = $true)]
     [switch]$RunInCurrentTerminal
 )
 
 if (@($Chrome, $AndroidApks, $AndroidEmulator).Where({ $_ }).Count -gt 1) {
     throw 'Choose one of -Chrome, -AndroidApks, or -AndroidEmulator.'
+}
+if ($PSBoundParameters.ContainsKey('AndroidDebugKeystore') -and
+    [string]::IsNullOrWhiteSpace($AndroidDebugKeystore)) {
+    throw 'The keystore path is blank. Enter the full path to the original debug.keystore.'
+}
+if (($AndroidDebugKeystore -or $AndroidUpdateSignerSha256) -and -not $AndroidApks) {
+    throw 'Android signing options require -AndroidApks.'
+}
+if ($AndroidUpdateSignerSha256 -and -not $AndroidDebugKeystore) {
+    throw '-AndroidUpdateSignerSha256 requires -AndroidDebugKeystore.'
+}
+if ($AndroidDebugKeystore) {
+    $keystore = Get-Item -LiteralPath $AndroidDebugKeystore -ErrorAction Stop
+    if ($keystore -isnot [IO.FileInfo]) { throw 'AndroidDebugKeystore must name a keystore file.' }
+    if ($keystore.Length -eq 0) { throw "The keystore file is empty: $($keystore.FullName)" }
+    $AndroidDebugKeystore = $keystore.FullName
 }
 
 Write-Host "====================================="
@@ -321,13 +352,69 @@ try {
 
     if ($AndroidApks) {
         Update-AndroidBuildToolchain
+        Import-Module -Name (Join-Path $PSScriptRoot 'AndroidBuild.psm1') -ErrorAction Stop
 
-        foreach ($buildMode in @('debug', 'release')) {
-            # Regenerate plugin registration for each build mode.
-            flutter build apk --flavor safe "--$buildMode"
-            if ($LASTEXITCODE -ne 0) {
-                exit $LASTEXITCODE
+        if ($AndroidDebugKeystore) {
+            $keytool = if ($env:JAVA_HOME) {
+                Join-Path $env:JAVA_HOME 'bin\keytool.exe'
+            } else {
+                (Get-Command keytool.exe -CommandType Application -ErrorAction Stop).Source
             }
+            $keytoolArguments = @('-J-Duser.language=en', '-list', '-v', '-keystore', $AndroidDebugKeystore,
+                '-alias', 'androiddebugkey', '-storepass', 'android')
+            $cert = @(& $keytool @keytoolArguments)
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read the Android debug signing certificate.' }
+
+            $match = [regex]::Match(($cert -join [char]10), '(?m)^\s*SHA256:\s*([0-9A-Fa-f:]+)[ \t]*$')
+            if (-not $match.Success) { throw 'The debug keystore certificate has no readable SHA-256 fingerprint.' }
+            $actualSigner = $match.Groups[1].Value.Replace(':', '')
+            if ($AndroidUpdateSignerSha256 -and $actualSigner -ne $AndroidUpdateSignerSha256) {
+                throw "The selected keystore does not match the installed app's signing certificate."
+            }
+            Write-Host "[OK] Android debug signing certificate SHA-256: $actualSigner"
+        }
+
+        $gradlew = Join-Path $projectRoot 'android\gradlew.bat'
+        $outputDirectory = Join-Path $projectRoot 'build\app\outputs\flutter-apk'
+        $debugApkName = 'app-safe-debug.apk'
+        $stagingPath = Join-Path ([IO.Path]::GetTempPath()) "momentum-apks-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $stagingPath -ErrorAction Stop | Out-Null
+        $stagedDebugApk = Join-Path $stagingPath $debugApkName
+        $previousKeystore = $env:MOMENTUM_ANDROID_DEBUG_KEYSTORE
+
+        try {
+            if ($AndroidDebugKeystore) {
+                $env:MOMENTUM_ANDROID_DEBUG_KEYSTORE = $AndroidDebugKeystore
+            }
+            foreach ($buildMode in @('debug', 'release')) {
+                Write-Host "[run] Clean and build safe $buildMode APK"
+                & $gradlew --stop
+                if ($LASTEXITCODE -ne 0) { throw 'Could not stop Gradle before cleaning.' }
+
+                Clear-AndroidBuildOutputs -ProjectRoot $projectRoot
+                $buildStartedUtc = [DateTime]::UtcNow
+                flutter build apk --flavor safe "--$buildMode"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+                $apk = Get-Item -LiteralPath (Join-Path $outputDirectory "app-safe-$buildMode.apk") -ErrorAction Stop
+                if ($apk.PSIsContainer -or $apk.Length -le 0 -or
+                    $apk.LastWriteTimeUtc -lt $buildStartedUtc.AddSeconds(-3)) {
+                    throw "Safe $buildMode build did not generate a fresh APK."
+                }
+
+                if ($buildMode -eq 'debug') {
+                    # Save the debug APK while the release build clears the output directory.
+                    Move-Item -LiteralPath $apk.FullName -Destination $stagedDebugApk -ErrorAction Stop
+                }
+            }
+        }
+        finally {
+            $env:MOMENTUM_ANDROID_DEBUG_KEYSTORE = $previousKeystore
+            if (Test-Path -LiteralPath $stagedDebugApk -PathType Leaf) {
+                New-Item -ItemType Directory -Path $outputDirectory -Force -ErrorAction Stop | Out-Null
+                Move-Item -LiteralPath $stagedDebugApk -Destination (Join-Path $outputDirectory $debugApkName) -ErrorAction Stop
+            }
+            Remove-Item -LiteralPath $stagingPath -ErrorAction Stop
         }
         return
     }

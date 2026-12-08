@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../constants/colors.dart';
 import '../models/productivity_snapshot.dart';
@@ -86,8 +86,8 @@ class ProductivityPeriodSummaryCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: AppColors.primary.withOpacity(0.18)),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 14, offset: const Offset(0, 8))],
+        border: Border.all(color: AppColors.primary.withAlpha(46)),
+        boxShadow: [BoxShadow(color: Colors.black.withAlpha(15), blurRadius: 14, offset: const Offset(0, 8))],
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -193,7 +193,7 @@ class ProductivityPeriodSummaryCard extends StatelessWidget {
                         value: stats.totalHours == 0 ? 0 : (item.$2 / stats.totalHours).clamp(0.0, 1.0),
                         minHeight: 8,
                         color: item.$3,
-                        backgroundColor: item.$3.withOpacity(0.16),
+                        backgroundColor: item.$3.withAlpha(41),
                         borderRadius: BorderRadius.circular(999),
                       ),
                     ),
@@ -260,7 +260,7 @@ class ProductivityPeriodSummaryCard extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              CircularProgressIndicator(value: completedRatio, strokeWidth: 12, color: AppColors.taskCompleted, backgroundColor: AppColors.taskPending.withOpacity(0.25)),
+              CircularProgressIndicator(value: completedRatio, strokeWidth: 12, color: AppColors.taskCompleted, backgroundColor: AppColors.taskPending.withAlpha(64)),
               Text('${(completedRatio * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w900)),
             ],
           ),
@@ -280,11 +280,11 @@ class ProductivityPeriodSummaryCard extends StatelessWidget {
         ...stats.intervals.map((item) => Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(color: AppColors.primary.withOpacity(0.07), borderRadius: BorderRadius.circular(14)),
+              decoration: BoxDecoration(color: AppColors.primary.withAlpha(18), borderRadius: BorderRadius.circular(14)),
               child: Row(
                 children: [
                   SizedBox(width: 72, child: Text(item.label, style: const TextStyle(fontWeight: FontWeight.w900))),
-                  Expanded(child: LinearProgressIndicator(value: (item.score / 100).clamp(0.0, 1.0), color: AppColors.primary, backgroundColor: AppColors.primary.withOpacity(0.12), borderRadius: BorderRadius.circular(999))),
+                  Expanded(child: LinearProgressIndicator(value: (item.score / 100).clamp(0.0, 1.0), color: AppColors.primary, backgroundColor: AppColors.primary.withAlpha(31), borderRadius: BorderRadius.circular(999))),
                   const SizedBox(width: 8),
                   Text('${item.score.round()}% • ${item.points} pts', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ],
@@ -323,7 +323,7 @@ class ProductivityPeriodSummaryCard extends StatelessWidget {
     if (score >= 60) return AppColors.primary;
     if (score >= 40) return Colors.orange;
     if (score > 0) return Colors.redAccent;
-    return Colors.grey.withOpacity(0.24);
+    return Colors.grey.withAlpha(61);
   }
 
   String _formatHours(double hours) {
@@ -352,7 +352,7 @@ class _MetricCard extends StatelessWidget {
     return Container(
       width: 156,
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: const Color(0xFFF8F4EC), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.primary.withOpacity(0.12))),
+      decoration: BoxDecoration(color: const Color(0xFFF8F4EC), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.primary.withAlpha(31))),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -378,7 +378,7 @@ class _ScoreBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(color: AppColors.taskCompleted.withOpacity(0.14), borderRadius: BorderRadius.circular(999), border: Border.all(color: AppColors.taskCompleted.withOpacity(0.36))),
+      decoration: BoxDecoration(color: AppColors.taskCompleted.withAlpha(36), borderRadius: BorderRadius.circular(999), border: Border.all(color: AppColors.taskCompleted.withAlpha(92))),
       child: Text('${score.round()}% • $rating', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.textPrimary)),
     );
   }

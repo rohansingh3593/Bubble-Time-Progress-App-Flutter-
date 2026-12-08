@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/productivity_snapshot.dart';
 import '../models/reward_money.dart';
@@ -7,7 +7,7 @@ import '../services/hive_service.dart';
 class RewardMoneyHistoryView extends StatefulWidget {
   final HiveService hiveService;
 
-  RewardMoneyHistoryView({super.key, required this.hiveService});
+  const RewardMoneyHistoryView({super.key, required this.hiveService});
 
   @override
   State<RewardMoneyHistoryView> createState() => _RewardMoneyHistoryViewState();
@@ -129,7 +129,7 @@ class _RewardMoneyHistoryViewState extends State<RewardMoneyHistoryView> {
           label: Text(filter),
           onSelected: (_) => setState(() => _filter = filter),
           selectedColor:
-              Theme.of(context).colorScheme.primary.withOpacity(0.18),
+              Theme.of(context).colorScheme.primary.withAlpha(46),
           labelStyle: TextStyle(
               fontWeight: FontWeight.w600,
               color: selected
@@ -199,13 +199,15 @@ class _RewardMoneyHistoryViewState extends State<RewardMoneyHistoryView> {
                                 InputDecoration(labelText: 'Amount (INR)'),
                             validator: (value) {
                               final parsed = int.tryParse(value?.trim() ?? '');
-                              if (parsed == null || parsed <= 0)
+                              if (parsed == null || parsed <= 0) {
                                 return 'Enter a whole amount greater than zero';
+                              }
                               if (parsed >
                                   widget.hiveService
                                       .getRewardMoneySummary()
-                                      .availableRupees)
+                                      .availableRupees) {
                                 return 'Amount exceeds your available reward budget';
+                              }
                               return null;
                             }),
                         SizedBox(height: 12),
@@ -224,8 +226,9 @@ class _RewardMoneyHistoryViewState extends State<RewardMoneyHistoryView> {
                                         initialDate: date,
                                         firstDate: DateTime(2000),
                                         lastDate: DateTime.now());
-                                    if (picked != null && dialog.mounted)
+                                    if (picked != null && dialog.mounted) {
                                       update(() => date = picked);
+                                    }
                                   }),
                         if (error != null)
                           Text(error!,
@@ -254,17 +257,19 @@ class _RewardMoneyHistoryViewState extends State<RewardMoneyHistoryView> {
                                       note: '',
                                       date: date);
                                   if (dialog.mounted) Navigator.pop(dialog);
-                                  if (mounted)
+                                  if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
                                             content:
                                                 Text('Spending recorded')));
+                                  }
                                 } catch (_) {
-                                  if (dialog.mounted)
+                                  if (dialog.mounted) {
                                     update(() {
                                       saving = false;
                                       error = 'Could not save. Please retry.';
                                     });
+                                  }
                                 }
                               },
                         child: Text(saving ? 'Saving...' : 'Save spending'))
@@ -280,7 +285,7 @@ class _SummaryCards extends StatelessWidget {
   final RewardMoneySummary summary;
   final bool includeAvailable;
 
-  _SummaryCards({required this.summary, this.includeAvailable = true});
+  const _SummaryCards({required this.summary, this.includeAvailable = true});
 
   @override
   Widget build(BuildContext context) {
@@ -317,7 +322,7 @@ class _SummaryCard extends StatelessWidget {
   final String value;
   final Color? color;
 
-  _SummaryCard({required this.label, required this.value, this.color});
+  const _SummaryCard({required this.label, required this.value, this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -353,7 +358,7 @@ class _SummaryCard extends StatelessWidget {
 class _RewardHistoryTile extends StatelessWidget {
   final _RewardHistoryEvent event;
 
-  _RewardHistoryTile({required this.event});
+  const _RewardHistoryTile({required this.event});
 
   @override
   Widget build(BuildContext context) {
@@ -362,14 +367,14 @@ class _RewardHistoryTile extends StatelessWidget {
       margin: EdgeInsets.only(bottom: 10),
       padding: EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withOpacity(0.92),
+        color: Theme.of(context).colorScheme.surface.withAlpha(235),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: event.color.withOpacity(0.22)),
+        border: Border.all(color: event.color.withAlpha(56)),
       ),
       child: Row(
         children: [
           CircleAvatar(
-            backgroundColor: event.color.withOpacity(0.12),
+            backgroundColor: event.color.withAlpha(31),
             child: Icon(event.icon, color: event.color),
           ),
           SizedBox(width: 12),
@@ -408,14 +413,14 @@ class _RewardHistoryTile extends StatelessWidget {
 }
 
 class _EmptyRewardHistory extends StatelessWidget {
-  _EmptyRewardHistory();
+  const _EmptyRewardHistory();
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.all(18),
       decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface.withOpacity(0.86),
+          color: Theme.of(context).colorScheme.surface.withAlpha(219),
           borderRadius: BorderRadius.circular(22)),
       child: Text('No reward money activity for this filter yet.',
           style: TextStyle(
@@ -500,9 +505,6 @@ String _formatInt(int value) {
   }
   return buffer.toString();
 }
-
-String _formatIsoDate(DateTime date) =>
-    '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
 String _formatDate(DateTime date) {
   const months = [

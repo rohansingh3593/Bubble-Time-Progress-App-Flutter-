@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
-
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/hive_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
@@ -948,9 +946,10 @@ class SettingsView extends StatelessWidget {
     try {
       await action();
     } catch (_) {
-      if (context.mounted)
+      if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('Could not save settings. Please retry.')));
+      }
     }
   }
 
@@ -989,9 +988,10 @@ class SettingsView extends StatelessWidget {
                                       value: theme, child: Text(theme.label)))
                                   .toList(),
                               onChanged: (value) {
-                                if (value != null)
+                                if (value != null) {
                                   _save(context,
                                       () => service.setDashboardTheme(value));
+                                }
                               }),
                         const SizedBox(height: 16),
                         DropdownButtonFormField<DashboardPaletteType>(
@@ -1007,9 +1007,10 @@ class SettingsView extends StatelessWidget {
                                         overflow: TextOverflow.ellipsis)))
                                 .toList(),
                             onChanged: (value) {
-                              if (value != null)
+                              if (value != null) {
                                 _save(context,
                                     () => service.setDashboardPalette(value));
+                              }
                             }),
                         const SizedBox(height: 16),
                         DropdownButtonFormField<AppFontScale>(
@@ -1022,9 +1023,10 @@ class SettingsView extends StatelessWidget {
                                     value: scale, child: Text(scale.label)))
                                 .toList(),
                             onChanged: (value) {
-                              if (value != null)
+                              if (value != null) {
                                 _save(context,
                                     () => service.setAppFontScale(value));
+                              }
                             }),
                         const SizedBox(height: 24),
                         const Divider(),
@@ -1052,9 +1054,10 @@ class SettingsView extends StatelessWidget {
                                     ][i]))
                             ],
                             onChanged: (value) {
-                              if (value != null)
+                              if (value != null) {
                                 _save(context,
                                     () => service.setStartScreen(value));
+                              }
                             }),
                         const SizedBox(height: 24),
                         ListTile(
