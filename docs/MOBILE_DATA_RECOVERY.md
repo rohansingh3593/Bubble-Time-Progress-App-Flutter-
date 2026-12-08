@@ -1,0 +1,73 @@
+# Momentum mobile data recovery — initial implementation
+
+Keep the original app installed. This branch uses Android application ID
+com.example.momentum.recovery and label Momentum Recovery, with the same
+Kotlin namespace. Do not merge this package change into a normal update branch.
+Neither a different package nor ADB can read the old non-debuggable app's private
+Hive files. No raw database extraction is claimed.
+
+## Capture on Windows
+
+From repository root with Python 3.9+ and authorized ADB:
+
+    $folder = "$env:USERPROFILE\Momentum-Recovery"
+    python tools/data_recovery/recover.py --out $folder init
+    python tools/data_recovery/recover.py --out $folder capture tasks --context "Day view YYYY-MM-DD"
+
+Open the original app yourself, navigate or scroll to each screen/date, and
+repeat capture for tasks, journals, rewards, productivity, instructions,
+settings. Supply actual context. No automatic tapping is implemented; real
+UI hierarchy and safe navigation rules are needed first. Use --serial before
+the subcommand if required. The tool collects visible old-package accessibility
+labels, not screenshots or database bytes. Identical captures are skipped.
+Output stays outside the Git checkout.
+
+## Review
+
+Each section JSON contains captures and a records array. Transcribe verified
+fields into records; ids are operator-assigned stable identifiers, not recovered
+original IDs. Include reviewed:true and evidence:[capture id].
+Example task record (synthetic):
+
+    {"id":"task-001","reviewed":true,"evidence":["replace-with-capture-id"],"date":"2026-01-01","task":"Example","description":"","category":"Personal","priority":"Medium","status":"Not Started","done":false,"repeatTask":false,"repeatFrequency":null,"urgent":false,"important":false,"estimatedMinutes":0,"routineEnabled":true,"delegatedTo":null,"hourSlot":null,"colorValue":4280191205}
+
+Journal records require id, reviewed, evidence, date, mood, reflection,
+completedTasks, totalTasks and productivityScore. For other sections record
+actual visible fields; they are archived only in this initial version, not
+converted to live reward, instruction, settings or productivity models.
+Do not guess missing values; document missing screens. Task steps, images,
+internal IDs, hidden metadata and exact balances are not fully restored.
+
+    python tools/data_recovery/recover.py --out $folder bundle
+
+Bundle validates unique IDs and evidence references; it cannot prove correct
+transcription or completeness. One reviewed bundle per new database.
+Identical task titles on a date are not assumed to be duplicates.
+
+## Build separately
+
+Prepare offline voice assets as required by master. Use a persistent backed-up
+signing key for this new package (existing Gradle override expects standard
+debug alias/password). Keep cloud sync disabled. Explicit build:
+
+    flutter pub get
+    flutter build apk --flavor safe --release --target lib/recovery_main.dart
+
+Check APK package using aapt badging: MUST be com.example.momentum.recovery.
+Verify signature with apksigner. Do not install until package verification and
+explicit approval. Paste reviewed-import.json using a trusted local workflow,
+Validate, then Import. It rejects previously imported IDs, existing journal
+dates or existing recovery archive. Writes only to its own Hive box.
+Recovery entrypoint appears on each launch; Open Momentum shows normal UI.
+Ordinary I/O errors attempt rollback; power loss is not transaction-safe.
+Keep reviewed JSON independently backed up. Productivity may be recomputed
+and is NOT claimed to match old data. Startup dedupe skips imported IDs.
+
+## Tests
+
+    python -m unittest discover -s tools/data_recovery -p "test_*.py"
+    flutter test test/recovery_import_test.dart
+
+Physical-device captures, Flutter compilation, APK signing and actual migration
+are not yet validated. Complete model mapping and automated screen navigation
+require representative sanitized UI samples. Keep private files local.

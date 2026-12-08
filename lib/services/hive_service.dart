@@ -305,7 +305,7 @@ class HiveService {
     final recurringIndex = <String, int>{};
 
     for (final task in tasks) {
-      if (!task.repeatTask) {
+      if (!task.repeatTask || task.id.startsWith('recovery:')) {
         result.add(task);
         continue;
       }
