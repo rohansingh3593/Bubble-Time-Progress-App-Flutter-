@@ -1450,7 +1450,8 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
       selectedBorder: style.accent,
       chipBackground: chipBackground,
       chipText: readableTextOn(chipBackground, style),
-      shadow: style.primary.withAlpha((255.0 * (style.dark ? 0.36 : 0.24)).round()),
+      shadow:
+          style.primary.withAlpha((255.0 * (style.dark ? 0.36 : 0.24)).round()),
       chartColors: [
         style.primary,
         style.secondary,

@@ -111,7 +111,9 @@ class _MonthViewState extends State<MonthView> {
         hasTaskLinkedInstructions(widget.hiveService, task)) {
       final action = await showRoutineOccurrenceDialog(
           context: context, task: task, hiveService: widget.hiveService);
-      if (!mounted || action == null || action == RoutineOccurrenceAction.close) {
+      if (!mounted ||
+          action == null ||
+          action == RoutineOccurrenceAction.close) {
         return;
       }
 

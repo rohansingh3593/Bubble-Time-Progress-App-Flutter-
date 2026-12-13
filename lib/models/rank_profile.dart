@@ -47,7 +47,8 @@ class RankProfile {
 
   int get points => xp;
 
-  double get levelProgress => pointsForNextLevel == 0 ? 1 : currentLevelPoints / pointsForNextLevel;
+  double get levelProgress =>
+      pointsForNextLevel == 0 ? 1 : currentLevelPoints / pointsForNextLevel;
   double get nextRankProgress {
     if (nextRank == null) return 1;
     final currentThreshold = currentRank.minimumLevel;
@@ -74,13 +75,20 @@ class RankProfile {
 
     for (final entry in allTasksByDate.entries) {
       final date = DateTime(entry.key.year, entry.key.month, entry.key.day);
-      final tasks = entry.value.where((task) => task.status != 'Cancelled').toList();
+      final tasks =
+          entry.value.where((task) => task.status != 'Cancelled').toList();
       if (tasks.isEmpty) continue;
 
       final completed = tasks.where(_isCompleted).toList();
       totalTasks += tasks.length;
       completedTasks += completed.length;
-      importantCompleted += completed.where((task) => task.important || task.priority == 'High' || task.priority == 'Very High' || task.priority == 'Urgent (Now)').length;
+      importantCompleted += completed
+          .where((task) =>
+              task.important ||
+              task.priority == 'High' ||
+              task.priority == 'Very High' ||
+              task.priority == 'Urgent (Now)')
+          .length;
       recurringCompleted += completed.where((task) => task.repeatTask).length;
 
       final goalComplete = completed.length == tasks.length;
@@ -101,19 +109,30 @@ class RankProfile {
       );
     }
 
-    final activeDays = dayActivity.values.where((activity) => activity.completed > 0 || activity.goalComplete).length;
+    final activeDays = dayActivity.values
+        .where((activity) => activity.completed > 0 || activity.goalComplete)
+        .length;
     final activeStreak = _calculateActiveStreak(today, dayActivity);
     final longestStreak = _calculateLongestStreak(dayActivity);
     final journalCount = journalEntries.length;
-    final reflectiveDays = journalEntries.where((entry) => entry.hasReflection).length;
+    final reflectiveDays =
+        journalEntries.where((entry) => entry.hasReflection).length;
     final completionRate = totalTasks == 0 ? 0.0 : completedTasks / totalTasks;
     final consistencyScore = activeDays * 4 + completedGoalDays * 8;
     final streakScore = activeStreak * 14 + longestStreak * 6;
-    final taskScore = completedTasks * 10 + importantCompleted * 8 + recurringCompleted * 6;
+    final taskScore =
+        completedTasks * 10 + importantCompleted * 8 + recurringCompleted * 6;
     final journalScore = journalCount * 8 + reflectiveDays * 4;
-    final productivityScore = lifetimeStats == null ? (completionRate * 100).round() : lifetimeStats.averageDailyScore.round();
+    final productivityScore = lifetimeStats == null
+        ? (completionRate * 100).round()
+        : lifetimeStats.averageDailyScore.round();
     final lifetimePoints = lifetimeStats?.xp ?? 0;
-    final xp = taskScore + consistencyScore + streakScore + journalScore + productivityScore + lifetimePoints;
+    final xp = taskScore +
+        consistencyScore +
+        streakScore +
+        journalScore +
+        productivityScore +
+        lifetimePoints;
     final level = math.max(1, (xp ~/ 120) + 1);
     final currentRank = RankTier.forLevel(level);
     final nextRank = RankTier.nextAfter(currentRank);
@@ -140,9 +159,11 @@ class RankProfile {
     );
   }
 
-  static bool _isCompleted(Task task) => task.done || task.status == 'Completed';
+  static bool _isCompleted(Task task) =>
+      task.done || task.status == 'Completed';
 
-  static int _calculateActiveStreak(DateTime today, Map<DateTime, _RankDayActivity> activityByDate) {
+  static int _calculateActiveStreak(
+      DateTime today, Map<DateTime, _RankDayActivity> activityByDate) {
     var cursor = today;
     var streak = 0;
 
@@ -158,7 +179,8 @@ class RankProfile {
     return streak;
   }
 
-  static int _calculateLongestStreak(Map<DateTime, _RankDayActivity> activityByDate) {
+  static int _calculateLongestStreak(
+      Map<DateTime, _RankDayActivity> activityByDate) {
     if (activityByDate.isEmpty) return 0;
     final dates = activityByDate.keys.toList()..sort();
     var cursor = dates.first;
@@ -194,15 +216,48 @@ class RankTier {
   });
 
   static const tiers = [
-    RankTier(name: 'Getting started', emoji: '⚪', minimumLevel: 1, colorValue: 0xFF78909C),
-    RankTier(name: 'Building momentum', emoji: '🌫️', minimumLevel: 3, colorValue: 0xFF90A4AE),
-    RankTier(name: 'Finding a rhythm', emoji: '🧱', minimumLevel: 5, colorValue: 0xFF8D6E63),
-    RankTier(name: 'Writer', emoji: '📝', minimumLevel: 8, colorValue: 0xFF42A5F5),
-    RankTier(name: 'Reflector', emoji: '🪞', minimumLevel: 11, colorValue: 0xFF5C6BC0),
-    RankTier(name: 'Explorer', emoji: '🔵', minimumLevel: 14, colorValue: 0xFF1E88E5),
-    RankTier(name: 'Clearhead', emoji: '💎', minimumLevel: 18, colorValue: 0xFF26A69A),
-    RankTier(name: 'Deepened', emoji: '🔥', minimumLevel: 23, colorValue: 0xFFFF8F00),
-    RankTier(name: 'Selfmaster', emoji: '👑', minimumLevel: 30, colorValue: 0xFF7E57C2),
+    RankTier(
+        name: 'Getting started',
+        emoji: '⚪',
+        minimumLevel: 1,
+        colorValue: 0xFF78909C),
+    RankTier(
+        name: 'Building momentum',
+        emoji: '🌫️',
+        minimumLevel: 3,
+        colorValue: 0xFF90A4AE),
+    RankTier(
+        name: 'Finding a rhythm',
+        emoji: '🧱',
+        minimumLevel: 5,
+        colorValue: 0xFF8D6E63),
+    RankTier(
+        name: 'Writer', emoji: '📝', minimumLevel: 8, colorValue: 0xFF42A5F5),
+    RankTier(
+        name: 'Reflector',
+        emoji: '🪞',
+        minimumLevel: 11,
+        colorValue: 0xFF5C6BC0),
+    RankTier(
+        name: 'Explorer',
+        emoji: '🔵',
+        minimumLevel: 14,
+        colorValue: 0xFF1E88E5),
+    RankTier(
+        name: 'Clearhead',
+        emoji: '💎',
+        minimumLevel: 18,
+        colorValue: 0xFF26A69A),
+    RankTier(
+        name: 'Deepened',
+        emoji: '🔥',
+        minimumLevel: 23,
+        colorValue: 0xFFFF8F00),
+    RankTier(
+        name: 'Selfmaster',
+        emoji: '👑',
+        minimumLevel: 30,
+        colorValue: 0xFF7E57C2),
   ];
 
   static RankTier forLevel(int level) {

@@ -736,5 +736,4 @@ class _LogEarnViewState extends State<LogEarnView> {
     ];
     return '${_sameDay(_day, DateTime.now()) ? 'Today, ' : ''}${_day.day} ${months[_day.month - 1]} ${_day.year}';
   }
-
 }

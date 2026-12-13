@@ -364,17 +364,22 @@ class HiveService {
       final migrated = <Task>[];
       for (final task in records) {
         var id = task.id;
-        while (!taskIds.add(id)) { id = newEntityId(); }
+        while (!taskIds.add(id)) {
+          id = newEntityId();
+        }
         final steps = <TaskStep>[];
         for (final step in taskSteps(task)) {
           var stepId = step.id;
-          while (!stepIds.add(stepId)) { stepId = newEntityId(); }
+          while (!stepIds.add(stepId)) {
+            stepId = newEntityId();
+          }
           steps.add(step.copyWith(id: stepId));
         }
         migrated.add(task.copyWith(
           id: id,
           steps: steps,
-          legacyCloudId: task.legacyCloudId ?? ApiClient.legacyTaskCloudId(task),
+          legacyCloudId:
+              task.legacyCloudId ?? ApiClient.legacyTaskCloudId(task),
         ));
       }
       await _box.put(key, migrated);
@@ -520,8 +525,7 @@ class HiveService {
   String _recurringSeriesKey(Task task) =>
       '${task.task.trim().toLowerCase()}|${task.category.trim().toLowerCase()}|${_normalizedRepeatFrequency(task.repeatFrequency)}';
 
-  String _nonRoutineTaskKey(Task task) =>
-      task.id;
+  String _nonRoutineTaskKey(Task task) => task.id;
 
   bool _recurrenceAppliesOn(Task task, DateTime start, DateTime day) {
     if (day.isBefore(start)) return false;
@@ -584,7 +588,9 @@ class HiveService {
       dueDate: dueDate,
     ));
     if (!source.repeatTask && !_isSameDate(sourceDay, day)) {
-      if (!await updateTaskByReference(source, updated)) throw StateError('Task no longer exists');
+      if (!await updateTaskByReference(source, updated)) {
+        throw StateError('Task no longer exists');
+      }
       return;
     }
     if (index >= 0) {
@@ -821,13 +827,18 @@ class HiveService {
 
   Map<String, dynamic>? getJournalDraft(DateTime date) {
     final stored = _box.get('__draft_journal_${_formatKey(date)}');
-    return stored == null || stored.isEmpty ? null : Map<String, dynamic>.from(stored.first as Map);
+    return stored == null || stored.isEmpty
+        ? null
+        : Map<String, dynamic>.from(stored.first as Map);
   }
 
   Future<void> saveJournalDraft(DateTime date, String text, String mood) =>
-      _box.put('__draft_journal_${_formatKey(date)}', [{'text': text, 'mood': mood}]);
+      _box.put('__draft_journal_${_formatKey(date)}', [
+        {'text': text, 'mood': mood}
+      ]);
 
-  Future<void> clearJournalDraft(DateTime date) => _box.delete('__draft_journal_${_formatKey(date)}');
+  Future<void> clearJournalDraft(DateTime date) =>
+      _box.delete('__draft_journal_${_formatKey(date)}');
 
   int getStartScreen() {
     final value = _box.get('__start_screen__');
@@ -835,7 +846,8 @@ class HiveService {
     return index is int && index >= 0 && index < 4 ? index : 0;
   }
 
-  Future<void> setStartScreen(int index) => _box.put('__start_screen__', [index.clamp(0, 3)]);
+  Future<void> setStartScreen(int index) =>
+      _box.put('__start_screen__', [index.clamp(0, 3)]);
 
   JournalEntry? getJournalEntryForDate(DateTime date) {
     final raw = _box.get(_journalKey(date));
@@ -912,7 +924,12 @@ class HiveService {
   }
 
   DashboardThemeType getDashboardTheme() {
-    if (getFollowSystemTheme()) return WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark ? DashboardThemeType.dark : DashboardThemeType.calm;
+    if (getFollowSystemTheme()) {
+      return WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+              Brightness.dark
+          ? DashboardThemeType.dark
+          : DashboardThemeType.calm;
+    }
     final stored = _box.get(_dashboardThemeKey);
     final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardThemeTypeFromStorage(
@@ -1064,7 +1081,8 @@ class HiveService {
     final key = _formatKey(date);
     final tasks = _storedTasksForDate(date);
     final normalizedTask = _withNormalizedTaskName(task);
-    final index = tasks.indexWhere((existing) => existing.id == normalizedTask.id);
+    final index =
+        tasks.indexWhere((existing) => existing.id == normalizedTask.id);
     if (index >= 0) {
       tasks[index] = normalizedTask;
     } else {
@@ -1086,7 +1104,8 @@ class HiveService {
     final key = _formatKey(date);
     final tasks = _storedTasksForDate(date);
     // The caller's list position can become stale while an editor is open.
-    final targetIndex = tasks.indexWhere((item) => item.id == normalizedTask.id);
+    final targetIndex =
+        tasks.indexWhere((item) => item.id == normalizedTask.id);
     if (targetIndex < 0) return;
 
     tasks[targetIndex] = normalizedTask;
@@ -1153,7 +1172,8 @@ class HiveService {
     );
 
     if (existingIndex >= 0) {
-      nextOccurrence = _withOccurrenceIdentity(nextOccurrence, nextDateTasks[existingIndex]);
+      nextOccurrence =
+          _withOccurrenceIdentity(nextOccurrence, nextDateTasks[existingIndex]);
       nextDateTasks[existingIndex] = nextOccurrence;
     } else {
       nextDateTasks.add(nextOccurrence);
@@ -1276,12 +1296,14 @@ class HiveService {
         if (identical(candidate, original) ||
             _matchesTaskIdentity(candidate, original)) {
           if (_formatKey(normalizedUpdated.dueDate) != key) {
-            final moved = normalizedUpdated.copyWith(id: candidate.id, legacyCloudId: candidate.legacyCloudId);
+            final moved = normalizedUpdated.copyWith(
+                id: candidate.id, legacyCloudId: candidate.legacyCloudId);
             await _moveTaskWithRecovery(key, moved);
             _syncCloudUpsert(moved);
             return true;
           }
-          tasks[i] = normalizedUpdated.copyWith(id: candidate.id, legacyCloudId: candidate.legacyCloudId);
+          tasks[i] = normalizedUpdated.copyWith(
+              id: candidate.id, legacyCloudId: candidate.legacyCloudId);
           await _putTasksForKey(key, tasks);
           final changedDate = DateTime.parse(key);
           await recalculateProductivitySnapshotForDate(changedDate);
@@ -1299,7 +1321,8 @@ class HiveService {
   Future<void> _moveTaskWithRecovery(String sourceKey, Task updated) {
     final operation = _taskMoveQueue.then((_) async {
       await _recoverPendingTaskMove();
-      await _box.put(_pendingTaskMoveKey, [sourceKey, _formatKey(updated.dueDate), updated]);
+      await _box.put(_pendingTaskMoveKey,
+          [sourceKey, _formatKey(updated.dueDate), updated]);
       await _box.flush();
       await _recoverPendingTaskMove();
     });
@@ -1315,12 +1338,18 @@ class HiveService {
     final updated = intent[2] as Task;
     final destination = (_box.get(targetKey) ?? []).cast<Task>().toList();
     final index = destination.indexWhere((task) => task.id == updated.id);
-    if (index < 0) { destination.add(updated); } else { destination[index] = updated; }
+    if (index < 0) {
+      destination.add(updated);
+    } else {
+      destination[index] = updated;
+    }
     await _box.put(targetKey, destination);
     await _box.flush();
     if (sourceKey != targetKey) {
-      final source = (_box.get(sourceKey) ?? []).cast<Task>()
-          .where((task) => task.id != updated.id).toList();
+      final source = (_box.get(sourceKey) ?? [])
+          .cast<Task>()
+          .where((task) => task.id != updated.id)
+          .toList();
       await _box.put(sourceKey, source);
     }
     await _box.flush();
@@ -1374,7 +1403,8 @@ class HiveService {
       for (int i = 0; i < tasks.length; i++) {
         final candidate = tasks[i];
         if (_isSameRecurringSeriesIdentity(candidate, original)) {
-          tasks[i] = _withOccurrenceIdentity(normalizedUpdated, candidate).copyWith(
+          tasks[i] =
+              _withOccurrenceIdentity(normalizedUpdated, candidate).copyWith(
             dueDate: candidate.dueDate,
             done: candidate.done,
             status: candidate.status,
@@ -1831,7 +1861,9 @@ class HiveService {
     DateTime? date,
   }) async {
     final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
-    if (cleanAmount <= 0) throw ArgumentError('Enter an amount greater than zero.');
+    if (cleanAmount <= 0) {
+      throw ArgumentError('Enter an amount greater than zero.');
+    }
     final summary = getRewardMoneySummary();
     if (cleanAmount > summary.availableRupees) {
       throw ArgumentError('Not enough reward balance available.');
@@ -1856,7 +1888,9 @@ class HiveService {
     String note = '',
   }) async {
     final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
-    if (cleanAmount <= 0) throw ArgumentError('Enter an amount greater than zero.');
+    if (cleanAmount <= 0) {
+      throw ArgumentError('Enter an amount greater than zero.');
+    }
     final summary = getRewardMoneySummary();
     if (cleanAmount > summary.availableRupees) {
       throw ArgumentError('Not enough reward balance available.');
@@ -1939,9 +1973,8 @@ class HiveService {
     final pointEvents = <ProductivityPointEvent>[];
 
     for (final task in tasks) {
-      final phases = task.repeatTask
-          ? const <TaskPhaseInfo>[]
-          : taskSteps(task);
+      final phases =
+          task.repeatTask ? const <TaskPhaseInfo>[] : taskSteps(task);
       if (phases.isNotEmpty) {
         final completedPhases =
             phases.where((phase) => phase.isCompleted).toList();
@@ -2354,8 +2387,7 @@ class HiveService {
         lines.add('😞 ${task.task} missed today');
       }
 
-      for (final phase in taskSteps(task)
-          .where((phase) => phase.isCompleted)) {
+      for (final phase in taskSteps(task).where((phase) => phase.isCompleted)) {
         lines.add(
             '🧩 ${task.task} phase completed: ${phase.name} • +${phase.minutes} min');
       }

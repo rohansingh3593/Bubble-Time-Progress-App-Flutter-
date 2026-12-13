@@ -106,3 +106,23 @@ key.properties
 /android/app/debug/
 /android/app/profile/
 /android/app/release/
+
+
+# Android signing credentials
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.keystore.backup*
+**/key.properties
+**/signing.properties
+**/keystore.base64
+
+# Local credentials
+.env
+.env.*
+!.env.example
+
+# Private application data
+*.hive
+*.hive.lock

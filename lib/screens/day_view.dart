@@ -99,7 +99,9 @@ class _DayViewState extends State<DayView> {
         hasTaskLinkedInstructions(widget.hiveService, task)) {
       final action = await showRoutineOccurrenceDialog(
           context: context, task: task, hiveService: widget.hiveService);
-      if (!mounted || action == null || action == RoutineOccurrenceAction.close) {
+      if (!mounted ||
+          action == null ||
+          action == RoutineOccurrenceAction.close) {
         return;
       }
 
@@ -851,19 +853,25 @@ class _DayViewState extends State<DayView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                  child: Text('Day schedule',
-                      style: TextStyle(
-                          color: theme.textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600))),
-              Text(
-                  '${_currentDay.month}/${_currentDay.day}/${_currentDay.year}',
-                  style: TextStyle(
-                      color: theme.textMuted, fontWeight: FontWeight.w700)),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text('Day schedule',
+                    style: TextStyle(
+                        color: theme.textPrimary,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600)),
+                Text(
+                    '${_currentDay.month}/${_currentDay.day}/${_currentDay.year}',
+                    style: TextStyle(
+                        color: theme.textMuted, fontWeight: FontWeight.w700)),
+              ],
+            ),
           ),
           const SizedBox(height: 6),
           Text('$completionRate% Complete',

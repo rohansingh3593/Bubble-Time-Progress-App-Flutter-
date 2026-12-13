@@ -21,12 +21,17 @@ class UserProfile {
     required this.photoHistory,
   });
 
-  String get displayName => fullName.trim().isNotEmpty ? fullName.trim() : 'Productivity Hero';
+  String get displayName =>
+      fullName.trim().isNotEmpty ? fullName.trim() : 'Productivity Hero';
   String get initials {
-    final parts = displayName.split(RegExp(r'\s+')).where((part) => part.isNotEmpty).toList();
+    final parts = displayName
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .toList();
     if (parts.isEmpty) return 'U';
     if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return '${parts.first.substring(0, 1)}${parts.last.substring(0, 1)}'.toUpperCase();
+    return '${parts.first.substring(0, 1)}${parts.last.substring(0, 1)}'
+        .toUpperCase();
   }
 
   bool get hasPhoto => profilePhotoPath.trim().isNotEmpty;
@@ -69,7 +74,8 @@ class UserProfile {
     ];
   }
 
-  factory UserProfile.fromStorageList(List<dynamic> values, {String fallbackName = 'Productivity Hero'}) {
+  factory UserProfile.fromStorageList(List<dynamic> values,
+      {String fallbackName = 'Productivity Hero'}) {
     return UserProfile(
       fullName: _readString(values, 0, fallbackName),
       nickname: _readString(values, 1, ''),
@@ -79,7 +85,12 @@ class UserProfile {
       favoriteTheme: _readString(values, 5, 'Calm'),
       avatarBorderStyle: _readString(values, 6, 'Silver'),
       profilePhotoPath: _readString(values, 7, ''),
-      photoHistory: values.length > 8 && values[8] is List ? (values[8] as List).map((item) => '$item').where((item) => item.trim().isNotEmpty).toList() : const <String>[],
+      photoHistory: values.length > 8 && values[8] is List
+          ? (values[8] as List)
+              .map((item) => '$item')
+              .where((item) => item.trim().isNotEmpty)
+              .toList()
+          : const <String>[],
     );
   }
 

@@ -128,8 +128,7 @@ class _RewardMoneyHistoryViewState extends State<RewardMoneyHistoryView> {
           selected: selected,
           label: Text(filter),
           onSelected: (_) => setState(() => _filter = filter),
-          selectedColor:
-              Theme.of(context).colorScheme.primary.withAlpha(46),
+          selectedColor: Theme.of(context).colorScheme.primary.withAlpha(46),
           labelStyle: TextStyle(
               fontWeight: FontWeight.w600,
               color: selected

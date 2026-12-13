@@ -23,7 +23,8 @@ class StreakView extends StatelessWidget {
   final HiveService hiveService;
   final VoidCallback? onGoToDashboard;
 
-  const StreakView({super.key, required this.hiveService, this.onGoToDashboard});
+  const StreakView(
+      {super.key, required this.hiveService, this.onGoToDashboard});
 
   @override
   Widget build(BuildContext context) {
@@ -130,7 +131,8 @@ class _InstructionStreakPanel extends StatelessWidget {
   final HiveService hiveService;
   final DateTime today;
 
-  const _InstructionStreakPanel({required this.hiveService, required this.today});
+  const _InstructionStreakPanel(
+      {required this.hiveService, required this.today});
 
   @override
   Widget build(BuildContext context) {
@@ -692,8 +694,7 @@ class _HeroStreakCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    Text(
-                        'Rank ${profile.currentRank.name}',
+                    Text('Rank ${profile.currentRank.name}',
                         style: TextStyle(
                             color: contentColor, fontWeight: FontWeight.w700)),
                     Text(
@@ -763,8 +764,7 @@ class _HeroStreakCard extends StatelessWidget {
               Container(
                 padding: EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                    color: contentColor.withAlpha(51),
-                    shape: BoxShape.circle),
+                    color: contentColor.withAlpha(51), shape: BoxShape.circle),
                 child: Icon(Icons.local_fire_department,
                     color: contentColor, size: 32),
               ),
@@ -1777,7 +1777,8 @@ class _StreakBoardDateHeader extends StatelessWidget {
           padding: EdgeInsets.symmetric(vertical: layout.cellSpacing),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(layout.radius),
-            border: isToday ? Border.all(color: scheme.primary, width: 2) : null,
+            border:
+                isToday ? Border.all(color: scheme.primary, width: 2) : null,
           ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
@@ -1920,7 +1921,8 @@ class _StreakBoardActivityRow extends StatelessWidget {
                   width: isToday ? 2 : 1,
                 ),
               ),
-              child: Text(mood, style: TextStyle(fontSize: layout.iconSize + 2)),
+              child:
+                  Text(mood, style: TextStyle(fontSize: layout.iconSize + 2)),
             ),
           );
         }).toList(),
@@ -2140,8 +2142,7 @@ class _HabitCard extends StatelessWidget {
                   Container(
                     padding: EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: _statusColor(todayStatus, taskColor)
-                          .withAlpha(36),
+                      color: _statusColor(todayStatus, taskColor).withAlpha(36),
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: Icon(Icons.repeat, color: taskColor),
@@ -2357,7 +2358,9 @@ class _HabitActivityGrid extends StatelessWidget {
                   color: blockColor,
                   borderRadius: BorderRadius.circular(4),
                   border: isToday
-                      ? Border.all(color: Theme.of(context).colorScheme.primary, width: 2)
+                      ? Border.all(
+                          color: Theme.of(context).colorScheme.primary,
+                          width: 2)
                       : null,
                 ),
               ),
@@ -2441,8 +2444,7 @@ class _StatusBadge extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 9, vertical: 7),
       decoration: BoxDecoration(
-          color: color.withAlpha(36),
-          borderRadius: BorderRadius.circular(99)),
+          color: color.withAlpha(36), borderRadius: BorderRadius.circular(99)),
       child: Text(
         _statusLabel(status),
         style: TextStyle(
@@ -3655,7 +3657,9 @@ class _CalendarDayColors {
     return _CalendarDayColors(
       background: isNeutral ? color.withAlpha(20) : color.withAlpha(46),
       foreground: isNeutral ? color.withAlpha(184) : color,
-      border: isToday ? taskColor : color.withAlpha((255.0 * (isNeutral ? 0.12 : 0.30)).round()),
+      border: isToday
+          ? taskColor
+          : color.withAlpha((255.0 * (isNeutral ? 0.12 : 0.30)).round()),
     );
   }
 
@@ -4347,7 +4351,8 @@ class _InsightRow extends StatelessWidget {
   final String title;
   final String value;
 
-  const _InsightRow({required this.icon, required this.title, required this.value});
+  const _InsightRow(
+      {required this.icon, required this.title, required this.value});
 
   @override
   Widget build(BuildContext context) {

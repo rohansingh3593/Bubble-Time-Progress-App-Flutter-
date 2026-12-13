@@ -1337,7 +1337,9 @@ class _DashboardViewState extends State<DashboardView>
         hasTaskLinkedInstructions(widget.hiveService, task)) {
       final action = await showRoutineOccurrenceDialog(
           context: context, task: task, hiveService: widget.hiveService);
-      if (!mounted || action == null || action == RoutineOccurrenceAction.close) {
+      if (!mounted ||
+          action == null ||
+          action == RoutineOccurrenceAction.close) {
         return;
       }
 
@@ -1498,7 +1500,8 @@ class _DashboardViewState extends State<DashboardView>
     if (nowMinutes >= entry.startMinutes && nowMinutes < entry.endMinutes) {
       return _TodayScheduleState.active;
     }
-    if (nowMinutes >= entry.endMinutes || row.group == _TodayTaskGroup.overdue) {
+    if (nowMinutes >= entry.endMinutes ||
+        row.group == _TodayTaskGroup.overdue) {
       return _TodayScheduleState.overdue;
     }
     if (nowMinutes < entry.startMinutes) return _TodayScheduleState.upcoming;
@@ -2403,8 +2406,8 @@ class _DashboardViewState extends State<DashboardView>
                           borderRadius: BorderRadius.circular(24),
                           boxShadow: [
                             BoxShadow(
-                              color: style.primary
-                                  .withAlpha((255.0 * (style.dark ? 0.45 : 0.25)).round()),
+                              color: style.primary.withAlpha(
+                                  (255.0 * (style.dark ? 0.45 : 0.25)).round()),
                               blurRadius: glow,
                               spreadRadius: 1,
                               offset: const Offset(0, 8),
@@ -2684,8 +2687,7 @@ class _DashboardViewState extends State<DashboardView>
                     decoration: BoxDecoration(
                         color: style.surface,
                         borderRadius: BorderRadius.circular(16),
-                        border:
-                            Border.all(color: style.primary.withAlpha(64))),
+                        border: Border.all(color: style.primary.withAlpha(64))),
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -2981,7 +2983,8 @@ class _DashboardViewState extends State<DashboardView>
         border: Border.all(color: color.withAlpha(56)),
         boxShadow: [
           BoxShadow(
-              color: color.withAlpha((255.0 * (style.dark ? 0.16 : 0.08)).round()),
+              color:
+                  color.withAlpha((255.0 * (style.dark ? 0.16 : 0.08)).round()),
               blurRadius: 18,
               offset: const Offset(0, 8))
         ],
@@ -3444,7 +3447,8 @@ class _DashboardViewState extends State<DashboardView>
           borderRadius: BorderRadius.circular(18),
           boxShadow: [
             BoxShadow(
-                color: style.primary.withAlpha((255.0 * (style.dark ? 0.16 : 0.08)).round()),
+                color: style.primary
+                    .withAlpha((255.0 * (style.dark ? 0.16 : 0.08)).round()),
                 blurRadius: style.animated ? 14 : 7,
                 offset: const Offset(0, 3))
           ],
@@ -3508,7 +3512,8 @@ class _DashboardViewState extends State<DashboardView>
           borderRadius: BorderRadius.circular(18),
           boxShadow: [
             BoxShadow(
-                color: style.primary.withAlpha((255.0 * (style.dark ? 0.14 : 0.08)).round()),
+                color: style.primary
+                    .withAlpha((255.0 * (style.dark ? 0.14 : 0.08)).round()),
                 blurRadius: style.animated ? 14 : 7,
                 offset: const Offset(0, 3))
           ],
@@ -3634,8 +3639,8 @@ class _DashboardViewState extends State<DashboardView>
                       child: ChoiceChip(
                         selected: selected,
                         label: Text(tab),
-                        selectedColor:
-                            style.primary.withAlpha((255.0 * (style.dark ? 0.34 : 0.18)).round()),
+                        selectedColor: style.primary.withAlpha(
+                            (255.0 * (style.dark ? 0.34 : 0.18)).round()),
                         backgroundColor: style.elevatedSurface,
                         side: BorderSide(
                             color: selected
@@ -3697,7 +3702,8 @@ class _DashboardViewState extends State<DashboardView>
         width: 150,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.72 : 0.56)).round()),
+          color: style.elevatedSurface
+              .withAlpha((255.0 * (style.dark ? 0.72 : 0.56)).round()),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: style.primary.withAlpha(41)),
         ),
@@ -3767,8 +3773,8 @@ class _DashboardViewState extends State<DashboardView>
                     value: value,
                     strokeWidth: 24,
                     color: style.primary,
-                    backgroundColor:
-                        style.primary.withAlpha((255.0 * (style.dark ? 0.16 : 0.10)).round()),
+                    backgroundColor: style.primary.withAlpha(
+                        (255.0 * (style.dark ? 0.16 : 0.10)).round()),
                   ),
                 ),
                 Column(
@@ -3914,8 +3920,8 @@ class _DashboardViewState extends State<DashboardView>
                         borderRadius: BorderRadius.circular(10),
                         boxShadow: [
                           BoxShadow(
-                              color: style.primary
-                                  .withAlpha((255.0 * (style.dark ? 0.26 : 0.12)).round()),
+                              color: style.primary.withAlpha(
+                                  (255.0 * (style.dark ? 0.26 : 0.12)).round()),
                               blurRadius: 12)
                         ],
                       ),
@@ -3955,7 +3961,8 @@ class _DashboardViewState extends State<DashboardView>
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
-            color: style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.72 : 0.54)).round()),
+            color: style.elevatedSurface
+                .withAlpha((255.0 * (style.dark ? 0.72 : 0.54)).round()),
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: style.primary.withAlpha(36)),
           ),
@@ -4222,12 +4229,14 @@ class _DashboardViewState extends State<DashboardView>
               color: baseColor.withAlpha((255.0 * (opacity)).round()),
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                  color: baseColor.withAlpha((255.0 * (active ? pulse : 0.38)).round()),
+                  color: baseColor
+                      .withAlpha((255.0 * (active ? pulse : 0.38)).round()),
                   width: active ? 2 : 1),
               boxShadow: active
                   ? [
                       BoxShadow(
-                          color: theme.accent.withAlpha((255.0 * (pulse)).round()),
+                          color:
+                              theme.accent.withAlpha((255.0 * (pulse)).round()),
                           blurRadius: 20,
                           spreadRadius: 1)
                     ]
@@ -4369,8 +4378,9 @@ class _DashboardViewState extends State<DashboardView>
                                     completedColor: completedColor,
                                     pendingColor: pendingColor,
                                     overdueColor: overdueColor,
-                                    backgroundColor: style.primary
-                                        .withAlpha((255.0 * (style.dark ? 0.14 : 0.08)).round()),
+                                    backgroundColor: style.primary.withAlpha(
+                                        (255.0 * (style.dark ? 0.14 : 0.08))
+                                            .round()),
                                   ),
                                 ),
                                 Column(
@@ -4410,8 +4420,9 @@ class _DashboardViewState extends State<DashboardView>
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 12, vertical: 9),
                                 decoration: BoxDecoration(
-                                  color: badge.color
-                                      .withAlpha((255.0 * (style.dark ? 0.20 : 0.12)).round()),
+                                  color: badge.color.withAlpha(
+                                      (255.0 * (style.dark ? 0.20 : 0.12))
+                                          .round()),
                                   borderRadius: BorderRadius.circular(999),
                                   border: Border.all(
                                       color: badge.color.withAlpha(102)),
@@ -4519,7 +4530,8 @@ class _DashboardViewState extends State<DashboardView>
         width: 150,
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.72 : 0.52)).round()),
+          color: style.elevatedSurface
+              .withAlpha((255.0 * (style.dark ? 0.72 : 0.52)).round()),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: style.primary.withAlpha(41)),
         ),
@@ -4599,7 +4611,8 @@ class _DashboardViewState extends State<DashboardView>
 
     return _panel(
       title: 'INSTRUCTION PRODUCTIVITY',
-      headerColor: style.primary.withAlpha((255.0 * (style.dark ? 0.24 : 0.14)).round()),
+      headerColor:
+          style.primary.withAlpha((255.0 * (style.dark ? 0.24 : 0.14)).round()),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -4778,7 +4791,8 @@ class _DashboardViewState extends State<DashboardView>
         children: [
           Container(
             width: double.infinity,
-            color: style.primary.withAlpha((255.0 * (style.dark ? 0.22 : 0.14)).round()),
+            color: style.primary
+                .withAlpha((255.0 * (style.dark ? 0.22 : 0.14)).round()),
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text('TASK',
                 textAlign: TextAlign.center,
@@ -4897,7 +4911,8 @@ class _DashboardViewState extends State<DashboardView>
           Container(
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-            color: style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.66 : 0.42)).round()),
+            color: style.elevatedSurface
+                .withAlpha((255.0 * (style.dark ? 0.66 : 0.42)).round()),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -4908,8 +4923,8 @@ class _DashboardViewState extends State<DashboardView>
                     child: ChoiceChip(
                       label: Text(filter),
                       selected: isSelected,
-                      selectedColor:
-                          style.primary.withAlpha((255.0 * (style.dark ? 0.34 : 0.20)).round()),
+                      selectedColor: style.primary.withAlpha(
+                          (255.0 * (style.dark ? 0.34 : 0.20)).round()),
                       backgroundColor: style.surface,
                       side: BorderSide(
                           color: isSelected
@@ -4948,8 +4963,8 @@ class _DashboardViewState extends State<DashboardView>
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 6),
-                      color:
-                          style.primary.withAlpha((255.0 * (style.dark ? 0.24 : 0.16)).round()),
+                      color: style.primary.withAlpha(
+                          (255.0 * (style.dark ? 0.24 : 0.16)).round()),
                       child: Text('$activeFilter:',
                           style: TextStyle(
                               color: style.textPrimary,
@@ -4960,8 +4975,8 @@ class _DashboardViewState extends State<DashboardView>
                       child: AnimatedContainer(
                         duration:
                             Duration(milliseconds: style.animated ? 280 : 120),
-                        color: style.elevatedSurface
-                            .withAlpha((255.0 * (style.dark ? 0.72 : 0.55)).round()),
+                        color: style.elevatedSurface.withAlpha(
+                            (255.0 * (style.dark ? 0.72 : 0.55)).round()),
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
@@ -5089,7 +5104,8 @@ class _DashboardViewState extends State<DashboardView>
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
-                color: style.primary.withAlpha((255.0 * (style.dark ? 0.14 : 0.08)).round()),
+                color: style.primary
+                    .withAlpha((255.0 * (style.dark ? 0.14 : 0.08)).round()),
                 blurRadius: style.animated ? 14 : 8,
                 offset: const Offset(0, 4))
           ],
@@ -5101,8 +5117,10 @@ class _DashboardViewState extends State<DashboardView>
               width: double.infinity,
               decoration: BoxDecoration(
                 gradient: LinearGradient(colors: [
-                  style.primary.withAlpha((255.0 * (style.dark ? 0.34 : 0.18)).round()),
-                  style.secondary.withAlpha((255.0 * (style.dark ? 0.24 : 0.12)).round())
+                  style.primary
+                      .withAlpha((255.0 * (style.dark ? 0.34 : 0.18)).round()),
+                  style.secondary
+                      .withAlpha((255.0 * (style.dark ? 0.24 : 0.12)).round())
                 ]),
               ),
               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
@@ -5141,7 +5159,8 @@ class _DashboardViewState extends State<DashboardView>
           end: Alignment.bottomCenter,
           colors: [
             style.surface,
-            style.elevatedSurface.withAlpha((255.0 * (style.dark ? 0.72 : 0.46)).round())
+            style.elevatedSurface
+                .withAlpha((255.0 * (style.dark ? 0.72 : 0.46)).round())
           ],
         ),
       ),

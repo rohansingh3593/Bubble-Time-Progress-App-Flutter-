@@ -6,14 +6,23 @@ import '../models/journal_entry.dart';
 /// Only reviewed tasks and journals are materialized in this first version.
 /// Other sections are archived until their model mappings are verified.
 class RecoveryImportService {
-  static const sections = ['tasks', 'journals', 'rewards', 'productivity', 'instructions', 'settings'];
+  static const sections = [
+    'tasks',
+    'journals',
+    'rewards',
+    'productivity',
+    'instructions',
+    'settings'
+  ];
   static const archiveKey = '__recovery_reviewed_sections_v1__';
   final Box<List> box;
   RecoveryImportService(this.box);
 
   static String requiredText(Map row, String key) {
     final value = row[key];
-    if (value is! String || value.trim().isEmpty) throw FormatException('Invalid $key');
+    if (value is! String || value.trim().isEmpty) {
+      throw FormatException('Invalid $key');
+    }
     return value;
   }
 
@@ -38,7 +47,8 @@ class RecoveryImportService {
   static DateTime dateField(Map row) {
     final raw = requiredText(row, 'date');
     final value = DateTime.tryParse(raw);
-    if (value == null || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(raw) ||
+    if (value == null ||
+        !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(raw) ||
         value.toIso8601String().split('T').first != raw) {
       throw const FormatException('Expected exact YYYY-MM-DD date');
     }
@@ -47,8 +57,10 @@ class RecoveryImportService {
 
   static Map<String, List<Map>> parse(String input) {
     final decoded = jsonDecode(input);
-    if (decoded is! Map || decoded['schema'] != 1 ||
-        decoded['source'] != 'com.example.momentum' || decoded['sections'] is! Map) {
+    if (decoded is! Map ||
+        decoded['schema'] != 1 ||
+        decoded['source'] != 'com.example.momentum' ||
+        decoded['sections'] is! Map) {
       throw const FormatException('Invalid reviewed recovery bundle');
     }
     final source = decoded['sections'] as Map;
@@ -58,12 +70,17 @@ class RecoveryImportService {
       if (rows is! List) throw FormatException('Missing $section');
       final ids = <String>{};
       result[section] = rows.map<Map>((row) {
-        if (row is! Map || row['reviewed'] != true ||
-            row['evidence'] is! List || (row['evidence'] as List).isEmpty ||
-            !(row['evidence'] as List).every((e) => e is String && e.isNotEmpty)) {
+        if (row is! Map ||
+            row['reviewed'] != true ||
+            row['evidence'] is! List ||
+            (row['evidence'] as List).isEmpty ||
+            !(row['evidence'] as List)
+                .every((e) => e is String && e.isNotEmpty)) {
           throw FormatException('Unreviewed $section record');
         }
-        if (!ids.add(requiredText(row, 'id'))) throw FormatException('Duplicate id in $section');
+        if (!ids.add(requiredText(row, 'id'))) {
+          throw FormatException('Duplicate id in $section');
+        }
         return row;
       }).toList();
     }
@@ -84,49 +101,76 @@ class RecoveryImportService {
     for (final row in records['tasks']!) {
       final date = dateField(row);
       final key = date.toIso8601String().split('T').first;
-      final id = 'recovery:' + requiredText(row, 'id');
-      if (existingIds.contains(id)) throw FormatException('Task already imported: $id');
+      final id = 'recovery:${requiredText(row, 'id')}';
+      if (existingIds.contains(id)) {
+        throw FormatException('Task already imported: $id');
+      }
       final task = Task(
-        id: id, task: requiredText(row, 'task'), dueDate: date,
+        id: id,
+        task: requiredText(row, 'task'),
+        dueDate: date,
         description: textField(row, 'description'),
-        category: requiredText(row, 'category'), priority: requiredText(row, 'priority'),
-        status: requiredText(row, 'status'), done: boolField(row, 'done'),
+        category: requiredText(row, 'category'),
+        priority: requiredText(row, 'priority'),
+        status: requiredText(row, 'status'),
+        done: boolField(row, 'done'),
         repeatTask: boolField(row, 'repeatTask'),
-        repeatFrequency: row['repeatFrequency'] == null ? null : textField(row, 'repeatFrequency'),
-        urgent: boolField(row, 'urgent'), important: boolField(row, 'important'),
+        repeatFrequency: row['repeatFrequency'] == null
+            ? null
+            : textField(row, 'repeatFrequency'),
+        urgent: boolField(row, 'urgent'),
+        important: boolField(row, 'important'),
         estimatedMinutes: intField(row, 'estimatedMinutes'),
         routineEnabled: boolField(row, 'routineEnabled'),
-        delegatedTo: row['delegatedTo'] == null ? null : textField(row, 'delegatedTo'),
+        delegatedTo:
+            row['delegatedTo'] == null ? null : textField(row, 'delegatedTo'),
         hourSlot: row['hourSlot'] == null ? null : intField(row, 'hourSlot'),
         colorValue: intField(row, 'colorValue'),
       );
-      if (task.hourSlot != null && task.hourSlot! > 23) throw const FormatException('Invalid hour slot');
-      if (task.repeatTask && (task.repeatFrequency ?? '').isEmpty) throw const FormatException('Missing repeat frequency');
+      if (task.hourSlot != null && task.hourSlot! > 23) {
+        throw const FormatException('Invalid hour slot');
+      }
+      if (task.repeatTask && (task.repeatFrequency ?? '').isEmpty) {
+        throw const FormatException('Missing repeat frequency');
+      }
       writes.putIfAbsent(key, () => List.of(box.get(key) ?? [])).add(task);
     }
     for (final row in records['journals']!) {
       final date = dateField(row);
-      final key = '__journal__' + date.toIso8601String().split('T').first;
-      if (box.containsKey(key) || writes.containsKey(key)) throw FormatException('Journal already exists for $key');
+      final key = '__journal__${date.toIso8601String().split('T').first}';
+      if (box.containsKey(key) || writes.containsKey(key)) {
+        throw FormatException('Journal already exists for $key');
+      }
       final completed = intField(row, 'completedTasks');
       final total = intField(row, 'totalTasks');
-      if (completed > total) throw const FormatException('Invalid journal counts');
+      if (completed > total) {
+        throw const FormatException('Invalid journal counts');
+      }
       writes[key] = JournalEntry(
-        date: date, mood: requiredText(row, 'mood'),
+        date: date,
+        mood: requiredText(row, 'mood'),
         reflection: textField(row, 'reflection'),
-        completedTasks: completed, totalTasks: total,
+        completedTasks: completed,
+        totalTasks: total,
         productivityScore: intField(row, 'productivityScore'),
       ).toStorageList();
     }
-    if (box.containsKey(archiveKey)) throw const FormatException('Bundle already imported; no overwrite allowed');
-    if (records.values.every((rows) => rows.isEmpty)) throw const FormatException('No reviewed records');
+    if (box.containsKey(archiveKey)) {
+      throw const FormatException(
+          'Bundle already imported; no overwrite allowed');
+    }
+    if (records.values.every((rows) => rows.isEmpty)) {
+      throw const FormatException('No reviewed records');
+    }
     writes[archiveKey] = [jsonEncode(records)];
     return writes;
   }
 
   Future<void> importReviewed(String input) async {
     final writes = plan(input);
-    final previous = <String, List?>{for (final key in writes.keys) key: box.get(key)};
+    final previous = <String, List?>{
+      for (final key in writes.keys) key: box.get(key)
+    };
     try {
       await box.putAll(writes);
       await box.flush();

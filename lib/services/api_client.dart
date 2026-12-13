@@ -137,7 +137,8 @@ class ApiClient {
       'hour_slot': task.hourSlot,
       'color_value': task.colorValue,
       'routine_enabled': task.routineEnabled,
-      if (task.steps != null) 'steps': task.steps!.map((step) => step.toMap()).toList(),
+      if (task.steps != null)
+        'steps': task.steps!.map((step) => step.toMap()).toList(),
       'start_time': startTime,
       if (endTime != null) 'end_time': endTime,
     }..removeWhere((_, value) => value == null);
@@ -154,7 +155,8 @@ class ApiClient {
       id: (payload['entity_id'] ?? payload['task_id'])?.toString(),
       legacyCloudId: payload['legacy_cloud_id']?.toString(),
       steps: (payload['steps'] as List?)
-          ?.map((step) => TaskStep.fromMap((step as Map).cast<String, dynamic>()))
+          ?.map(
+              (step) => TaskStep.fromMap((step as Map).cast<String, dynamic>()))
           .toList(),
       task:
           title == null || title.trim().isEmpty ? 'Synced Task' : title.trim(),

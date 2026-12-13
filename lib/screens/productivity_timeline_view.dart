@@ -1895,7 +1895,8 @@ class _TimelineSection extends StatelessWidget {
   final Widget child;
   final Widget? trailing;
 
-  const _TimelineSection({required this.title, required this.child, this.trailing});
+  const _TimelineSection(
+      {required this.title, required this.child, this.trailing});
 
   @override
   Widget build(BuildContext context) {

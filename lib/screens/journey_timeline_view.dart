@@ -339,7 +339,8 @@ class _TaskWrap extends StatelessWidget {
   final List<Task> tasks;
   final IconData icon;
 
-  const _TaskWrap({required this.title, required this.tasks, required this.icon});
+  const _TaskWrap(
+      {required this.title, required this.tasks, required this.icon});
 
   @override
   Widget build(BuildContext context) {
@@ -495,7 +496,8 @@ class _JourneyChip extends StatelessWidget {
   final IconData icon;
   final Color color;
 
-  const _JourneyChip({required this.label, required this.icon, required this.color});
+  const _JourneyChip(
+      {required this.label, required this.icon, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -627,7 +629,8 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
   @override
   Widget build(BuildContext context) {
     final taskOptions = _uniqueTaskOptions(widget.tasks);
-    final accent = Color(_relatedTask?.colorValue ?? AppColors.accent.toARGB32());
+    final accent =
+        Color(_relatedTask?.colorValue ?? AppColors.accent.toARGB32());
 
     return AlertDialog(
       title: Text('Add journey entry'),

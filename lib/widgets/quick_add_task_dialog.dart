@@ -277,9 +277,8 @@ Future<Task?> showTaskFormDialog(
                           alignment: AlignmentDirectional.centerStart,
                           child: TextButton.icon(
                             icon: const Icon(Icons.mic_none_outlined),
-                            label: Text(isEditing
-                                ? 'Update by voice'
-                                : 'Add by voice'),
+                            label: Text(
+                                isEditing ? 'Update by voice' : 'Add by voice'),
                             onPressed: saving
                                 ? null
                                 : () => useVoice(context, setDialogState),
@@ -344,7 +343,8 @@ Future<Task?> showTaskFormDialog(
                                           initialTime:
                                               taskTime ?? TimeOfDay.now());
                                       if (picked != null && context.mounted) {
-                                        setDialogState(() => setTaskTime(picked));
+                                        setDialogState(
+                                            () => setTaskTime(picked));
                                       }
                                     }),
                                 if (taskTime != null)
@@ -768,7 +768,8 @@ Future<Task?> showTaskFormDialog(
                                             const SizedBox(height: 8),
                                             DropdownButtonFormField<int>(
                                               isExpanded: true,
-                                              initialValue: phase.durationMinutes,
+                                              initialValue:
+                                                  phase.durationMinutes,
                                               decoration: InputDecoration(
                                                   labelText: 'Estimated Time',
                                                   border: OutlineInputBorder(
@@ -795,8 +796,9 @@ Future<Task?> showTaskFormDialog(
                                               const SizedBox(height: 8),
                                               DropdownButtonFormField<int>(
                                                 isExpanded: true,
-                                                initialValue: phase.actualMinutes ??
-                                                    phase.durationMinutes,
+                                                initialValue:
+                                                    phase.actualMinutes ??
+                                                        phase.durationMinutes,
                                                 decoration: InputDecoration(
                                                     labelText:
                                                         'Actual Time Taken',
@@ -1681,7 +1683,8 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
                     isExpanded: true,
-                    initialValue: linkedPhase.isEmpty ? '__whole_task__' : linkedPhase,
+                    initialValue:
+                        linkedPhase.isEmpty ? '__whole_task__' : linkedPhase,
                     decoration: const InputDecoration(labelText: 'Attach To'),
                     items: [
                       const DropdownMenuItem(
