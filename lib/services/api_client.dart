@@ -8,18 +8,31 @@ import '../models/task_step.dart';
 class ApiClient {
   ApiClient({
     this.baseUrl = 'https://api.momentum.com',
-    this.userId = 'dev-user',
+    required this.accessToken,
     http.Client? httpClient,
   }) : _httpClient = httpClient ?? http.Client();
 
   final String baseUrl;
-  final String userId;
+  final String accessToken;
   final http.Client _httpClient;
 
   Map<String, String> get _headers => {
         'Content-Type': 'application/json',
-        'X-User-Id': userId,
+        'Authorization': 'Bearer $accessToken',
       };
+
+  Future<String> fetchOwner() async {
+    final response = await _httpClient.get(
+      Uri.parse('$baseUrl/sync/session'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    final owner = (jsonDecode(response.body) as Map)['user_id'];
+    if (owner is! String || owner.trim().isEmpty) {
+      throw const FormatException('The server did not return a sync owner.');
+    }
+    return owner;
+  }
 
   Future<List<Map<String, dynamic>>> fetchTasks() async {
     final response = await _httpClient.get(
@@ -32,6 +45,33 @@ class ApiClient {
         .cast<Map>()
         .map((item) => item.cast<String, dynamic>())
         .toList();
+  }
+
+  /// Legacy servers return a plain list. Only an explicitly complete,
+  /// owner-verified response can be used to reconcile missing cloud tasks.
+  Future<({List<dynamic> records, bool authoritative})> fetchTaskSnapshot(
+      String owner) async {
+    final response = await _httpClient.get(
+      Uri.parse('$baseUrl/tasks')
+          .replace(queryParameters: {'snapshot': 'true'}),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    final decoded = jsonDecode(response.body);
+    if (decoded is List) return (records: decoded, authoritative: false);
+    if (decoded is! Map ||
+        decoded['user_id'] != owner ||
+        decoded['tasks'] is! List) {
+      throw const FormatException(
+          'The task snapshot owner could not be verified.');
+    }
+    return (
+      records: decoded['tasks'] as List,
+      authoritative: response.statusCode == 200 &&
+          decoded['complete'] == true &&
+          decoded['next_cursor'] == null &&
+          decoded['has_more'] != true,
+    );
   }
 
   Future<Map<String, dynamic>> createTask(Task task) async {
@@ -47,9 +87,16 @@ class ApiClient {
   Future<Map<String, dynamic>> updateTask(Task task) async {
     final taskId = taskCloudId(task);
     final response = await _httpClient.put(
-      Uri.parse('$baseUrl/tasks/$taskId'),
+      _taskUri(taskId),
       headers: _headers,
-      body: jsonEncode(taskToPayload(task)..remove('task_id')),
+      body: jsonEncode(taskToPayload(task)
+        ..remove('task_id')
+        ..addAll({
+          'delegated_to': task.delegatedTo,
+          'repeat_frequency': task.repeatFrequency,
+          'hour_slot': task.hourSlot,
+          if (task.estimatedMinutes == 0) 'end_time': null,
+        })),
     );
     _ensureSuccess(response);
     return (jsonDecode(response.body) as Map).cast<String, dynamic>();
@@ -57,7 +104,8 @@ class ApiClient {
 
   Future<void> deleteTask(Task task) async {
     final response = await _httpClient.delete(
-      Uri.parse('$baseUrl/tasks/${taskCloudId(task)}'),
+      _taskUri(taskCloudId(task))
+          .replace(queryParameters: {'entity_id': task.id}),
       headers: _headers,
     );
     _ensureSuccess(response);
@@ -70,7 +118,7 @@ class ApiClient {
     required String endTime,
   }) async {
     final response = await _httpClient.put(
-      Uri.parse('$baseUrl/tasks/$taskId'),
+      _taskUri(taskId),
       headers: _headers,
       body: jsonEncode({
         'title': title,
@@ -85,7 +133,7 @@ class ApiClient {
 
   Future<Map<String, dynamic>> completeTask(String taskId) async {
     final response = await _httpClient.put(
-      Uri.parse('$baseUrl/tasks/$taskId'),
+      _taskUri(taskId),
       headers: _headers,
       body: jsonEncode({
         'status': 'completed',
@@ -99,6 +147,9 @@ class ApiClient {
   void close() {
     _httpClient.close();
   }
+
+  Uri _taskUri(String id) =>
+      Uri.parse('$baseUrl/tasks/${Uri.encodeComponent(id)}');
 
   static String taskCloudId(Task task) => task.legacyCloudId ?? task.id;
 
@@ -124,7 +175,7 @@ class ApiClient {
       'title': task.task,
       'done': task.done,
       'description': task.description,
-      'due_date': task.dueDate.toIso8601String(),
+      'due_date': _dateForPayload(task),
       'priority': task.priority,
       'status': task.status,
       'category': task.category,
@@ -137,45 +188,148 @@ class ApiClient {
       'hour_slot': task.hourSlot,
       'color_value': task.colorValue,
       'routine_enabled': task.routineEnabled,
-      if (task.steps != null) 'steps': task.steps!.map((step) => step.toMap()).toList(),
+      if (task.steps != null)
+        'steps': task.steps!.map((step) => step.toMap()).toList(),
       'start_time': startTime,
       if (endTime != null) 'end_time': endTime,
     }..removeWhere((_, value) => value == null);
   }
 
-  static Task taskFromPayload(Map<String, dynamic> payload) {
-    final dueDateText = payload['due_date']?.toString();
-    final dueDate = dueDateText == null
-        ? DateTime.now()
-        : DateTime.tryParse(dueDateText) ?? DateTime.now();
-    final title = payload['title']?.toString();
+  static String requiredTaskId(Map<String, dynamic> payload) {
+    final id = payload['task_id'];
+    if (id is! String || id.trim().isEmpty) {
+      throw const FormatException('A remote task is missing its task ID.');
+    }
+    return id;
+  }
 
+  static String taskEntityId(Map<String, dynamic> payload) {
+    final entityId = payload['entity_id'] ?? requiredTaskId(payload);
+    if (entityId is! String || entityId.trim().isEmpty) {
+      throw const FormatException('A remote task has an invalid entity ID.');
+    }
+    return entityId;
+  }
+
+  static Task taskFromPayload(Map<String, dynamic> payload, {Task? existing}) {
+    final taskId = requiredTaskId(payload);
+    final entityId = taskEntityId(payload);
+    final localId = existing?.id ?? entityId;
+
+    T field<T>(String key, T fallback) {
+      if (!payload.containsKey(key)) return fallback;
+      final value = payload[key];
+      if (value is T) return value;
+      // Some legacy stores encoded integer metadata as strings.
+      if (0 is T) {
+        final number = value is String
+            ? int.tryParse(value)
+            : value is num && value.isFinite && value == value.toInt()
+                ? value.toInt()
+                : null;
+        if (number != null && number is T) return number as T;
+      }
+      throw FormatException('A remote task has an invalid $key field.');
+    }
+
+    final title = field<String?>('title', null);
+    final duration =
+        field('estimated_minutes', existing?.estimatedMinutes ?? 0);
+    if (title == null || title.trim().isEmpty || duration < 0) {
+      throw const FormatException(
+          'A remote task requires a title and valid duration.');
+    }
     return Task(
-      id: (payload['entity_id'] ?? payload['task_id'])?.toString(),
-      legacyCloudId: payload['legacy_cloud_id']?.toString(),
-      steps: (payload['steps'] as List?)
-          ?.map((step) => TaskStep.fromMap((step as Map).cast<String, dynamic>()))
-          .toList(),
-      task:
-          title == null || title.trim().isEmpty ? 'Synced Task' : title.trim(),
-      done: payload['done'] == true,
-      description: payload['description']?.toString() ?? '',
-      dueDate: dueDate,
-      priority: payload['priority']?.toString() ?? 'Medium',
-      status: payload['status']?.toString() ?? 'Not Started',
-      category: payload['category']?.toString() ?? 'Personal',
-      delegatedTo: payload['delegated_to']?.toString(),
-      repeatTask: payload['repeat_task'] == true,
-      repeatFrequency: payload['repeat_frequency']?.toString(),
-      urgent: payload['urgent'] == true,
-      important: payload['important'] == true,
-      estimatedMinutes: _intFromPayload(payload['estimated_minutes']),
-      hourSlot: payload['hour_slot'] == null
-          ? null
-          : _intFromPayload(payload['hour_slot']),
-      colorValue: _intFromPayload(payload['color_value'], fallback: 0xFF1E88E5),
-      routineEnabled: payload['routine_enabled'] != false,
+      id: localId,
+      legacyCloudId: taskId == localId ? null : taskId,
+      steps: payload.containsKey('steps')
+          ? _decodeSteps(field<List>('steps', const []))
+          : existing?.steps,
+      task: title.trim(),
+      done: field('done', existing?.done ?? false),
+      description: field('description', existing?.description ?? ''),
+      dueDate: _taskDate(payload, existing?.dueDate),
+      priority: field('priority', existing?.priority ?? 'Medium'),
+      status: field('status', existing?.status ?? 'Not Started'),
+      category: field('category', existing?.category ?? 'Personal'),
+      delegatedTo: field('delegated_to', existing?.delegatedTo),
+      repeatTask: field('repeat_task', existing?.repeatTask ?? false),
+      repeatFrequency: field('repeat_frequency', existing?.repeatFrequency),
+      urgent: field('urgent', existing?.urgent ?? false),
+      important: field('important', existing?.important ?? false),
+      estimatedMinutes: duration,
+      hourSlot: field('hour_slot', existing?.hourSlot),
+      colorValue: field('color_value', existing?.colorValue ?? 0xFF1E88E5),
+      routineEnabled:
+          field('routine_enabled', existing?.routineEnabled ?? true),
     );
+  }
+
+  static final _isoTaskDate = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2})(?:[T ]([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$');
+  static final _clock = RegExp(r'^([01]\d|2[0-3]):([0-5]\d)$');
+
+  static DateTime _taskDate(Map<String, dynamic> payload, DateTime? existing) {
+    final raw = payload['due_date'];
+    final startTime = payload['start_time'];
+    final clock = startTime is String ? _clock.firstMatch(startTime) : null;
+    final endTime = payload['end_time'];
+    if (startTime != null && clock == null) {
+      throw const FormatException('A remote task has an invalid start time.');
+    }
+    if (endTime != null && (endTime is! String || !_clock.hasMatch(endTime))) {
+      throw const FormatException('A remote task has an invalid end time.');
+    }
+    if (!payload.containsKey('due_date') && existing != null) {
+      // A matched local task supplies the day for a legacy time-only patch.
+      if (clock == null) return existing;
+      final local = existing.toLocal();
+      return DateTime(local.year, local.month, local.day, int.parse(clock[1]!),
+          int.parse(clock[2]!));
+    }
+
+    final match = raw is String ? _isoTaskDate.firstMatch(raw) : null;
+    if (match == null) {
+      throw const FormatException('A remote task is missing a valid due date.');
+    }
+    final year = int.parse(match[1]!);
+    final month = int.parse(match[2]!);
+    final day = int.parse(match[3]!);
+    final calendarDay = DateTime(year, month, day);
+    if (year == 0 || calendarDay.month != month || calendarDay.day != day) {
+      throw const FormatException(
+          'A remote task has an invalid calendar date.');
+    }
+    if (match[4] == null) {
+      return DateTime(
+          year,
+          month,
+          day,
+          clock == null ? 0 : int.parse(clock[1]!),
+          clock == null ? 0 : int.parse(clock[2]!));
+    }
+    // Offset timestamps describe an instant. Convert to the display time zone
+    // before selecting the task's local calendar bucket.
+    return DateTime.parse(raw as String).toLocal();
+  }
+
+  static List<TaskStep>? _decodeSteps(Object? value) {
+    if (value == null) return null;
+    try {
+      return (value as List).map((step) {
+        final map = (step as Map).cast<String, dynamic>();
+        if ((map['id'] as String?)?.trim().isNotEmpty != true ||
+            (map['name'] as String?)?.trim().isNotEmpty != true) {
+          throw const FormatException(
+              'A remote task step requires an ID and name.');
+        }
+        return TaskStep.fromMap(map);
+      }).toList();
+    } on TypeError {
+      throw const FormatException('A remote task has invalid steps.');
+    } on ArgumentError {
+      throw const FormatException('A remote task has invalid step durations.');
+    }
   }
 
   static String _slug(String value) {
@@ -190,15 +344,21 @@ class ApiClient {
     return '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
   }
 
-  static int _intFromPayload(Object? value, {int fallback = 0}) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    if (value is String) return int.tryParse(value) ?? fallback;
-    return fallback;
+  static String _dateForPayload(Task task) {
+    final date = task.dueDate;
+    final iso = date.toIso8601String();
+    // The app represents tasks without a specific time as local midnight.
+    if (date.isUtc ||
+        (date.hour == 0 && date.minute == 0 && task.hourSlot == null)) {
+      return iso;
+    }
+    final offset = date.timeZoneOffset.inMinutes;
+    final sign = offset < 0 ? '-' : '+';
+    return '$iso$sign${_timeFromMinutes(offset.abs())}';
   }
 
   static String _timeFromMinutes(int minutes) {
-    final normalized = minutes.clamp(0, 24 * 60 - 1).toInt();
+    final normalized = minutes % (24 * 60);
     return '${(normalized ~/ 60).toString().padLeft(2, '0')}:${(normalized % 60).toString().padLeft(2, '0')}';
   }
 
@@ -216,5 +376,5 @@ class ApiException implements Exception {
   final String body;
 
   @override
-  String toString() => 'ApiException($statusCode): $body';
+  String toString() => 'ApiException($statusCode)';
 }

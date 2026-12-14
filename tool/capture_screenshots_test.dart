@@ -2,7 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -215,7 +215,7 @@ void main() {
     final output = Directory('$outputPath/$captureTheme')
       ..createSync(recursive: true);
     final temp = Directory.systemTemp.createTempSync('momentum_capture_');
-    final hive = HiveService.instance;
+    late final HiveService hive;
     final boundaryKey = GlobalKey();
     final captures = <Map<String, Object?>>[];
     final issues = <Map<String, String>>[];
@@ -232,25 +232,25 @@ void main() {
     // Real glyphs for text that does not inherit Google Fonts. Font binaries
     // remain in the existing system/cache directories, never in the repository.
     await tester.runAsync(() async {
-      print('Capture setup: loading fonts');
-      final cachedFonts = Directory(fontPath)
+      stdout.writeln('Capture setup: loading fonts');
+      final localFonts = Directory(fontPath)
           .listSync()
           .whereType<File>()
           .where((file) => file.path.toLowerCase().endsWith('.ttf'))
-          .toList();
-      File? regular;
-      for (final file in cachedFonts) {
-        if (file.uri.pathSegments.last.startsWith('Inter_regular_')) {
-          regular = file;
-          break;
-        }
-      }
-      regular ??= cachedFonts.isEmpty ? null : cachedFonts.first;
-      if (regular == null) {
+          .toList()
+        ..sort((left, right) => left.path.compareTo(right.path));
+      if (localFonts.isEmpty) {
         throw StateError(
-            'No cached TTF font found in $fontPath. Run the app once to cache a font or supply -FontDirectory.');
+            'No TTF font found in $fontPath. Supply -FontDirectory.');
       }
-      if (!regular.uri.pathSegments.last.startsWith('Inter_regular_')) {
+      String fontName(File file) => file.uri.pathSegments.last.toLowerCase();
+      final inter = localFonts.where((file) =>
+          fontName(file).startsWith('inter_regular_') ||
+          fontName(file) == 'inter-regular.ttf');
+      final regular = inter.firstOrNull ??
+          localFonts.where((file) => fontName(file) == 'arial.ttf').firstOrNull ??
+          localFonts.first;
+      if (inter.isEmpty) {
         stdout.writeln(
             'Capture warning: Inter is not cached; using ${regular.uri.pathSegments.last} for this reference render.');
       }
@@ -283,12 +283,14 @@ void main() {
               .load();
         }
       }
-      print('Capture setup: opening isolated storage');
+      stdout.writeln('Capture setup: opening isolated storage');
       Hive.init(temp.path);
+      // Hive's task-write queue must be created in the zone that seeds it.
+      hive = HiveService.instance;
       await hive.init();
-      print('Capture setup: adding sample data');
+      stdout.writeln('Capture setup: adding sample data');
       await seed(hive);
-      print('Capture setup: ready');
+      stdout.writeln('Capture setup: ready');
     });
     FlutterError.onError = (details) {
       // Preserve defects in the image and report; this is not a passing-layout assertion.
@@ -356,16 +358,17 @@ void main() {
         await screenshot(name, page,
             note: 'Continuation of main vertical scroll');
         if (position.pixels >= position.maxScrollExtent - 1) break;
-        if (page == 18)
+        if (page == 18) {
           issues.add(
               {'screen': name, 'error': 'Scroll capture capped at 18 pages.'});
+        }
       }
       position.jumpTo(0);
       await pump();
     }
 
     try {
-      print('Capture: mounting app');
+      stdout.writeln('Capture: mounting app');
       await tester.pumpWidget(RepaintBoundary(
           key: boundaryKey,
           child: MyApp(hiveService: hive, fontFamilyOverride: 'CaptureFont')));
@@ -386,7 +389,7 @@ void main() {
           )));
       expect(MediaQuery.sizeOf(tester.element(find.byType(MainScreen))),
           const Size(390, 844));
-      print('Capture: rendering');
+      stdout.writeln('Capture: rendering');
       await pump();
       if (selectedScreens.isEmpty || selectedScreens.contains('00-app-shell')) {
         await capturePages('00-app-shell', scroll: false);
@@ -436,8 +439,9 @@ void main() {
             VoiceTasksScreen(hiveService: hive, capture: ReferenceCapture()),
       };
       for (final entry in screens.entries) {
-        if (selectedScreens.isNotEmpty && !selectedScreens.contains(entry.key))
+        if (selectedScreens.isNotEmpty && !selectedScreens.contains(entry.key)) {
           continue;
+        }
         activeScreen = entry.key;
         navigator.push(MaterialPageRoute<void>(builder: (_) => entry.value));
         await pump();
@@ -551,8 +555,7 @@ void main() {
           'Representative states/forms, not every interaction combination.'
         ],
       }));
-      // ignore: avoid_print
-      print(
+      stdout.writeln(
           'CAPTURE RESULT: ${captures.length} images; ${issues.length} recorded issues; ${output.path}');
     }
   }, timeout: const Timeout(Duration(minutes: 12)));

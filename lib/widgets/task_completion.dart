@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/task_model.dart';
 import '../models/instruction.dart';
 import '../services/hive_service.dart';
@@ -23,18 +23,21 @@ Future<bool> changeTaskCompletion(BuildContext context, HiveService service,
         .toList();
     if (complete &&
         rules.isNotEmpty &&
-        !await reviewTaskInstructions(context, service, day, task, rules))
+        !await reviewTaskInstructions(context, service, day, task, rules)) {
       return false;
+    }
     if (!context.mounted) return false;
     await service.setTaskOccurrenceCompleted(task, day, complete);
-    if (context.mounted)
+    if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(complete ? 'Task completed' : 'Task reopened')));
+    }
     return true;
   } catch (_) {
-    if (context.mounted)
+    if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Could not update this task. Please retry.')));
+    }
     return false;
   }
 }
@@ -167,12 +170,13 @@ Future<bool> reviewTaskInstructions(BuildContext context, HiveService service,
                             Navigator.pop(dialogContext, true);
                           }
                         } catch (_) {
-                          if (dialogContext.mounted)
+                          if (dialogContext.mounted) {
                             setDialogState(() {
                               saving = false;
                               error =
                                   'Could not save instruction review. Please retry.';
                             });
+                          }
                         }
                       },
                 child: const Text('Save & Finish'),

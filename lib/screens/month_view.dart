@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/routine_occurrence_dialog.dart';
 import '../widgets/productivity_period_summary.dart';
@@ -34,7 +34,6 @@ class MonthView extends StatefulWidget {
 class _MonthViewState extends State<MonthView> {
   late DateTime _currentMonth;
   final ScrollController _monthSelectorController = ScrollController();
-  bool _showMonthlyTasks = true;
 
   @override
   void didUpdateWidget(covariant MonthView oldWidget) {
@@ -112,7 +111,11 @@ class _MonthViewState extends State<MonthView> {
         hasTaskLinkedInstructions(widget.hiveService, task)) {
       final action = await showRoutineOccurrenceDialog(
           context: context, task: task, hiveService: widget.hiveService);
-      if (action == null || action == RoutineOccurrenceAction.close) return;
+      if (!mounted ||
+          action == null ||
+          action == RoutineOccurrenceAction.close) {
+        return;
+      }
 
       switch (action) {
         case RoutineOccurrenceAction.openJournal:
@@ -250,54 +253,36 @@ class _MonthViewState extends State<MonthView> {
   }
 
   Widget _monthlyTasksPanel(List<Task> tasks) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: const PageStorageKey('monthly-routines'),
+        initiallyExpanded: true,
+        title: Text('Monthly routines'),
+        shape: const Border(),
+        childrenPadding: const EdgeInsets.only(bottom: 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
-            onTap: () => setState(() => _showMonthlyTasks = !_showMonthlyTasks),
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          if (tasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'No monthly routines for this period',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      "Monthly routines",
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  Icon(
-                      _showMonthlyTasks
-                          ? Icons.expand_more
-                          : Icons.chevron_right,
-                      color: Theme.of(context).colorScheme.primary),
-                ],
+            )
+          else
+            for (final task in tasks)
+              ListTile(
+                dense: true,
+                onTap: () => _editTask(task),
+                title: Text(toTitleCase(task.task)),
+                subtitle: Text('${task.priority} ? ${task.status}'),
               ),
-            ),
-          ),
-          if (_showMonthlyTasks)
-            if (tasks.isEmpty)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 4, 16, 14),
-                child: Text('No monthly routines for this period.'),
-              )
-            else
-              ...tasks.map((task) => ListTile(
-                    dense: true,
-                    onTap: () => _editTask(task),
-                    title: Text(toTitleCase(task.task)),
-                    subtitle: Text('${task.priority} • ${task.status}'),
-                  )),
         ],
       ),
     );
@@ -325,12 +310,6 @@ class _MonthViewState extends State<MonthView> {
         color: colorScheme.surface,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: colorScheme.outlineVariant),
-        boxShadow: [
-          BoxShadow(
-              color: colorScheme.shadow.withValues(alpha: 0.08),
-              blurRadius: 12,
-              offset: const Offset(0, 7))
-        ],
       ),
       child: Column(
         children: [
@@ -346,7 +325,7 @@ class _MonthViewState extends State<MonthView> {
                 ),
                 Text('${_currentMonth.year}',
                     style: TextStyle(
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w600,
                         fontSize: 18,
                         color: colorScheme.onSurface)),
                 IconButton(
@@ -360,7 +339,6 @@ class _MonthViewState extends State<MonthView> {
           SingleChildScrollView(
             controller: _monthSelectorController,
             scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: List.generate(12, (index) {
@@ -368,8 +346,9 @@ class _MonthViewState extends State<MonthView> {
                 final selected = month == _currentMonth.month;
                 return Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 5),
-                  child: _PeriodSelectorPill(
+                  child: CalendarPeriodChip(
                     label: monthLabels[index],
+                    minWidth: 72,
                     selected: selected,
                     onTap: () => _selectMonth(month),
                   ),
@@ -410,7 +389,7 @@ class _MonthViewState extends State<MonthView> {
     final displayDays = ((daysInMonth + 6) ~/ 7) * 7;
     return PeriodProgressBubbleMap(
       theme: theme,
-      title: 'Month Day Progress',
+      title: 'Month progress',
       subtitle: '$passedDays days passed • $remainingDays days left',
       totalItems: daysInMonth,
       displayItemCount: displayDays,
@@ -432,12 +411,13 @@ class _MonthViewState extends State<MonthView> {
         _currentMonth.year == now.year && _currentMonth.month == now.month;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.showPeriodControls
-            ? '${_getMonthName(_currentMonth.month)} ${_currentMonth.year}'
-            : 'Month'),
-        automaticallyImplyLeading: false,
-      ),
+      appBar: widget.showPeriodControls
+          ? AppBar(
+              title: Text(
+                  '${_getMonthName(_currentMonth.month)} ${_currentMonth.year}'),
+              automaticallyImplyLeading: false,
+            )
+          : null,
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
         builder: (context, box, _) {
@@ -462,7 +442,7 @@ class _MonthViewState extends State<MonthView> {
                     label: const Text('Add task'),
                   ),
                 ),
-              const SizedBox(height: 12),
+              if (isCurrentMonth) const SizedBox(height: 12),
               if (widget.showPeriodControls) ...[
                 _monthBubbleSelector(),
                 const SizedBox(height: 16),
@@ -507,83 +487,5 @@ class _MonthViewState extends State<MonthView> {
       'December'
     ];
     return months[month - 1];
-  }
-}
-
-class _PeriodSelectorPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _PeriodSelectorPill(
-      {required this.label, required this.selected, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return AnimatedScale(
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutBack,
-      scale: selected ? 1.08 : 1.0,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOutCubic,
-            constraints: const BoxConstraints(minWidth: 72, minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            decoration: BoxDecoration(
-              color: selected ? colorScheme.primary : colorScheme.surface,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                  color: selected
-                      ? colorScheme.primary
-                      : colorScheme.outlineVariant,
-                  width: selected ? 1.8 : 1),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                          color: colorScheme.primary.withValues(alpha: 0.24),
-                          blurRadius: 16,
-                          offset: const Offset(0, 7))
-                    ]
-                  : [
-                      BoxShadow(
-                          color: colorScheme.shadow.withValues(alpha: 0.04),
-                          blurRadius: 8,
-                          offset: const Offset(0, 4))
-                    ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: selected
-                        ? colorScheme.onPrimary
-                        : colorScheme.onSurface,
-                    fontWeight: selected ? FontWeight.w900 : FontWeight.w800,
-                  ),
-                ),
-                if (selected) ...[
-                  const SizedBox(width: 7),
-                  Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                          color: colorScheme.onPrimary,
-                          shape: BoxShape.circle)),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

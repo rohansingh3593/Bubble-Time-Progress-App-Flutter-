@@ -176,8 +176,8 @@ secondary, accent, surface, text, and status colors. Nine palettes also define
 explicit dark-mode colors; the other three derive dark surfaces at runtime.
 See the [complete palette and hex-color reference](docs/THEME_PALETTES.md).
 
-The Today dashboard also displays the approved scenic wallpaper for the
-selected palette. The existing saved palette controls the image; see the
+The selected palette's scenic wallpaper is fixed behind the content across
+the app, including detail screens. See the
 [palette reference](docs/THEME_PALETTES.md) for the exact wallpaper mapping and
 the note about labels and color swatches present in the supplied images.
 
@@ -185,7 +185,24 @@ the note about labels and color swatches present in the supplied images.
 
 ## 🔄 Working Sync Starter
 
-This repository now includes a minimal FastAPI + MongoDB backend and a Flutter WebSocket client service for live task sync:
+This repository includes a FastAPI and MongoDB backend. Flutter writes tasks
+through the REST API and listens for changes over WebSocket.
+
+Generate a separate random token for each sync owner with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`. Deliver each
+token privately and configure `MOMENTUM_SYNC_TOKEN_DIGESTS` on the server as a
+JSON object mapping owner IDs to lowercase SHA-256 digests of those tokens.
+REST accepts `Authorization: Bearer <token>`. The first WebSocket message is
+`{"event":"authenticate","token":"<token>"}`. Use HTTPS and WSS outside debug
+builds. Enter the token in **Settings → Connect cloud sync** for each app
+session. The local database remembers the linked server and owner.
+
+For a legacy single-owner collection, set `MOMENTUM_LEGACY_TASK_OWNER` to its
+verified owner ID before starting the updated service. Startup backfills tasks
+with missing or null ownership. It leaves existing owners intact and stops on
+duplicate task IDs within that owner. Reconcile collisions before retrying.
+For a collection with several legacy owners, establish ownership from records
+or backups before migration.
 
 ```bash
 cd backend
@@ -196,27 +213,36 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 On Windows/PowerShell, run the repository checks with:
 
 ```powershell
-.\run.ps1
+.\script\run.ps1
 ```
 
 - Backend health check: `http://localhost:8000`
 - REST API endpoint: `http://<your-windows-ip>:8000/tasks`
-- WebSocket endpoint: `ws://<your-windows-ip>:8000/ws?user_id=dev-user`
+- WebSocket endpoint: `ws://<your-windows-ip>:8000/ws`
 - Production API endpoint: `https://api.momentum.com`
 - Production WebSocket endpoint: `wss://api.momentum.com/ws`
-- Development owner header: `X-User-Id: dev-user`
 - Flutter REST client: `lib/services/api_client.dart`
 - Flutter sync helper: `lib/services/sync_service.dart`
 
 Working flow:
 
 ```text
-Windows Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Mobile Flutter
-Mobile Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Windows Flutter
+Flutter → Hive → REST API → FastAPI → MongoDB
+FastAPI → WebSocket notification → other Flutter clients refresh via REST
 ```
 
 ---
 ## 🐛 Troubleshooting
+
+### Windows plugin symlink error
+
+Run `Start-Process 'ms-settings:developers'` and enable **Developer Mode** in Windows Settings. Then rerun `.\script\activate.ps1`.
+
+### Flutter cannot find a Visual Studio toolchain
+
+Install Visual Studio with the **Desktop development with C++** workload. Run `flutter doctor -v` to verify that Flutter detects the toolchain. [Flutter Windows setup guide](https://docs.flutter.dev/platform-integration/windows/setup)
+
+To test the app in Chrome, run `.\script\activate.ps1 -Chrome`. Flutter runs in a separate PowerShell window for hot reload and logs.
 
 ### Windows `LNK1168` / `momentum.exe` cannot be opened for writing?
 - This means the previous Windows app process is still running and locking `build\windows\x64\runner\Debug\momentum.exe`.
@@ -225,23 +251,60 @@ Mobile Flutter → WebSocket → FastAPI → MongoDB → Broadcast → Windows F
 
 ### Android Kotlin daemon `Could not close incremental caches`?
 - This is usually a stale Gradle/Kotlin daemon or corrupted generated cache, often under `build\image_picker_android\kotlin`.
-- Run `powershell -ExecutionPolicy Bypass -File .\activate.ps1`; the script stops the related daemons and clears generated build caches before rebuilding.
+- Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`. The script restores dependencies, runs the Flutter tests, and opens the Windows app. After the Windows session closes, it tries to start a configured Android emulator.
+
+The root-level PowerShell commands forward to the maintained scripts in `script/`.
+
+### Clean local project files
+
+Preview either mode before running it:
+
+```powershell
+.\script\clean_up.ps1 -Mode Half -WhatIf
+.\script\clean_up.ps1 -Mode Full -WhatIf
+```
+
+**Half**, the default, removes ignored build outputs, selected caches, and loose logs. It keeps `.env` and `.env.*`, virtual environments, Android SDK and signing settings, local databases, test reports and dependencies, screenshots, voice assets, and editor settings.
+
+**Full** removes Git-ignored content within this checkout, including items kept by Half. This can include credentials, virtual environments, downloaded models, local data, and reports. It leaves tracked files and nested Git checkouts in place. Remove `-WhatIf` to apply the selected mode.
+
+Git-visible untracked files stay in both modes unless named explicitly with `-AdditionalPath`. For example, preview removal of one scratch file with `.\script\clean_up.ps1 -AdditionalPath 'scratch.txt' -WhatIf`.
 
 ### Test mobile/laptop API sync locally
 
 Start the API:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\server_run.ps1
+powershell -ExecutionPolicy Bypass -File .\script\server_run.ps1
 ```
+
+Start a local MongoDB instance on port 27017, or supply a development connection via
+`-MongoUrl` or `MONGO_URL`. The launcher also reads `MONGO_URL` and `MONGO_DATABASE`
+from the backend's `.env`, with explicit command-line values taking precedence.
 
 Run the Flutter app with cloud sync pointed at your laptop LAN IP:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\mobile_api_run.ps1 -DeviceId <device-id>
+powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId <device-id> -Flavor safe
 ```
 
 When enabled, task add/edit/complete/delete changes save to Hive first, then sync to FastAPI/MongoDB. Other clients pull `/tasks` and refresh when FastAPI broadcasts task WebSocket events.
+
+Current clients request `/tasks?snapshot=true` to reconcile deletions. They remove a previously synchronized task only after receiving a complete snapshot for the authenticated owner with every record validated. Pending local edits stay on the device and appear as unresolved if their server task was deleted. Older servers can still supply updates through the original list response.
+
+Sparse legacy records preserve fields omitted from the response. An explicit empty string clears notes, an empty list clears steps, and null clears nullable fields. A legacy time-only record can reuse a date from an existing task with the same verified identity. Unresolved records stay on the server and appear in the sync status, while valid records still download. For scheduled records, `due_date` carries the calendar date, time and any supplied UTC offset. The app displays that instant in its local time zone. Offset-free legacy timestamps keep their local wall-clock time.
+
+### Build an Android update
+
+Use the APK that is already distributed as the signing and version reference.
+Run `./pro.ps1 -InstalledApk <previous.apk> -KeystorePath <existing-keystore> -KeyAlias <alias>`.
+Pass `-KeystoreType JKS` for a JKS keystore. The script reads the version from
+`pubspec.yaml` unless overridden with `-BuildName` and `-BuildNumber`.
+It verifies the package ID and certificate, requires a higher version code,
+and writes the verified APK and checksum to a versioned release directory.
+
+See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
+database snapshots, schema compatibility, and legacy cloud identity conflicts.
 
 ---
 

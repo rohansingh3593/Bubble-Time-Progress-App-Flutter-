@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/routine_occurrence_dialog.dart';
 import '../widgets/period_progress_bubble_map.dart';
@@ -33,7 +33,6 @@ class WeekView extends StatefulWidget {
 
 class _WeekViewState extends State<WeekView> {
   late DateTime _currentWeekStart;
-  bool _showWeeklyTasks = true;
 
   @override
   void didUpdateWidget(covariant WeekView oldWidget) {
@@ -80,7 +79,11 @@ class _WeekViewState extends State<WeekView> {
         hasTaskLinkedInstructions(widget.hiveService, task)) {
       final action = await showRoutineOccurrenceDialog(
           context: context, task: task, hiveService: widget.hiveService);
-      if (action == null || action == RoutineOccurrenceAction.close) return;
+      if (!mounted ||
+          action == null ||
+          action == RoutineOccurrenceAction.close) {
+        return;
+      }
 
       switch (action) {
         case RoutineOccurrenceAction.openJournal:
@@ -206,13 +209,6 @@ class _WeekViewState extends State<WeekView> {
         color: theme.surface,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: theme.primary.withValues(alpha: 0.18)),
-        boxShadow: [
-          BoxShadow(
-            color: theme.primary.withValues(alpha: theme.dark ? 0.16 : 0.06),
-            blurRadius: 14,
-            offset: const Offset(0, 8),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -225,7 +221,7 @@ class _WeekViewState extends State<WeekView> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontSize: responsiveFont(context, 20),
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w600,
                     color: theme.textPrimary),
               );
               final badge =
@@ -307,7 +303,7 @@ class _WeekViewState extends State<WeekView> {
           Text('Weekly Breakdown',
               style: TextStyle(
                   color: theme.textPrimary,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   fontSize: 16)),
           const SizedBox(height: 8),
           _categoryBreakdown(stats),
@@ -365,7 +361,7 @@ class _WeekViewState extends State<WeekView> {
                                 const TextStyle(fontWeight: FontWeight.w700))),
                     Text(_formatHours(item.$2),
                         style: TextStyle(
-                            color: item.$3, fontWeight: FontWeight.w900)),
+                            color: item.$3, fontWeight: FontWeight.w600)),
                   ],
                 ),
               ))
@@ -463,7 +459,7 @@ class _WeekViewState extends State<WeekView> {
                 backgroundColor: colorScheme.surfaceContainerHighest,
               ),
               Text('${(completedRatio * 100).round()}%',
-                  style: const TextStyle(fontWeight: FontWeight.w900)),
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
             ],
           ),
         ),
@@ -491,7 +487,7 @@ class _WeekViewState extends State<WeekView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text('Important / Urgent Matrix Summary',
-            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
         const SizedBox(height: 8),
         GridView.builder(
           shrinkWrap: true,
@@ -523,7 +519,7 @@ class _WeekViewState extends State<WeekView> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              fontWeight: FontWeight.w900, fontSize: 15)),
+                              fontWeight: FontWeight.w600, fontSize: 15)),
                     ),
                   ),
                   const SizedBox(height: 3),
@@ -563,7 +559,7 @@ class _WeekViewState extends State<WeekView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text('Daily Breakdown',
-            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
         const SizedBox(height: 8),
         ...List.generate(stats.snapshots.length, (index) {
           final snapshot = stats.snapshots[index];
@@ -589,7 +585,7 @@ class _WeekViewState extends State<WeekView> {
                 SizedBox(
                     width: 42,
                     child: Text(labels[index],
-                        style: const TextStyle(fontWeight: FontWeight.w900))),
+                        style: const TextStyle(fontWeight: FontWeight.w600))),
                 Expanded(
                     child: Text(recorded
                         ? '${snapshot.productivityScore.round()}% ${snapshot.rating}'
@@ -605,55 +601,35 @@ class _WeekViewState extends State<WeekView> {
   }
 
   Widget _weeklyTasksPanel(List<Task> tasks) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: const PageStorageKey('weekly-routines'),
+        initiallyExpanded: true,
+        title: Text('Weekly routines'),
+        shape: const Border(),
+        childrenPadding: const EdgeInsets.only(bottom: 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
-            onTap: () => setState(() => _showWeeklyTasks = !_showWeeklyTasks),
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      "Weekly routines",
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  Icon(
-                      _showWeeklyTasks
-                          ? Icons.expand_more
-                          : Icons.chevron_right,
-                      color: Theme.of(context).colorScheme.primary),
-                ],
-              ),
-            ),
-          ),
-          if (_showWeeklyTasks)
-            if (tasks.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(14),
-                child: Text('No weekly routines for this period.'),
-              )
-            else
-              ...tasks.map(
-                (task) => ListTile(
-                  dense: true,
-                  onTap: () => _editTask(task),
-                  title: Text(toTitleCase(task.task)),
-                  subtitle: Text('${task.priority} • ${task.status}'),
+          if (tasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'No weekly routines for this period',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
+              ),
+            )
+          else
+            for (final task in tasks)
+              ListTile(
+                dense: true,
+                onTap: () => _editTask(task),
+                title: Text(toTitleCase(task.task)),
+                subtitle: Text('${task.priority} ? ${task.status}'),
               ),
         ],
       ),
@@ -688,7 +664,7 @@ class _WeekViewState extends State<WeekView> {
             : (7 - passedDays - 1).clamp(0, 7).toInt();
     return PeriodProgressBubbleMap(
       theme: theme,
-      title: 'Week Day Progress',
+      title: 'Week progress',
       subtitle: '$passedDays days passed • $remainingDays days left',
       totalItems: 7,
       minBubbleSize: 30,
@@ -716,10 +692,12 @@ class _WeekViewState extends State<WeekView> {
     final fabTargetDate = isCurrentWeek ? todayStart : _currentWeekStart;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Week'),
-        automaticallyImplyLeading: false,
-      ),
+      appBar: widget.showPeriodControls
+          ? AppBar(
+              title: const Text('Week'),
+              automaticallyImplyLeading: false,
+            )
+          : null,
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
         builder: (context, box, _) {
@@ -831,8 +809,9 @@ class _WeeklyProductivityStats {
     if (snapshots.isEmpty) return 0;
     var index = 0;
     for (var i = 1; i < snapshots.length; i++) {
-      if (snapshots[i].productivityScore > snapshots[index].productivityScore)
+      if (snapshots[i].productivityScore > snapshots[index].productivityScore) {
         index = i;
+      }
     }
     return index;
   }
@@ -841,8 +820,9 @@ class _WeeklyProductivityStats {
     if (snapshots.isEmpty) return 0;
     var index = 0;
     for (var i = 1; i < snapshots.length; i++) {
-      if (snapshots[i].productivityScore < snapshots[index].productivityScore)
+      if (snapshots[i].productivityScore < snapshots[index].productivityScore) {
         index = i;
+      }
     }
     return index;
   }
@@ -901,7 +881,7 @@ class _WeekMetricCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                   fontSize: responsiveFont(context, 15),
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w600,
                   color: theme.textPrimary)),
         ],
       ),
@@ -932,7 +912,7 @@ class _ScoreBadge extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
               fontSize: responsiveFont(context, 13),
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w600,
               color: theme.textPrimary)),
     );
   }

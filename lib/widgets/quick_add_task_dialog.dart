@@ -1,16 +1,17 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/instruction.dart';
 import '../models/task_model.dart';
 import '../models/task_step.dart';
-import '../utils/entity_id.dart';
 import '../services/hive_service.dart';
+import '../services/voice_task_service.dart';
+import '../utils/entity_id.dart';
 import '../utils/task_time_utils.dart';
 import '../utils/text_formatters.dart';
 import 'recoverable_delete.dart';
+import 'task_voice_dialog.dart';
 
 const List<String> _priorityOptions = [
   'Low',
@@ -74,6 +75,7 @@ Future<Task?> showTaskFormDialog(
   bool advanced = isEditing;
   String? nameError;
   String? saveError;
+  List<String> voiceNotes = const [];
   final initialDescription =
       initialTask == null ? '' : taskDescriptionForEditing(initialTask);
   final initialSchedule = _parseSchedule(initialDescription);
@@ -117,19 +119,85 @@ Future<Task?> showTaskFormDialog(
       normalizeTaskDuration(initialTask?.estimatedMinutes);
   final projectPhases = _ProjectPhaseDraft.fromTask(initialTask);
   final draftInstructions = <InstructionRule>[];
+
+  void setTaskTime(TimeOfDay time) {
+    final start = taskTime;
+    final end = taskEndTime;
+    final duration = start == null || end == null
+        ? 60
+        : ((end.hour - start.hour) * 60 + end.minute - start.minute + 1440) %
+            1440;
+    taskTime = time;
+    taskEndTime = _addMinutes(time, duration == 0 ? 60 : duration);
+    hourSlot = time.hour;
+  }
+
+  Future<void> useVoice(BuildContext dialogContext, StateSetter update) async {
+    FocusScope.of(dialogContext).unfocus();
+    final existingSteps = repeatTask
+        ? const <TaskStep>[]
+        : _ProjectPhaseDraft.toSteps(projectPhases);
+    final result = await showTaskVoiceDialog(
+      dialogContext,
+      task: Task(
+        id: taskId,
+        task: nameController.text,
+        dueDate: dueDate,
+        repeatTask: repeatTask,
+        steps: existingSteps,
+      ),
+      editing: isEditing,
+      tasks: VoiceTaskService(hiveService),
+    );
+    if (result == null || !dialogContext.mounted) return;
+    final (:draft, :preview) = result;
+
+    update(() {
+      if (draft.title.isNotEmpty) {
+        nameController.text = preview.task;
+        nameError = null;
+      }
+      if (draft.date case final date?) dueDate = date;
+      if (draft.hour case final hour?) {
+        setTaskTime(TimeOfDay(hour: hour, minute: draft.minute));
+      }
+      if (draft.steps.isNotEmpty) {
+        final newSteps = taskSteps(preview).skip(existingSteps.length).toList();
+        if (existingSteps.isEmpty && projectPhases.length == 1) {
+          final first = newSteps.removeAt(0);
+          projectPhases.single.nameController.text = first.name;
+          projectPhases.single.durationMinutes = first.minutes;
+        }
+        projectPhases.addAll(newSteps.map(_ProjectPhaseDraft.fromStep));
+        advanced = true;
+      } else if (draft.minutes case final minutes?) {
+        if (repeatTask) {
+          selectedRoutineMinutes = minutes;
+        } else {
+          projectPhases.first.durationMinutes = minutes;
+        }
+        advanced = true;
+      }
+      voiceNotes = draft.notes;
+    });
+  }
+
   void syncStatusForTaskType() {
     if (repeatTask) {
       selectedStatus = 'Not Updated';
       return;
     }
-    if (!_statusOptions.contains(selectedStatus))
+    if (!_statusOptions.contains(selectedStatus)) {
       selectedStatus = 'Not Started';
+    }
   }
 
   if (!categories.contains(selectedCategory)) categories.add(selectedCategory);
   if (selectedDelegate != null &&
-      selectedDelegate!.isNotEmpty &&
-      !delegates.contains(selectedDelegate)) delegates.add(selectedDelegate!);
+      selectedDelegate.isNotEmpty &&
+      !delegates.contains(selectedDelegate)) {
+    delegates.add(selectedDelegate);
+  }
   syncStatusForTaskType();
 
   bool confirmingExit = false;
@@ -182,7 +250,7 @@ Future<Task?> showTaskFormDialog(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        for (final note in reviewNotes)
+                        for (final note in [...reviewNotes, ...voiceNotes])
                           Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: Text(note,
@@ -204,6 +272,17 @@ Future<Task?> showTaskFormDialog(
                           onChanged: (_) {
                             setDialogState(() {});
                           },
+                        ),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            icon: const Icon(Icons.mic_none_outlined),
+                            label: Text(
+                                isEditing ? 'Update by voice' : 'Add by voice'),
+                            onPressed: saving
+                                ? null
+                                : () => useVoice(context, setDialogState),
+                          ),
                         ),
                         const SizedBox(height: 12),
                         Container(
@@ -227,8 +306,9 @@ Future<Task?> showTaskFormDialog(
                                       initialDate: dueDate,
                                       firstDate: DateTime(2000),
                                       lastDate: DateTime(2100));
-                                  if (picked != null)
+                                  if (picked != null) {
                                     setDialogState(() => dueDate = picked);
+                                  }
                                 },
                                 child: const Text('Select'),
                               ),
@@ -262,22 +342,10 @@ Future<Task?> showTaskFormDialog(
                                           context: context,
                                           initialTime:
                                               taskTime ?? TimeOfDay.now());
-                                      if (picked != null && context.mounted)
-                                        setDialogState(() {
-                                          final duration = taskTime != null &&
-                                                  taskEndTime != null
-                                              ? ((taskEndTime!.hour * 60 +
-                                                          taskEndTime!.minute) -
-                                                      (taskTime!.hour * 60 +
-                                                          taskTime!.minute) +
-                                                      1440) %
-                                                  1440
-                                              : 60;
-                                          taskTime = picked;
-                                          taskEndTime = _addMinutes(picked,
-                                              duration == 0 ? 60 : duration);
-                                          hourSlot = picked.hour;
-                                        });
+                                      if (picked != null && context.mounted) {
+                                        setDialogState(
+                                            () => setTaskTime(picked));
+                                      }
                                     }),
                                 if (taskTime != null)
                                   IconButton(
@@ -312,7 +380,7 @@ Future<Task?> showTaskFormDialog(
                             controller: descriptionController,
                             enabled: !saving,
                             decoration: InputDecoration(
-                                labelText: 'Description (Optional)',
+                                labelText: 'Description (optional)',
                                 border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(14)),
                                 filled: true,
@@ -324,8 +392,7 @@ Future<Task?> showTaskFormDialog(
                           const SizedBox(height: 12),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text('Repeat Task'),
-                            subtitle: Text(repeatTask ? 'ON' : 'OFF'),
+                            title: const Text('Repeat task'),
                             value: repeatTask,
                             onChanged: (value) {
                               setDialogState(() {
@@ -339,38 +406,39 @@ Future<Task?> showTaskFormDialog(
                             },
                           ),
                           if (repeatTask)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(color: Colors.black12)),
+                            _TaskFormSection(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text('Repeat Frequency',
+                                  const Text('Repeat frequency',
                                       style: TextStyle(
                                           fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 4),
-                                  ..._repeatFrequencyOptions.map((frequency) =>
-                                      RadioListTile<String>(
-                                          value: frequency,
-                                          groupValue: repeatFrequency,
-                                          title: Text(frequency),
-                                          dense: true,
-                                          contentPadding: EdgeInsets.zero,
-                                          visualDensity: const VisualDensity(
-                                              horizontal: -4, vertical: -4),
-                                          onChanged: (value) {
-                                            if (value != null)
-                                              setDialogState(() {
-                                                repeatFrequency = value;
-                                                selectedDelegate = null;
-                                              });
-                                          })),
+                                  RadioGroup<String>(
+                                    groupValue: repeatFrequency,
+                                    onChanged: (value) {
+                                      if (value != null) {
+                                        setDialogState(() {
+                                          repeatFrequency = value;
+                                          selectedDelegate = null;
+                                        });
+                                      }
+                                    },
+                                    child: Column(
+                                      children: [
+                                        for (final frequency
+                                            in _repeatFrequencyOptions)
+                                          RadioListTile<String>(
+                                            value: frequency,
+                                            title: Text(frequency),
+                                            dense: true,
+                                            contentPadding: EdgeInsets.zero,
+                                            visualDensity: const VisualDensity(
+                                                horizontal: -4, vertical: -4),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
                                   const SizedBox(height: 8),
                                   SwitchListTile(
                                     contentPadding: EdgeInsets.zero,
@@ -383,7 +451,7 @@ Future<Task?> showTaskFormDialog(
                                         () => routineEnabled = value),
                                   ),
                                   const SizedBox(height: 8),
-                                  const Text('Task Color',
+                                  const Text('Task color',
                                       style: TextStyle(
                                           fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 8),
@@ -400,7 +468,7 @@ Future<Task?> showTaskFormDialog(
                                         label: Text(entry.key),
                                         avatar: CircleAvatar(
                                             backgroundColor: color, radius: 8),
-                                        selectedColor: color.withOpacity(0.22),
+                                        selectedColor: color.withAlpha(56),
                                         onSelected: (_) => setDialogState(() =>
                                             selectedColorValue = entry.value),
                                       );
@@ -409,9 +477,9 @@ Future<Task?> showTaskFormDialog(
                                   const SizedBox(height: 12),
                                   DropdownButtonFormField<int>(
                                     isExpanded: true,
-                                    value: selectedRoutineMinutes,
+                                    initialValue: selectedRoutineMinutes,
                                     decoration: InputDecoration(
-                                        labelText: 'Routine Time',
+                                        labelText: 'Routine duration',
                                         border: OutlineInputBorder(
                                             borderRadius:
                                                 BorderRadius.circular(12))),
@@ -422,19 +490,14 @@ Future<Task?> showTaskFormDialog(
                                             child: Text('$minutes min')))
                                         .toList(),
                                     onChanged: (value) {
-                                      if (value != null)
+                                      if (value != null) {
                                         setDialogState(() =>
                                             selectedRoutineMinutes = value);
+                                      }
                                     },
                                   ),
                                   const SizedBox(height: 12),
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border:
-                                            Border.all(color: Colors.black12)),
+                                  _TaskFormSection(
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
@@ -509,9 +572,10 @@ Future<Task?> showTaskFormDialog(
                                                                     minute: 0),
                                                             30),
                                                   );
-                                                  if (picked != null)
+                                                  if (picked != null) {
                                                     setDialogState(() =>
                                                         scheduleEnd = picked);
+                                                  }
                                                 },
                                                 child: const Text('Select'),
                                               ),
@@ -520,7 +584,7 @@ Future<Task?> showTaskFormDialog(
                                           const SizedBox(height: 8),
                                           DropdownButtonFormField<int>(
                                             isExpanded: true,
-                                            value: scheduleBonusPoints,
+                                            initialValue: scheduleBonusPoints,
                                             decoration: InputDecoration(
                                                 labelText: 'Bonus Points',
                                                 border: OutlineInputBorder(
@@ -535,10 +599,11 @@ Future<Task?> showTaskFormDialog(
                                                             '+$points points')))
                                                 .toList(),
                                             onChanged: (value) {
-                                              if (value != null)
+                                              if (value != null) {
                                                 setDialogState(() =>
                                                     scheduleBonusPoints =
                                                         value);
+                                              }
                                             },
                                           ),
                                         ],
@@ -565,90 +630,18 @@ Future<Task?> showTaskFormDialog(
                             ),
                           if (hourSlot != null && !repeatTask)
                             const SizedBox(height: 12),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: Colors.black12)),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Urgent *',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.w600)),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                        child: RadioListTile<bool>(
-                                            value: true,
-                                            groupValue: selectedUrgent,
-                                            title: const Text('Yes'),
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            onChanged: (v) => setDialogState(
-                                                () => selectedUrgent =
-                                                    v ?? false))),
-                                    Expanded(
-                                        child: RadioListTile<bool>(
-                                            value: false,
-                                            groupValue: selectedUrgent,
-                                            title: const Text('No'),
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            onChanged: (v) => setDialogState(
-                                                () => selectedUrgent =
-                                                    v ?? false))),
-                                  ],
-                                ),
-                              ],
-                            ),
+                          _BooleanField(
+                            label: 'Urgent *',
+                            value: selectedUrgent,
+                            onChanged: (value) =>
+                                setDialogState(() => selectedUrgent = value),
                           ),
                           const SizedBox(height: 12),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: Colors.black12)),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Important *',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.w600)),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                        child: RadioListTile<bool>(
-                                            value: true,
-                                            groupValue: selectedImportant,
-                                            title: const Text('Yes'),
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            onChanged: (v) => setDialogState(
-                                                () => selectedImportant =
-                                                    v ?? false))),
-                                    Expanded(
-                                        child: RadioListTile<bool>(
-                                            value: false,
-                                            groupValue: selectedImportant,
-                                            title: const Text('No'),
-                                            dense: true,
-                                            contentPadding: EdgeInsets.zero,
-                                            onChanged: (v) => setDialogState(
-                                                () => selectedImportant =
-                                                    v ?? false))),
-                                  ],
-                                ),
-                              ],
-                            ),
+                          _BooleanField(
+                            label: 'Important *',
+                            value: selectedImportant,
+                            onChanged: (value) =>
+                                setDialogState(() => selectedImportant = value),
                           ),
                           const SizedBox(height: 12),
                           if (!repeatTask) ...[
@@ -727,7 +720,7 @@ Future<Task?> showTaskFormDialog(
                                             const SizedBox(height: 8),
                                             DropdownButtonFormField<String>(
                                               isExpanded: true,
-                                              value: phase.status,
+                                              initialValue: phase.status,
                                               decoration: InputDecoration(
                                                   labelText: 'Phase Status',
                                                   border: OutlineInputBorder(
@@ -757,7 +750,7 @@ Future<Task?> showTaskFormDialog(
                                               },
                                             ),
                                             const SizedBox(height: 8),
-                                            _PhaseBooleanPicker(
+                                            _BooleanField(
                                               label: 'Urgent *',
                                               value: phase.urgent,
                                               onChanged: (value) =>
@@ -765,7 +758,7 @@ Future<Task?> showTaskFormDialog(
                                                       phase.urgent = value),
                                             ),
                                             const SizedBox(height: 8),
-                                            _PhaseBooleanPicker(
+                                            _BooleanField(
                                               label: 'Important *',
                                               value: phase.important,
                                               onChanged: (value) =>
@@ -775,7 +768,8 @@ Future<Task?> showTaskFormDialog(
                                             const SizedBox(height: 8),
                                             DropdownButtonFormField<int>(
                                               isExpanded: true,
-                                              value: phase.durationMinutes,
+                                              initialValue:
+                                                  phase.durationMinutes,
                                               decoration: InputDecoration(
                                                   labelText: 'Estimated Time',
                                                   border: OutlineInputBorder(
@@ -791,9 +785,10 @@ Future<Task?> showTaskFormDialog(
                                                               '$minutes min')))
                                                   .toList(),
                                               onChanged: (value) {
-                                                if (value != null)
+                                                if (value != null) {
                                                   setDialogState(() => phase
                                                       .durationMinutes = value);
+                                                }
                                               },
                                             ),
                                             if (phase.status ==
@@ -801,8 +796,9 @@ Future<Task?> showTaskFormDialog(
                                               const SizedBox(height: 8),
                                               DropdownButtonFormField<int>(
                                                 isExpanded: true,
-                                                value: phase.actualMinutes ??
-                                                    phase.durationMinutes,
+                                                initialValue:
+                                                    phase.actualMinutes ??
+                                                        phase.durationMinutes,
                                                 decoration: InputDecoration(
                                                     labelText:
                                                         'Actual Time Taken',
@@ -820,9 +816,10 @@ Future<Task?> showTaskFormDialog(
                                                                 '$minutes min')))
                                                     .toList(),
                                                 onChanged: (value) {
-                                                  if (value != null)
+                                                  if (value != null) {
                                                     setDialogState(() => phase
                                                         .actualMinutes = value);
+                                                  }
                                                 },
                                               ),
                                               const SizedBox(height: 6),
@@ -932,7 +929,7 @@ Future<Task?> showTaskFormDialog(
                           if (!repeatTask) ...[
                             DropdownButtonFormField<String>(
                               isExpanded: true,
-                              value: selectedPriority,
+                              initialValue: selectedPriority,
                               decoration: InputDecoration(
                                   labelText: 'Priority',
                                   border: OutlineInputBorder(
@@ -946,15 +943,16 @@ Future<Task?> showTaskFormDialog(
                                       value: priority, child: Text(priority)))
                                   .toList(),
                               onChanged: (value) {
-                                if (value != null)
+                                if (value != null) {
                                   setDialogState(
                                       () => selectedPriority = value);
+                                }
                               },
                             ),
                             const SizedBox(height: 12),
                             DropdownButtonFormField<String>(
                               isExpanded: true,
-                              value: selectedStatus,
+                              initialValue: selectedStatus,
                               decoration: InputDecoration(
                                   labelText: 'Status',
                                   border: OutlineInputBorder(
@@ -969,15 +967,16 @@ Future<Task?> showTaskFormDialog(
                                       child: Text(toTitleCase(status))))
                                   .toList(),
                               onChanged: (value) {
-                                if (value != null)
+                                if (value != null) {
                                   setDialogState(() => selectedStatus = value);
+                                }
                               },
                             ),
                             const SizedBox(height: 12),
                           ],
                           DropdownButtonFormField<String>(
                             isExpanded: true,
-                            value: selectedCategory,
+                            initialValue: selectedCategory,
                             decoration: InputDecoration(
                                 labelText: 'Category',
                                 border: OutlineInputBorder(
@@ -1026,8 +1025,9 @@ Future<Task?> showTaskFormDialog(
                                   if (added != null && added.isNotEmpty) {
                                     await hiveService.addCategory(added);
                                     if (!context.mounted) return;
-                                    if (!categories.contains(added))
+                                    if (!categories.contains(added)) {
                                       categories.add(added);
+                                    }
                                     setDialogState(
                                         () => selectedCategory = added);
                                   }
@@ -1043,7 +1043,7 @@ Future<Task?> showTaskFormDialog(
                             const SizedBox(height: 12),
                             DropdownButtonFormField<String>(
                               isExpanded: true,
-                              value: selectedDelegate ?? '__none__',
+                              initialValue: selectedDelegate ?? '__none__',
                               decoration: InputDecoration(
                                   labelText: 'Delegate (Optional)',
                                   border: OutlineInputBorder(
@@ -1100,8 +1100,9 @@ Future<Task?> showTaskFormDialog(
                                     if (added != null && added.isNotEmpty) {
                                       await hiveService.addDelegate(added);
                                       if (!context.mounted) return;
-                                      if (!delegates.contains(added))
+                                      if (!delegates.contains(added)) {
                                         delegates.add(added);
+                                      }
                                       setDialogState(
                                           () => selectedDelegate = added);
                                     }
@@ -1135,7 +1136,7 @@ Future<Task?> showTaskFormDialog(
                   )),
               actions: [
                 if (isEditing &&
-                    initialTask?.repeatTask == false &&
+                    initialTask.repeatTask == false &&
                     onDelete != null)
                   TextButton(
                     onPressed: saving
@@ -1180,15 +1181,17 @@ Future<Task?> showTaskFormDialog(
                               setDialogState(() => saving = true);
                               try {
                                 await onDelete();
-                                if (context.mounted)
+                                if (context.mounted) {
                                   Navigator.of(context).pop();
+                                }
                               } catch (_) {
-                                if (context.mounted)
+                                if (context.mounted) {
                                   setDialogState(() {
                                     saving = false;
                                     saveError =
                                         'Could not delete. Your task is still here. Please retry.';
                                   });
+                                }
                               }
                             }
                           },
@@ -1304,15 +1307,17 @@ Future<Task?> showTaskFormDialog(
                                   repeatTask ? routineEnabled : true,
                             );
                             if (onSave != null) await onSave(result);
-                            if (context.mounted)
+                            if (context.mounted) {
                               Navigator.of(context).pop(result);
+                            }
                           } catch (_) {
-                            if (context.mounted)
+                            if (context.mounted) {
                               setDialogState(() {
                                 saving = false;
                                 saveError =
                                     'Could not save. Your input is still here. Please retry.';
                               });
+                            }
                           }
                         },
                   child: Text(saving ? 'Saving...' : actionLabel),
@@ -1353,14 +1358,7 @@ class _TaskInstructionSection extends StatelessWidget {
     final linked =
         draftInstructions ?? _linkedInstructionsForTask(hiveService, taskName);
     final isDraftMode = draftInstructions != null;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.black12),
-      ),
+    return _TaskFormSection(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1402,7 +1400,7 @@ class _TaskInstructionSection extends StatelessWidget {
                 leading: CircleAvatar(
                     radius: 13,
                     backgroundColor:
-                        Color(instruction.colorValue).withOpacity(0.16),
+                        Color(instruction.colorValue).withAlpha(41),
                     child: Icon(Icons.rule_rounded,
                         color: Color(instruction.colorValue), size: 15)),
                 title: Text(toTitleCase(instruction.name),
@@ -1419,8 +1417,9 @@ class _TaskInstructionSection extends StatelessWidget {
                         initialInstruction: instruction,
                         saveImmediately: !isDraftMode,
                       );
-                      if (updated != null && isDraftMode)
+                      if (updated != null && isDraftMode) {
                         draftInstructions![index] = updated;
+                      }
                       onChanged();
                     } else if (action == 'delete') {
                       if (isDraftMode) {
@@ -1472,8 +1471,9 @@ class _TaskInstructionSection extends StatelessWidget {
                           phaseNames,
                           saveImmediately: !isDraftMode,
                         );
-                        if (instruction != null && isDraftMode)
+                        if (instruction != null && isDraftMode) {
                           draftInstructions!.add(instruction);
+                        }
                         onChanged();
                       },
                 icon: const Icon(Icons.add),
@@ -1490,10 +1490,12 @@ class _TaskInstructionSection extends StatelessWidget {
 String _instructionSummary(InstructionRule instruction) {
   final phase =
       instruction.linkedPhase.isEmpty ? '' : ' • ${instruction.linkedPhase}';
-  if (instruction.isLevelBased)
+  if (instruction.isLevelBased) {
     return '${instruction.levels.length} levels${instruction.unit.isEmpty ? '' : ' • ${instruction.unit}'}$phase';
-  if (instruction.isOptionBased)
+  }
+  if (instruction.isOptionBased) {
     return '${instruction.options.length} options$phase';
+  }
   return 'Simple • +${instruction.bonusPoints} pts • +${instruction.pointsEarned} Points$phase';
 }
 
@@ -1530,31 +1532,6 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
   var repeatType =
       initialInstruction?.repeatType ?? InstructionRule.repeatDaily;
   var instructionType = InstructionRule.typeMultipleOption;
-  var levels = initialInstruction?.levels.isNotEmpty == true
-      ? initialInstruction!.levels
-      : const [
-          InstructionLevel(
-              id: 'level_1',
-              name: 'Level 1',
-              target: 2,
-              unit: 'km',
-              bonusPoints: 30,
-              pointsEarned: 5),
-          InstructionLevel(
-              id: 'level_2',
-              name: 'Level 2',
-              target: 3,
-              unit: 'km',
-              bonusPoints: 40,
-              pointsEarned: 8),
-          InstructionLevel(
-              id: 'level_3',
-              name: 'Level 3',
-              target: 5,
-              unit: 'km',
-              bonusPoints: 60,
-              pointsEarned: 12),
-        ];
   var options = initialInstruction?.options.isNotEmpty == true
       ? initialInstruction!.options
       : const [
@@ -1633,9 +1610,10 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                             ...picked.map((image) => image.path)
                           ];
                           if (instructionCoverImagePath.isEmpty &&
-                              instructionImagePaths.isNotEmpty)
+                              instructionImagePaths.isNotEmpty) {
                             instructionCoverImagePath =
                                 instructionImagePaths.first;
+                          }
                         });
                       },
                       icon: const Icon(Icons.add_photo_alternate_outlined),
@@ -1690,11 +1668,12 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                                 instructionImagePaths = instructionImagePaths
                                     .where((item) => item != path)
                                     .toList();
-                                if (instructionCoverImagePath == path)
+                                if (instructionCoverImagePath == path) {
                                   instructionCoverImagePath =
                                       instructionImagePaths.isEmpty
                                           ? ''
                                           : instructionImagePaths.first;
+                                }
                               }),
                             ),
                           ],
@@ -1704,7 +1683,8 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
                     isExpanded: true,
-                    value: linkedPhase.isEmpty ? '__whole_task__' : linkedPhase,
+                    initialValue:
+                        linkedPhase.isEmpty ? '__whole_task__' : linkedPhase,
                     decoration: const InputDecoration(labelText: 'Attach To'),
                     items: [
                       const DropdownMenuItem(
@@ -1718,7 +1698,7 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                 ],
                 DropdownButtonFormField<String>(
                   isExpanded: true,
-                  value: instructionType,
+                  initialValue: instructionType,
                   decoration:
                       const InputDecoration(labelText: 'Instruction Type'),
                   items: const [InstructionRule.typeMultipleOption]
@@ -1730,7 +1710,7 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                 ),
                 DropdownButtonFormField<String>(
                   isExpanded: true,
-                  value: repeatType,
+                  initialValue: repeatType,
                   decoration: const InputDecoration(labelText: 'Repeat Type'),
                   items: const [
                     InstructionRule.repeatDaily,
@@ -1745,122 +1725,6 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                   onChanged: (value) =>
                       setDialogState(() => repeatType = value ?? repeatType),
                 ),
-                if (false) ...[
-                  TextField(
-                      controller: unitController,
-                      decoration: const InputDecoration(labelText: 'Unit')),
-                  const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('Levels',
-                          style: TextStyle(fontWeight: FontWeight.w900))),
-                  ...levels.asMap().entries.map((entry) {
-                    final index = entry.key;
-                    final level = entry.value;
-                    return ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.emoji_events_outlined),
-                      title: Text(toTitleCase(level.displayLabel)),
-                      subtitle: Text(
-                          '+${level.bonusPoints} points • ${level.pointsEarned} Points'),
-                      trailing: Wrap(
-                        spacing: 4,
-                        children: [
-                          IconButton(
-                            tooltip: 'Edit level',
-                            icon: const Icon(Icons.edit_outlined, size: 18),
-                            onPressed: () async {
-                              final edited = await _showInstructionLevelDialog(
-                                  context, level);
-                              if (edited != null) {
-                                final updatedLevels = [...levels];
-                                updatedLevels[index] = edited;
-                                setDialogState(() => levels = updatedLevels);
-                              }
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'Delete level',
-                            icon: const Icon(Icons.delete_outline, size: 18),
-                            onPressed: levels.length <= 1
-                                ? null
-                                : () => setDialogState(() =>
-                                    levels = [...levels]..removeAt(index)),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () async {
-                        final added = await _showInstructionLevelDialog(
-                            context, null,
-                            defaultUnit: unitController.text.trim());
-                        if (added != null)
-                          setDialogState(() => levels = [...levels, added]);
-                      },
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add Level'),
-                    ),
-                  ),
-                ] else ...[
-                  const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('Options',
-                          style: TextStyle(fontWeight: FontWeight.w900))),
-                  ...options.asMap().entries.map((entry) {
-                    final index = entry.key;
-                    final option = entry.value;
-                    return ListTile(
-                      dense: true,
-                      leading: Text(option.emoji,
-                          style: const TextStyle(fontSize: 22)),
-                      title: Text(toTitleCase(option.name)),
-                      subtitle: Text(
-                          '+${option.bonusPoints} points • ${option.pointsEarned} Points'),
-                      trailing: Wrap(
-                        spacing: 4,
-                        children: [
-                          IconButton(
-                            tooltip: 'Edit option',
-                            icon: const Icon(Icons.edit_outlined, size: 18),
-                            onPressed: () async {
-                              final edited = await _showInstructionOptionDialog(
-                                  context, option);
-                              if (edited != null) {
-                                final updatedOptions = [...options];
-                                updatedOptions[index] = edited;
-                                setDialogState(() => options = updatedOptions);
-                              }
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'Delete option',
-                            icon: const Icon(Icons.delete_outline, size: 18),
-                            onPressed: options.length <= 1
-                                ? null
-                                : () => setDialogState(() =>
-                                    options = [...options]..removeAt(index)),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () async {
-                        final added =
-                            await _showInstructionOptionDialog(context, null);
-                        if (added != null)
-                          setDialogState(() => options = [...options, added]);
-                      },
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add Option'),
-                    ),
-                  ),
-                ],
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
@@ -1937,314 +1801,10 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
   bonusController.dispose();
   xpController.dispose();
   unitController.dispose();
-  if (instruction != null && saveImmediately)
+  if (instruction != null && saveImmediately) {
     await hiveService.saveInstruction(instruction);
+  }
   return instruction;
-}
-
-Future<InstructionLevel?> _showInstructionLevelDialog(
-    BuildContext context, InstructionLevel? initial,
-    {String defaultUnit = 'km'}) async {
-  final nameController = TextEditingController(text: initial?.name ?? 'Level');
-  final targetController = TextEditingController(
-      text: initial == null
-          ? ''
-          : (initial.target % 1 == 0
-              ? initial.target.toStringAsFixed(0)
-              : initial.target.toString()));
-  final unitController =
-      TextEditingController(text: initial?.unit ?? defaultUnit);
-  final pointsController =
-      TextEditingController(text: '${initial?.bonusPoints ?? 20}');
-  final xpController =
-      TextEditingController(text: '${initial?.pointsEarned ?? 5}');
-  try {
-    return await showDialog<InstructionLevel>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(initial == null ? 'Add Level' : 'Edit Level'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                  controller: nameController,
-                  decoration: const InputDecoration(labelText: 'Level Name')),
-              TextField(
-                  controller: targetController,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Target')),
-              TextField(
-                  controller: unitController,
-                  decoration: const InputDecoration(labelText: 'Unit')),
-              TextField(
-                  controller: pointsController,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Bonus Points')),
-              TextField(
-                  controller: xpController,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Bonus Points')),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(
-              context,
-              InstructionLevel(
-                id: initial?.id ??
-                    'level_${DateTime.now().microsecondsSinceEpoch}',
-                name: nameController.text.trim().isEmpty
-                    ? 'Level'
-                    : nameController.text.trim(),
-                target: double.tryParse(targetController.text.trim()) ?? 0,
-                unit: unitController.text.trim(),
-                bonusPoints: int.tryParse(pointsController.text.trim()) ?? 0,
-                pointsEarned: int.tryParse(xpController.text.trim()) ?? 0,
-              ),
-            ),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-  } finally {
-    nameController.dispose();
-    targetController.dispose();
-    unitController.dispose();
-    pointsController.dispose();
-    xpController.dispose();
-  }
-}
-
-Future<InstructionOption?> _showInstructionOptionDialog(
-    BuildContext context, InstructionOption? initial) async {
-  final emojiController = TextEditingController(text: initial?.emoji ?? '🥤');
-  final nameController = TextEditingController(text: initial?.name ?? '');
-  final descriptionController =
-      TextEditingController(text: initial?.description ?? '');
-  final pointsController =
-      TextEditingController(text: '${initial?.bonusPoints ?? 10}');
-  final xpController =
-      TextEditingController(text: '${initial?.pointsEarned ?? 2}');
-  final linkController = TextEditingController();
-  var imagePaths = [...(initial?.imagePaths ?? const <String>[])];
-  var linkUrls = [...(initial?.effectiveLinks ?? const <String>[])];
-  var coverImagePath = initial?.coverImagePath ?? '';
-  try {
-    return await showDialog<InstructionOption>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(initial == null ? 'Add Option' : 'Edit Option'),
-          content: SingleChildScrollView(
-            child: SizedBox(
-              width: 430,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                      controller: nameController,
-                      decoration:
-                          const InputDecoration(labelText: 'Option Name')),
-                  TextField(
-                      controller: pointsController,
-                      keyboardType: TextInputType.number,
-                      decoration:
-                          const InputDecoration(labelText: 'Bonus Points')),
-                  TextField(
-                      controller: xpController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Points')),
-                  TextField(
-                      controller: emojiController,
-                      decoration: const InputDecoration(labelText: 'Emoji')),
-                  const SizedBox(height: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Option Images (${imagePaths.length})',
-                          style: const TextStyle(fontWeight: FontWeight.w900)),
-                      const SizedBox(height: 4),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                            padding: EdgeInsets.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                        onPressed: () async {
-                          final picked = await ImagePicker().pickMultiImage();
-                          if (picked.isEmpty) return;
-                          setDialogState(() {
-                            imagePaths = [
-                              ...imagePaths,
-                              ...picked.map((image) => image.path)
-                            ];
-                            if (coverImagePath.isEmpty && imagePaths.isNotEmpty)
-                              coverImagePath = imagePaths.first;
-                          });
-                        },
-                        icon: const Icon(Icons.add_photo_alternate_outlined),
-                        label: Text(imagePaths.isEmpty
-                            ? 'Choose From Gallery'
-                            : 'Add More Images'),
-                      ),
-                    ],
-                  ),
-                  if (imagePaths.isEmpty)
-                    const Text('No images added yet.',
-                        style: TextStyle(
-                            color: Colors.black54, fontWeight: FontWeight.w700))
-                  else
-                    ...imagePaths.map((path) => ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: Icon(
-                              path == coverImagePath
-                                  ? Icons.star_rounded
-                                  : Icons.image_outlined,
-                              color:
-                                  path == coverImagePath ? Colors.amber : null),
-                          title: Text(path.split('/').last,
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(
-                              path == coverImagePath ? 'Cover image' : 'Image'),
-                          trailing: Wrap(
-                            spacing: 2,
-                            children: [
-                              IconButton(
-                                  tooltip: 'View',
-                                  icon: const Icon(Icons.visibility_outlined,
-                                      size: 18),
-                                  onPressed: () => _showOptionImagePathDialog(
-                                      context, path)),
-                              IconButton(
-                                  tooltip: 'Change Cover',
-                                  icon: const Icon(Icons.star_border_rounded,
-                                      size: 18),
-                                  onPressed: () => setDialogState(
-                                      () => coverImagePath = path)),
-                              IconButton(
-                                tooltip: 'Remove',
-                                icon:
-                                    const Icon(Icons.delete_outline, size: 18),
-                                onPressed: () => setDialogState(() {
-                                  imagePaths = imagePaths
-                                      .where((item) => item != path)
-                                      .toList();
-                                  if (coverImagePath == path)
-                                    coverImagePath = imagePaths.isEmpty
-                                        ? ''
-                                        : imagePaths.first;
-                                }),
-                              ),
-                            ],
-                          ),
-                        )),
-                  const SizedBox(height: 10),
-                  const Text('Website / Video Links Optional',
-                      style: TextStyle(fontWeight: FontWeight.w900)),
-                  Row(
-                    children: [
-                      Expanded(
-                          child: TextField(
-                              controller: linkController,
-                              decoration: const InputDecoration(
-                                  hintText: 'https://youtube.com/...'))),
-                      IconButton(
-                        tooltip: 'Add Link',
-                        icon: const Icon(Icons.add_link),
-                        onPressed: () => setDialogState(() {
-                          final link = linkController.text.trim();
-                          if (link.isEmpty || linkUrls.contains(link)) return;
-                          linkUrls = [...linkUrls, link];
-                          linkController.clear();
-                        }),
-                      ),
-                    ],
-                  ),
-                  if (linkUrls.isEmpty)
-                    const Text('No links added yet.',
-                        style: TextStyle(
-                            color: Colors.black54, fontWeight: FontWeight.w700))
-                  else
-                    ...linkUrls.map((link) => ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.link),
-                          title: Text(link,
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          trailing: Wrap(
-                            spacing: 2,
-                            children: [
-                              TextButton.icon(
-                                  onPressed: () =>
-                                      _copyOptionLink(context, link),
-                                  icon: const Icon(Icons.open_in_new, size: 18),
-                                  label: const Text('Open Link')),
-                              IconButton(
-                                tooltip: 'Remove Link',
-                                icon:
-                                    const Icon(Icons.delete_outline, size: 18),
-                                onPressed: () => setDialogState(() => linkUrls =
-                                    linkUrls
-                                        .where((item) => item != link)
-                                        .toList()),
-                              ),
-                            ],
-                          ),
-                        )),
-                  TextField(
-                      controller: descriptionController,
-                      maxLines: 2,
-                      decoration:
-                          const InputDecoration(labelText: 'Description')),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(
-                context,
-                InstructionOption(
-                  id: initial?.id ??
-                      'option_${DateTime.now().microsecondsSinceEpoch}',
-                  name: nameController.text.trim().isEmpty
-                      ? 'Option'
-                      : nameController.text.trim(),
-                  bonusPoints: int.tryParse(pointsController.text.trim()) ?? 0,
-                  pointsEarned: int.tryParse(xpController.text.trim()) ?? 0,
-                  emoji: emojiController.text.trim().isEmpty
-                      ? '•'
-                      : emojiController.text.trim(),
-                  description: descriptionController.text.trim(),
-                  imagePaths: imagePaths,
-                  coverImagePath: coverImagePath,
-                  linkUrl: linkUrls.isEmpty ? '' : linkUrls.first,
-                  linkUrls: linkUrls,
-                ),
-              ),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-  } finally {
-    emojiController.dispose();
-    nameController.dispose();
-    descriptionController.dispose();
-    pointsController.dispose();
-    xpController.dispose();
-    linkController.dispose();
-  }
 }
 
 void _showOptionImagePathDialog(BuildContext context, String path) {
@@ -2294,15 +1854,6 @@ String _imageTitleFromPath(String path) {
   final fileName = parts.isEmpty ? 'Option Image' : parts.last;
   final dotIndex = fileName.lastIndexOf('.');
   return dotIndex <= 0 ? fileName : fileName.substring(0, dotIndex);
-}
-
-Future<void> _copyOptionLink(BuildContext context, String rawLink) async {
-  final link = rawLink.trim();
-  if (link.isEmpty) return;
-  await Clipboard.setData(ClipboardData(text: link));
-  if (!context.mounted) return;
-  ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text('Link copied: $link')));
 }
 
 class _ScheduleDraft {
@@ -2375,7 +1926,9 @@ TimeOfDay? _parseTimeOfDay(String raw) {
       hour < 0 ||
       hour > 23 ||
       minute < 0 ||
-      minute > 59) return null;
+      minute > 59) {
+    return null;
+  }
   return TimeOfDay(hour: hour, minute: minute);
 }
 
@@ -2436,21 +1989,44 @@ Future<bool> showQuickAddTaskDialog(
   final result = await showTaskFormDialog(context,
       date: date, onSave: (task) => hiveService.addTask(task.dueDate, task));
   if (result != null) {
-    if (context.mounted)
+    if (context.mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Task saved')));
+    }
     return true;
   }
 
   return false;
 }
 
-class _PhaseBooleanPicker extends StatelessWidget {
+class _TaskFormSection extends StatelessWidget {
+  const _TaskFormSection({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _BooleanField extends StatelessWidget {
   final String label;
   final bool value;
   final ValueChanged<bool> onChanged;
 
-  const _PhaseBooleanPicker({
+  const _BooleanField({
     required this.label,
     required this.value,
     required this.onChanged,
@@ -2458,41 +2034,34 @@ class _PhaseBooleanPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.black12),
-      ),
+    return _TaskFormSection(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-          Row(
-            children: [
-              Expanded(
-                child: RadioListTile<bool>(
-                  value: true,
-                  groupValue: value,
-                  title: const Text('Yes'),
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (next) => onChanged(next ?? false),
+          RadioGroup<bool>(
+            groupValue: value,
+            onChanged: (next) => onChanged(next ?? false),
+            child: const Row(
+              children: [
+                Expanded(
+                  child: RadioListTile<bool>(
+                    value: true,
+                    title: Text('Yes'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
                 ),
-              ),
-              Expanded(
-                child: RadioListTile<bool>(
-                  value: false,
-                  groupValue: value,
-                  title: const Text('No'),
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (next) => onChanged(next ?? false),
+                Expanded(
+                  child: RadioListTile<bool>(
+                    value: false,
+                    title: Text('No'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -2546,6 +2115,18 @@ class _ProjectPhaseDraft {
         descriptionController: TextEditingController(),
       );
 
+  factory _ProjectPhaseDraft.fromStep(TaskStep step) => _ProjectPhaseDraft(
+        id: step.id,
+        status: step.status,
+        durationMinutes: step.minutes,
+        urgent: step.urgent,
+        important: step.important,
+        actualMinutes: step.actualMinutes,
+        completedAt: step.completedAt,
+        nameController: TextEditingController(text: step.name),
+        descriptionController: TextEditingController(text: step.description),
+      );
+
   static List<_ProjectPhaseDraft> fromTask(Task? task) {
     final steps = task == null ? <TaskStep>[] : taskSteps(task);
     if (steps.isEmpty) {
@@ -2554,20 +2135,7 @@ class _ProjectPhaseDraft {
             minutes: normalizeTaskDuration(task?.estimatedMinutes))
       ];
     }
-    return steps
-        .map((step) => _ProjectPhaseDraft(
-              id: step.id,
-              status: step.status,
-              durationMinutes: step.minutes,
-              urgent: step.urgent,
-              important: step.important,
-              actualMinutes: step.actualMinutes,
-              completedAt: step.completedAt,
-              nameController: TextEditingController(text: step.name),
-              descriptionController:
-                  TextEditingController(text: step.description),
-            ))
-        .toList();
+    return steps.map(_ProjectPhaseDraft.fromStep).toList();
   }
 
   static List<TaskStep> toSteps(List<_ProjectPhaseDraft> phases) => phases
@@ -2600,17 +2168,19 @@ class _ProjectPhaseDraft {
     if (statuses.every((status) => status == 'completed')) return 'Completed';
     if (statuses.every((status) => status == 'cancelled')) return 'Cancelled';
     if (statuses
-        .any((status) => status == 'completed' || status == 'in progress'))
+        .any((status) => status == 'completed' || status == 'in progress')) {
       return 'In Progress';
+    }
     return fallbackStatus;
   }
 
   static int totalMinutes(List<_ProjectPhaseDraft> phases) {
     final active = toSteps(phases);
-    if (active.isEmpty)
+    if (active.isEmpty) {
       return phases.isEmpty
           ? defaultTaskDurationMinutes
           : phases.first.durationMinutes;
+    }
     return active.fold<int>(0, (sum, step) => sum + step.minutes);
   }
 }

@@ -1,29 +1,60 @@
 import 'dart:async';
-
-import 'package:flutter/material.dart';
+import 'dart:io' show FileSystemException;
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'models/task_model.dart';
 import 'models/motivation_motto.dart';
 import 'services/hive_service.dart';
+import 'services/hive_migration_backup.dart';
 import 'screens/productivity_timeline_view.dart';
 import 'constants/dashboard_themes.dart';
 import 'utils/text_formatters.dart';
 import 'widgets/app_text.dart';
+import 'widgets/dashboard_wallpaper_background.dart';
 import 'screens/home_views.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   _configureFlutterFrameworkErrorFiltering();
-  await Hive.initFlutter();
+  await runWithMomentumStorage(() => MyApp(hiveService: HiveService.instance));
+}
 
-  if (!Hive.isAdapterRegistered(0)) {
-    Hive.registerAdapter(TaskAdapter());
+Future<void> runWithMomentumStorage(Widget Function() buildApp) async {
+  try {
+    await Hive.initFlutter();
+    await HiveService.instance.init();
+    runApp(buildApp());
+  } catch (error) {
+    if (error is! HiveMigrationException &&
+        error is! HiveError &&
+        error is! FileSystemException) {
+      rethrow;
+    }
+    runApp(MaterialApp(
+      home: Scaffold(
+        appBar: AppBar(title: const Text('Momentum storage')),
+        body: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(error is HiveMigrationException
+                  ? error.message
+                  : 'Momentum could not open or back up your database.'),
+              const SizedBox(height: 12),
+              const Text(
+                  'Keep your app data. Check available storage or use a compatible Momentum version before retrying.'),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => runWithMomentumStorage(buildApp),
+                child: const Text('Try again'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ));
   }
-
-  await HiveService.instance.init();
-
-  runApp(MyApp(hiveService: HiveService.instance));
 }
 
 void _configureFlutterFrameworkErrorFiltering() {
@@ -48,44 +79,31 @@ class MyApp extends StatelessWidget {
   const MyApp({super.key, required this.hiveService, this.fontFamilyOverride});
 
   TextTheme _googleFontTextTheme(AppFontFamily fontFamily, TextTheme base) {
-    switch (fontFamily) {
-      case AppFontFamily.modern:
-        return GoogleFonts.interTextTheme(base);
-      case AppFontFamily.elegant:
-        return GoogleFonts.poppinsTextTheme(base);
-      case AppFontFamily.minimal:
-        return GoogleFonts.manropeTextTheme(base);
-      case AppFontFamily.friendly:
-        return GoogleFonts.nunitoTextTheme(base);
-      case AppFontFamily.professional:
-        return GoogleFonts.robotoTextTheme(base);
-      case AppFontFamily.premium:
-        return GoogleFonts.outfitTextTheme(base);
-      case AppFontFamily.classic:
-        return GoogleFonts.latoTextTheme(base);
-      case AppFontFamily.reading:
-        return GoogleFonts.merriweatherTextTheme(base);
-      case AppFontFamily.rounded:
-        return GoogleFonts.quicksandTextTheme(base);
-      case AppFontFamily.tech:
-        return GoogleFonts.spaceGroteskTextTheme(base);
-      case AppFontFamily.luxury:
-        return GoogleFonts.plusJakartaSansTextTheme(base);
-      case AppFontFamily.futuristic:
-        return GoogleFonts.soraTextTheme(base);
-    }
-  }
+    TextStyle font(TextStyle? style) =>
+        GoogleFonts.getFont(fontFamily.familyName, textStyle: style);
 
-  FontWeight _strongerWeight(FontWeight weight, int steps) {
-    final nextIndex =
-        (weight.index + steps).clamp(0, FontWeight.values.length - 1).toInt();
-    return FontWeight.values[nextIndex];
+    return TextTheme(
+      displayLarge: font(base.displayLarge),
+      displayMedium: font(base.displayMedium),
+      displaySmall: font(base.displaySmall),
+      headlineLarge: font(base.headlineLarge),
+      headlineMedium: font(base.headlineMedium),
+      headlineSmall: font(base.headlineSmall),
+      titleLarge: font(base.titleLarge),
+      titleMedium: font(base.titleMedium),
+      titleSmall: font(base.titleSmall),
+      bodyLarge: font(base.bodyLarge),
+      bodyMedium: font(base.bodyMedium),
+      bodySmall: font(base.bodySmall),
+      labelLarge: font(base.labelLarge),
+      labelMedium: font(base.labelMedium),
+      labelSmall: font(base.labelSmall),
+    );
   }
 
   TextTheme _textThemeFor(
     DashboardThemeStyle style, {
     required AppFontFamily fontFamily,
-    required AppFontScale fontScale,
     required AppFontWeightChoice fontWeight,
   }) {
     final baseMaterial =
@@ -94,78 +112,39 @@ class MyApp extends StatelessWidget {
     final base = fontFamilyOverride == null
         ? _googleFontTextTheme(fontFamily, baseMaterial)
         : baseMaterial.apply(fontFamily: fontFamilyOverride);
-    const scale = 1.0;
-    final selectedWeight = fontWeight.weight;
-    final isGamified = style.type == DashboardThemeType.gamified;
-    final isMinimal = style.type == DashboardThemeType.minimal;
-    final isCalm = style.type == DashboardThemeType.calm;
+    final initial = base.apply(
+      bodyColor: style.textPrimary,
+      displayColor: style.textPrimary,
+    );
+    final regular = fontWeight.weight;
+    final emphasis =
+        regular.value < FontWeight.w500.value ? FontWeight.w500 : regular;
 
-    TextStyle? themed(TextStyle? source,
-        {FontWeight? weight, double letterSpacing = 0}) {
-      if (source == null) return null;
-      return source.copyWith(
-        color: style.textPrimary,
-        fontSize: source.fontSize == null ? null : source.fontSize! * scale,
-        fontWeight: weight ?? selectedWeight,
-        letterSpacing: letterSpacing,
-      );
-    }
-
-    return base
-        .apply(
-          bodyColor: style.textPrimary,
-          displayColor: style.textPrimary,
-        )
-        .copyWith(
-          displayLarge: themed(base.displayLarge,
-              weight: isGamified
-                  ? FontWeight.w900
-                  : _strongerWeight(selectedWeight, 2)),
-          displayMedium: themed(base.displayMedium,
-              weight: isGamified
-                  ? FontWeight.w900
-                  : _strongerWeight(selectedWeight, 2)),
-          headlineSmall: themed(
-            base.headlineSmall,
-            weight: isGamified
-                ? FontWeight.w900
-                : _strongerWeight(selectedWeight, 2),
-            letterSpacing: isGamified
-                ? 0.8
-                : isMinimal
-                    ? 1.2
-                    : 0,
-          ),
-          titleLarge: themed(
-            base.titleLarge,
-            weight: _strongerWeight(selectedWeight, 3),
-            letterSpacing: isCalm
-                ? 0.4
-                : isMinimal
-                    ? 1.0
-                    : 0,
-          ),
-          titleMedium: themed(
-            base.titleMedium,
-            weight: isGamified
-                ? FontWeight.w900
-                : _strongerWeight(selectedWeight, 1),
-            letterSpacing: isMinimal ? 0.8 : 0,
-          ),
-          bodyLarge: themed(base.bodyLarge),
-          bodyMedium: themed(base.bodyMedium,
-              weight: isGamified ? FontWeight.w600 : selectedWeight),
-          bodySmall: themed(base.bodySmall, weight: selectedWeight)
-              ?.copyWith(color: style.textMuted),
-          labelLarge: themed(
-            base.labelLarge,
-            weight: _strongerWeight(selectedWeight, 2),
-            letterSpacing: isMinimal ? 0.7 : 0,
-          ),
-          labelMedium: themed(base.labelMedium, weight: selectedWeight),
-          labelSmall: themed(base.labelSmall, weight: selectedWeight)
-              ?.copyWith(color: style.textMuted),
+    TextStyle? role(TextStyle? source, FontWeight weight, {Color? color}) =>
+        source?.copyWith(
+          color: color,
+          fontWeight: weight,
+          letterSpacing: 0,
+          fontFeatures: const [FontFeature.tabularFigures()],
         );
+
+    return initial.copyWith(
+      displayLarge: role(initial.displayLarge, emphasis),
+      displayMedium: role(initial.displayMedium, emphasis),
+      displaySmall: role(initial.displaySmall, emphasis),
+      headlineLarge: role(initial.headlineLarge, emphasis),
+      headlineMedium: role(initial.headlineMedium, emphasis),
+      headlineSmall: role(initial.headlineSmall, emphasis),
+      titleLarge: role(initial.titleLarge, emphasis),
+      titleMedium: role(initial.titleMedium, emphasis),
+      titleSmall: role(initial.titleSmall, emphasis),
+      bodyLarge: role(initial.bodyLarge, regular),
+      bodyMedium: role(initial.bodyMedium, regular),
+      bodySmall: role(initial.bodySmall, regular, color: style.textMuted),
+      labelLarge: role(initial.labelLarge, emphasis),
+      labelMedium: role(initial.labelMedium, regular),
+      labelSmall: role(initial.labelSmall, regular, color: style.textMuted),
+    );
   }
 
   @override
@@ -180,11 +159,18 @@ class MyApp extends StatelessWidget {
         final appTextTheme = _textThemeFor(
           dashboardStyle,
           fontFamily: hiveService.getAppFontFamily(),
-          fontScale: hiveService.getAppFontScale(),
           fontWeight: hiveService.getAppFontWeight(),
         );
         final dashboardTheme =
             AppThemeColors.fromDashboardStyle(dashboardStyle);
+        final border = dashboardStyle.textPrimary.withValues(alpha: 0.12);
+        final primary = dashboardStyle.primary;
+        final onPrimary =
+            primary.computeLuminance() >= 0.179 ? Colors.black : Colors.white;
+        final controlShape = RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+        );
+        const controlSize = Size(48, 48);
         return MaterialApp(
           title: 'Momentum',
           debugShowCheckedModeBanner: false,
@@ -197,25 +183,43 @@ class MyApp extends StatelessWidget {
             useMaterial3: true,
             visualDensity: VisualDensity.standard,
             materialTapTargetSize: MaterialTapTargetSize.padded,
-            inputDecorationTheme: const InputDecorationTheme(
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.all(16)),
+            inputDecorationTheme: InputDecorationTheme(
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              contentPadding: const EdgeInsets.all(16),
+            ),
             filledButtonTheme: FilledButtonThemeData(
-                style: FilledButton.styleFrom(minimumSize: const Size(48, 48))),
+              style: FilledButton.styleFrom(
+                backgroundColor: primary,
+                foregroundColor: onPrimary,
+                minimumSize: controlSize,
+                shape: controlShape,
+              ),
+            ),
             outlinedButtonTheme: OutlinedButtonThemeData(
-                style:
-                    OutlinedButton.styleFrom(minimumSize: const Size(48, 48))),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: dashboardStyle.textPrimary,
+                minimumSize: controlSize,
+                shape: controlShape,
+              ),
+            ),
+            textButtonTheme: TextButtonThemeData(
+              style: TextButton.styleFrom(shape: controlShape),
+            ),
             brightness:
                 dashboardStyle.dark ? Brightness.dark : Brightness.light,
             colorScheme: ColorScheme.fromSeed(
               seedColor: dashboardStyle.primary,
-              primary: dashboardStyle.primary,
+              primary: primary,
               secondary: dashboardStyle.secondary,
               surface: dashboardStyle.surface,
-              onPrimary: dashboardTheme.inverseText,
+              onPrimary: onPrimary,
               onSecondary: AppThemeColors.readableTextOn(
                   dashboardStyle.secondary, dashboardStyle),
               onSurface: dashboardStyle.textPrimary,
+              onSurfaceVariant: dashboardStyle.textMuted,
+              outlineVariant: border,
               brightness:
                   dashboardStyle.dark ? Brightness.dark : Brightness.light,
             ),
@@ -226,11 +230,27 @@ class MyApp extends StatelessWidget {
                 displayColor: dashboardTheme.inverseText),
             extensions: [dashboardTheme],
             appBarTheme: AppBarTheme(
-              backgroundColor: dashboardStyle.primary,
-              foregroundColor: dashboardStyle.primary.computeLuminance() > 0.179
-                  ? Colors.black
-                  : Colors.white,
-              elevation: dashboardStyle.dark ? 0 : 2,
+              backgroundColor: dashboardStyle.background,
+              foregroundColor: dashboardStyle.textPrimary,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+              titleTextStyle: appTextTheme.titleLarge,
+              iconTheme: IconThemeData(
+                color: dashboardStyle.textMuted,
+                size: 20,
+              ),
+            ),
+            navigationBarTheme: NavigationBarThemeData(
+              indicatorShape: controlShape,
+            ),
+            navigationRailTheme: NavigationRailThemeData(
+              indicatorShape: controlShape,
+            ),
+            dividerTheme: DividerThemeData(
+              color: border,
+              space: 1,
+              thickness: 1,
             ),
             bottomNavigationBarTheme: BottomNavigationBarThemeData(
               backgroundColor: dashboardStyle.surface,
@@ -239,7 +259,17 @@ class MyApp extends StatelessWidget {
             ),
             cardTheme: CardThemeData(
               color: dashboardStyle.surface,
-              surfaceTintColor: dashboardStyle.elevatedSurface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                side: BorderSide(color: border),
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            dialogTheme: DialogThemeData(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
             ),
             progressIndicatorTheme: ProgressIndicatorThemeData(
               color: dashboardStyle.primary,
@@ -247,22 +277,29 @@ class MyApp extends StatelessWidget {
               circularTrackColor: dashboardStyle.elevatedSurface,
             ),
             floatingActionButtonTheme: FloatingActionButtonThemeData(
-              backgroundColor: dashboardStyle.primary,
-              foregroundColor: dashboardTheme.inverseText,
+              backgroundColor: primary,
+              foregroundColor: onPrimary,
+              elevation: 0,
+              focusElevation: 0,
+              hoverElevation: 0,
+              shape: controlShape,
             ),
             chipTheme: ChipThemeData(
-              selectedColor: dashboardStyle.primary.withOpacity(0.18),
+              selectedColor: dashboardStyle.primary.withAlpha(46),
               backgroundColor: dashboardStyle.elevatedSurface,
               labelStyle: appTextTheme.labelLarge
                   ?.copyWith(color: dashboardStyle.textPrimary),
               secondaryLabelStyle: appTextTheme.labelLarge
                   ?.copyWith(color: dashboardStyle.textPrimary),
-              side: BorderSide(color: dashboardStyle.primary.withOpacity(0.18)),
+              side: BorderSide(color: border),
+              shape: controlShape,
             ),
             elevatedButtonTheme: ElevatedButtonThemeData(
               style: ElevatedButton.styleFrom(
                 backgroundColor: dashboardTheme.filledButton,
-                foregroundColor: dashboardTheme.buttonText,
+                foregroundColor: onPrimary,
+                elevation: 0,
+                shape: controlShape,
               ),
             ),
           ),
@@ -315,7 +352,20 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleState = state;
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_flushLocalStorage());
+    }
     if (state == AppLifecycleState.resumed) _scheduleMottoReminder();
+  }
+
+  Future<void> _flushLocalStorage() async {
+    try {
+      await widget.hiveService.flush();
+    } catch (error) {
+      debugPrint('Could not flush local storage: $error');
+    }
   }
 
   void _handleMottoStorageChanged() {
@@ -339,7 +389,9 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     _mottoReminderSignature = _currentMottoReminderSignature();
     final settings = widget.hiveService.getMottoReminderSettings();
     if (!settings.popupEnabled ||
-        widget.hiveService.getNextMotivationMotto() == null) return;
+        widget.hiveService.getNextMotivationMotto() == null) {
+      return;
+    }
     var interval = Duration(minutes: settings.frequencyMinutes.clamp(15, 120));
     final snooze = _mottoSnoozedUntil?.difference(DateTime.now());
     if (snooze != null && snooze > interval) interval = snooze;
@@ -438,6 +490,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isTodayHome = _selectedIndex == 0 && !_canGoBack[0];
     final content = IndexedStack(
       index: _selectedIndex,
       children: List.generate(
@@ -505,7 +559,36 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                               icon: Icon(Icons.grid_view), label: Text('More')),
                         ])
                   : const SizedBox.shrink(),
-              Expanded(child: content),
+              Expanded(
+                child: ValueListenableBuilder(
+                  valueListenable: widget.hiveService.getBoxListenable(),
+                  child: Theme(
+                    data: theme.copyWith(
+                      scaffoldBackgroundColor: Colors.transparent,
+                      appBarTheme: theme.appBarTheme.copyWith(
+                        backgroundColor: Colors.transparent,
+                        surfaceTintColor: Colors.transparent,
+                        scrolledUnderElevation: 0,
+                      ),
+                    ),
+                    child: content,
+                  ),
+                  builder: (context, _, child) {
+                    final palette = widget.hiveService.getDashboardPalette();
+                    final style = DashboardThemeStyle.of(
+                      widget.hiveService.getDashboardTheme(),
+                      palette: palette,
+                    );
+                    return DashboardWallpaperBackground(
+                      palette: palette,
+                      style: style,
+                      overlayOpacity:
+                          isTodayHome ? null : (style.dark ? 0.64 : 0.56),
+                      child: child!,
+                    );
+                  },
+                ),
+              ),
             ]),
             bottomNavigationBar: wide
                 ? null
@@ -545,5 +628,8 @@ class _AppTextScaler extends TextScaler {
   @override
   double scale(double fontSize) => platform.scale(fontSize) * factor;
   @override
-  double get textScaleFactor => platform.textScaleFactor * factor;
+  double get textScaleFactor {
+    const referenceSize = 14.0;
+    return scale(referenceSize) / referenceSize;
+  }
 }

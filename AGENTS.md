@@ -1,3 +1,8 @@
+## App backgrounds
+
+- Preserve existing screen backgrounds during future updates. Change a background only when the user explicitly requests that change.
+- Show the selected palette's wallpaper across all app screens, including detail screens. Preserve the wallpaper assets, palette mappings, and crop. The wallpaper stays fixed in the viewport while content scrolls. Keep Today's original tint and full-screen placement behind its app bar.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

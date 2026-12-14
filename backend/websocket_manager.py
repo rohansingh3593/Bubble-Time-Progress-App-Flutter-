@@ -7,8 +7,7 @@ class WebSocketManager:
     def __init__(self):
         self.active_connections: dict[str, list[WebSocket]] = {}
 
-    async def connect(self, user_id: str, websocket: WebSocket):
-        await websocket.accept()
+    def connect(self, user_id: str, websocket: WebSocket):
         self.active_connections.setdefault(user_id, []).append(websocket)
 
     def disconnect(self, user_id: str, websocket: WebSocket):

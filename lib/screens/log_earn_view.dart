@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../constants/dashboard_themes.dart';
 import '../models/instruction.dart';
@@ -68,7 +68,6 @@ class _LogEarnViewState extends State<LogEarnView> {
                 .clamp(0.0, 1.0)
                 .toDouble();
         return Scaffold(
-          backgroundColor: style.background,
           body: SafeArea(
             child: Center(
               child: ConstrainedBox(
@@ -81,20 +80,20 @@ class _LogEarnViewState extends State<LogEarnView> {
                         _header(style),
                         const SizedBox(height: 20),
                         _dateSelector(style),
-                        const SizedBox(height: 22),
+                        const SizedBox(height: 24),
                         Row(children: [
                           Expanded(
-                              child: Text('All Tasks',
+                              child: Text('All tasks',
                                   style: TextStyle(
                                       color: style.textPrimary,
                                       fontSize: 22,
-                                      fontWeight: FontWeight.w900))),
+                                      fontWeight: FontWeight.w500))),
                           TextButton.icon(
                               onPressed: _isFuture || _busy
                                   ? null
                                   : () => _selectAll(tasks),
                               icon: const Icon(Icons.done_all_rounded),
-                              label: const Text('Select All')),
+                              label: const Text('Select all')),
                         ]),
                         if (_selectedIds.isNotEmpty)
                           Wrap(spacing: 8, children: [
@@ -131,24 +130,12 @@ class _LogEarnViewState extends State<LogEarnView> {
                                       _metric(
                                           style,
                                           width,
-                                          Icons.monetization_on_rounded,
                                           'Reward budget (INR)',
-                                          '${reward.availableRupees}',
-                                          style.accent),
-                                      _metric(
-                                          style,
-                                          width,
-                                          Icons.local_fire_department_rounded,
-                                          'Current Streak',
-                                          '${lifetime.currentStreak} ${lifetime.currentStreak == 1 ? 'Day' : 'Days'}',
-                                          style.secondary),
-                                      _metric(
-                                          style,
-                                          width,
-                                          Icons.trending_up_rounded,
-                                          "Today's Progress",
-                                          '${(progress * 100).round()}%',
-                                          style.primary),
+                                          '${reward.availableRupees}'),
+                                      _metric(style, width, 'Current streak',
+                                          '${lifetime.currentStreak} ${lifetime.currentStreak == 1 ? 'day' : 'days'}'),
+                                      _metric(style, width, "Today's progress",
+                                          '${(progress * 100).round()}%'),
                                     ]);
                               }),
                               const SizedBox(height: 16),
@@ -186,7 +173,7 @@ class _LogEarnViewState extends State<LogEarnView> {
         child: SingleChildScrollView(
           controller: _filterScrollController,
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(bottom: 8),
           child: Row(
             children: _filters.map((filter) {
               final selected = filter == _selectedFilter;
@@ -201,7 +188,7 @@ class _LogEarnViewState extends State<LogEarnView> {
                             _selectedFilter = filter;
                             _selectedIds.clear();
                           }),
-                  selectedColor: style.primary.withOpacity(.18),
+                  selectedColor: style.primary.withAlpha(46),
                 ),
               );
             }).toList(),
@@ -288,63 +275,39 @@ class _LogEarnViewState extends State<LogEarnView> {
                 style: TextStyle(
                     color: style.textPrimary,
                     fontSize: 26,
-                    fontWeight: FontWeight.w900))),
+                    fontWeight: FontWeight.w500))),
         const SizedBox(width: 48),
       ]);
 
-  Widget _metric(DashboardThemeStyle style, double width, IconData icon,
-          String label, String value, Color color) =>
+  Widget _metric(DashboardThemeStyle style, double width, String label,
+          String value) =>
       Container(
         width: width,
-        constraints: const BoxConstraints(minHeight: 100),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
             color: style.surface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: color.withOpacity(.25))),
+            borderRadius: BorderRadius.circular(12),
+            border:
+                Border.all(color: style.textPrimary.withValues(alpha: 0.12))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: color),
-          const SizedBox(height: 12),
-          Text(label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  color: style.textMuted, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          TweenAnimationBuilder<double>(
-              tween: Tween(
-                  begin: 0,
-                  end: double.tryParse(
-                          value.replaceAll(RegExp(r'[^0-9.]'), '')) ??
-                      0),
-              duration: const Duration(milliseconds: 550),
-              builder: (_, number, __) => Text(
-                  value.contains('%')
-                      ? '${number.round()}%'
-                      : value.contains('Day')
-                          ? '${number.round()} ${number.round() == 1 ? 'Day' : 'Days'}'
-                          : '${number.round()}',
-                  style: TextStyle(
-                      color: style.textPrimary,
-                      fontSize: 25,
-                      fontWeight: FontWeight.w900)))
+          Text(label, style: TextStyle(color: style.textMuted)),
+          const SizedBox(height: 4),
+          Text(value, style: Theme.of(context).textTheme.headlineSmall),
         ]),
       );
 
   Widget _rewardBanner(DashboardThemeStyle style, LogRewardMilestone milestone,
           int days, double progress) =>
       Container(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
             color: style.surface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: style.accent.withOpacity(.25))),
+            borderRadius: BorderRadius.circular(12),
+            border:
+                Border.all(color: style.textPrimary.withValues(alpha: 0.12))),
         child: Row(children: [
-          CircleAvatar(
-              backgroundColor: style.accent.withOpacity(.18),
-              foregroundColor: style.accent,
-              child: const Icon(Icons.card_giftcard_rounded)),
-          const SizedBox(width: 14),
+          Icon(Icons.card_giftcard_outlined, size: 20, color: style.textMuted),
+          const SizedBox(width: 12),
           Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -354,14 +317,11 @@ class _LogEarnViewState extends State<LogEarnView> {
                     style: TextStyle(
                         color: style.textPrimary, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 12),
-                TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: progress),
-                    duration: const Duration(milliseconds: 650),
-                    builder: (_, value, __) => LinearProgressIndicator(
-                        value: value,
-                        minHeight: 8,
-                        borderRadius: BorderRadius.circular(99),
-                        color: style.accent)),
+                LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 4,
+                    borderRadius: BorderRadius.circular(4),
+                    color: style.primary),
                 const SizedBox(height: 8),
                 Text('$days / ${milestone.qualifyingDays} qualifying days',
                     style: TextStyle(color: style.textMuted))
@@ -484,7 +444,7 @@ class _LogEarnViewState extends State<LogEarnView> {
                                             ? TextDecoration.lineThrough
                                             : null)),
                                 Text(
-                                    '${_occurrenceLabel(task)}${_scheduleLabel(task) == null ? '' : ' ? ${_scheduleLabel(task)}'}',
+                                    '${_occurrenceLabel(task)}${_scheduleLabel(task) == null ? '' : ' · ${_scheduleLabel(task)}'}',
                                     style:
                                         Theme.of(context).textTheme.bodySmall),
                               ])))),
@@ -496,12 +456,6 @@ class _LogEarnViewState extends State<LogEarnView> {
             ])));
   }
 
-  Widget _meta(DashboardThemeStyle style, IconData icon, String text) =>
-      Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 14, color: style.textMuted),
-        const SizedBox(width: 4),
-        Text(text, style: TextStyle(color: style.textMuted, fontSize: 12))
-      ]);
   Widget _empty(DashboardThemeStyle style) => Padding(
       padding: const EdgeInsets.all(32),
       child: Center(
@@ -515,13 +469,12 @@ class _LogEarnViewState extends State<LogEarnView> {
               color: style.surface, borderRadius: BorderRadius.circular(18)),
           child: Row(children: [
             Expanded(
-                child:
-                    _summaryValue(style, "Day's Total Earned", '🪙 +$points')),
+                child: _summaryValue(style, 'Points earned today', '+$points')),
             Container(
-                width: 1, height: 42, color: style.textMuted.withOpacity(.2)),
+                width: 1, height: 42, color: style.textMuted.withAlpha(51)),
             Expanded(
                 child: _summaryValue(
-                    style, 'Tasks Completed', '$completed / $total'))
+                    style, 'Tasks completed', '$completed / $total'))
           ]));
   Widget _summaryValue(DashboardThemeStyle style, String label, String value) =>
       Column(children: [
@@ -579,7 +532,9 @@ class _LogEarnViewState extends State<LogEarnView> {
     for (final task in selected) {
       if (!mounted) break;
       if (!await changeTaskCompletion(
-          context, widget.hiveService, task, _day, true)) break;
+          context, widget.hiveService, task, _day, true)) {
+        break;
+      }
       _selectedIds.remove(task.id);
       completed++;
     }
@@ -685,26 +640,16 @@ class _LogEarnViewState extends State<LogEarnView> {
         initialDate: _day,
         firstDate: DateTime(2000),
         lastDate: DateTime.now().add(const Duration(days: 3650)));
-    if (picked != null && mounted)
+    if (picked != null && mounted) {
       setState(() {
         _selectedDate = picked;
         _selectedIds.clear();
       });
+    }
   }
 
   bool _isCompleted(Task task) =>
       task.done || task.status.toLowerCase() == 'completed';
-  int _taskEarned(Task task) {
-    final events = widget.hiveService
-        .calculateProductivitySnapshotForDate(_day)
-        .pointEvents;
-    final normalized = task.task.trim().toLowerCase();
-    return events
-        .where(
-            (event) => event.title.trim().toLowerCase().startsWith(normalized))
-        .fold<int>(0, (total, event) => total + event.totalPoints);
-  }
-
   String? _scheduleLabel(Task task) {
     if (task.hourSlot == null) return null;
     final startMinutes = task.hourSlot! * 60;
@@ -790,27 +735,5 @@ class _LogEarnViewState extends State<LogEarnView> {
       'Dec'
     ];
     return '${_sameDay(_day, DateTime.now()) ? 'Today, ' : ''}${_day.day} ${months[_day.month - 1]} ${_day.year}';
-  }
-
-  String _hour(int hour) {
-    final h = hour % 12 == 0 ? 12 : hour % 12;
-    return '$h:00 ${hour < 12 ? 'AM' : 'PM'}';
-  }
-
-  IconData _categoryIcon(String category) {
-    switch (category.toLowerCase()) {
-      case 'health':
-        return Icons.favorite_rounded;
-      case 'work':
-        return Icons.work_rounded;
-      case 'study':
-        return Icons.menu_book_rounded;
-      case 'finance':
-        return Icons.savings_rounded;
-      case 'journal':
-        return Icons.auto_stories_rounded;
-      default:
-        return Icons.checklist_rounded;
-    }
   }
 }

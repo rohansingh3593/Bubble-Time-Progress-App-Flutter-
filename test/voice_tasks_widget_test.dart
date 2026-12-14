@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:momentum/screens/voice_tasks_screen.dart';
@@ -108,7 +108,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Add walk for five minutes');
     await tester.tap(find.text('Analyse command'));
     await tester.pumpAndSettle();
-    expect(find.text('ADD: walk'), findsOneWidget);
+    expect(find.text('Add · walk'), findsOneWidget);
     expect(taskService.tasks, isEmpty);
     await tester.pumpWidget(const SizedBox());
     expect(capture.disposed, isTrue);

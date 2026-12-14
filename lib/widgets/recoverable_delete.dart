@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 Future<bool> recoverableDelete(
   BuildContext context, {
@@ -27,28 +27,31 @@ Future<bool> recoverableDelete(
     try {
       await restore();
     } catch (_) {
-      if (messenger.mounted)
+      if (messenger.mounted) {
         messenger.showSnackBar(SnackBar(
           content: const Text('Could not restore. Please retry.'),
           duration: const Duration(days: 1),
           action: SnackBarAction(label: 'Retry', onPressed: tryRestore),
         ));
+      }
     }
   }
 
   try {
     await remove();
-    if (messenger.mounted)
+    if (messenger.mounted) {
       messenger.showSnackBar(SnackBar(
         duration: const Duration(seconds: 10),
         content: Text('$label deleted'),
         action: SnackBarAction(label: 'Undo', onPressed: tryRestore),
       ));
+    }
     return true;
   } catch (_) {
-    if (messenger.mounted)
+    if (messenger.mounted) {
       messenger.showSnackBar(
           const SnackBar(content: Text('Could not delete. Please retry.')));
+    }
     return false;
   }
 }

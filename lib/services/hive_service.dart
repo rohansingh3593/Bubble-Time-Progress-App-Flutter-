@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' show ClientException;
 import '../models/instruction.dart';
 import '../models/journal_entry.dart';
 import '../models/journey_entry.dart';
@@ -15,14 +16,65 @@ import '../utils/entity_id.dart';
 import '../models/user_profile.dart';
 import '../constants/dashboard_themes.dart';
 import '../services/api_client.dart';
+import 'hive_migration_backup.dart';
 import '../services/sync_service.dart';
 import '../utils/task_time_utils.dart';
 
+enum CloudSyncState {
+  disconnected,
+  connecting,
+  synchronizing,
+  connected,
+  connectedWithIssues,
+  failed
+}
+
+typedef _CloudTask = ({
+  Task task,
+  String entityId,
+  bool hasEntityId,
+  List<(String, Task)> records,
+});
+typedef _CloudSnapshotResult = ({
+  Set<String> blocked,
+  Set<String> present,
+  bool canReconcile,
+  int unresolved,
+});
+
+class CloudSyncException implements Exception {
+  const CloudSyncException(this.message);
+
+  final String message;
+}
+
 class HiveService {
-  HiveService._privateConstructor();
+  HiveService._privateConstructor({
+    this.boxName = 'tasksBox',
+    this.cloudSyncAvailable = _cloudSyncEnabled,
+    this.apiBaseUrl = _cloudApiBaseUrl,
+    this.webSocketUrl = _cloudWebSocketUrl,
+  });
+
+  @visibleForTesting
+  HiveService.forTesting({
+    required String boxName,
+    required String apiBaseUrl,
+    required String webSocketUrl,
+  }) : this._privateConstructor(
+          boxName: boxName,
+          cloudSyncAvailable: true,
+          apiBaseUrl: apiBaseUrl,
+          webSocketUrl: webSocketUrl,
+        );
+
   static final HiveService instance = HiveService._privateConstructor();
 
-  static const _boxName = 'tasksBox';
+  final String boxName;
+  final bool cloudSyncAvailable;
+  final String apiBaseUrl;
+  final String webSocketUrl;
+
   static const _categoriesKey = '__meta_categories__';
   static const _delegatesKey = '__meta_delegates__';
   static const _usernameKey = '__meta_username__';
@@ -64,7 +116,8 @@ class HiveService {
   static const _followSystemThemeKey = '__meta_follow_system_theme__';
   static const _autoDayNightKey = '__meta_auto_day_night__';
   static const _adaptiveColorsKey = '__meta_adaptive_colors__';
-  static const int _currentSchemaVersion = 3;
+  static const int _currentSchemaVersion = 4;
+  static const _legacyCloudConflictsKey = '__meta_legacy_cloud_conflicts__';
   static const bool _cloudSyncEnabled = bool.fromEnvironment(
     'MOMENTUM_CLOUD_SYNC_ENABLED',
     defaultValue: false,
@@ -77,10 +130,9 @@ class HiveService {
     'MOMENTUM_WS_URL',
     defaultValue: 'wss://api.momentum.com/ws',
   );
-  static const String _cloudUserId = String.fromEnvironment(
-    'MOMENTUM_USER_ID',
-    defaultValue: 'dev-user',
-  );
+  static const _cloudAccountKey = '__meta_cloud_account__';
+  static const _knownCloudTasksKey = '__meta_known_cloud_tasks__';
+  static final _occurrenceIdSuffix = RegExp(r':occ:\d{4}-\d{2}-\d{2}$');
 
   static const List<String> _defaultCategories = [
     'Work',
@@ -91,11 +143,24 @@ class HiveService {
     _dailyJournalCategory,
   ];
   late Box<List> _box;
+  final _cloudState = ValueNotifier(CloudSyncState.disconnected);
+  ValueListenable<CloudSyncState> get cloudSyncState => _cloudState;
+  String? cloudSyncError;
+  int cloudSyncIssueCount = 0;
+
+  bool get _hasCloudSession =>
+      _cloudState.value == CloudSyncState.connected ||
+      _cloudState.value == CloudSyncState.connectedWithIssues;
+
   ApiClient? _cloudApiClient;
   SyncService? _cloudSyncService;
+  bool _connectingCloud = false;
+  bool _refreshRequested = false;
   Timer? _cloudPullDebounce;
-  bool _applyingCloudTasks = false;
-  Future<void> _taskMoveQueue = Future<void>.value();
+  String? _cloudOwner;
+  Future<void> _cloudQueue = Future<void>.value();
+  Future<void> _cloudShutdown = Future<void>.value();
+  Future<void> _taskWriteQueue = Future<void>.value();
 
   Future<void> init() async {
     if (!Hive.isAdapterRegistered(1)) {
@@ -105,175 +170,442 @@ class HiveService {
       Hive.registerAdapter(TaskAdapter());
     }
 
-    _box = await Hive.openBox<List>(_boxName);
+    _box = await Hive.openBox<List>(boxName, crashRecovery: false);
     await _runMigrationsIfNeeded();
     await _recoverPendingTaskMove();
-    await _dedupeRecurringTasksOnStartup();
     await refreshProductivitySnapshotsFromTasks();
-    await _startCloudSyncIfEnabled();
   }
 
-  Future<void> _startCloudSyncIfEnabled() async {
-    if (!_cloudSyncEnabled) return;
+  static const _pendingCloudPrefix = '__cloud_pending__';
 
-    final apiClient =
-        ApiClient(baseUrl: _cloudApiBaseUrl, userId: _cloudUserId);
-    _cloudApiClient = apiClient;
-    _cloudSyncService = SyncService(
-      websocketUrl: _cloudWebSocketUrl,
-      userId: _cloudUserId,
-      apiClient: apiClient,
-    );
-
-    try {
-      _cloudSyncService!.connect(onEvent: _handleCloudEvent);
-    } catch (error) {
-      debugPrint('Cloud sync websocket unavailable: $error');
+  Future<void> connectCloudSync(String token) async {
+    if (!cloudSyncAvailable || _connectingCloud) {
+      throw const CloudSyncException(
+          'A synchronization attempt is already in progress or unavailable.');
+    }
+    if (!kDebugMode &&
+        (Uri.parse(apiBaseUrl).scheme != 'https' ||
+            Uri.parse(webSocketUrl).scheme != 'wss')) {
+      throw const CloudSyncException('Cloud sync requires HTTPS and WSS.');
     }
 
-    await pullCloudTasks();
+    _connectingCloud = true;
+    _closeCloudSession();
+    _cloudState.value = CloudSyncState.connecting;
+    cloudSyncError = null;
+    cloudSyncIssueCount = 0;
+    final apiClient = ApiClient(baseUrl: apiBaseUrl, accessToken: token);
+    final sync = SyncService(websocketUrl: webSocketUrl, apiClient: apiClient);
+    try {
+      await _cloudShutdown;
+      _cloudApiClient = apiClient;
+      _cloudSyncService = sync;
+      final owner = await _retryCloudRequest(apiClient.fetchOwner);
+      final account = [apiBaseUrl, owner];
+      final existing = _box.get(_cloudAccountKey);
+      if (existing != null && !listEquals(existing, account)) {
+        throw const CloudSyncException(
+            'This local database is linked to another sync account.');
+      }
+
+      _cloudState.value = CloudSyncState.synchronizing;
+      await sync.connect(
+        onEvent: _handleCloudEvent,
+        onDisconnected: () {
+          if (identical(sync, _cloudSyncService) && !_connectingCloud) {
+            _cloudFailed(const CloudSyncException(
+                'Cloud sync was disconnected. Reconnect to retry.'));
+          }
+        },
+      );
+      _cloudOwner = owner;
+      await _queueCloudOperation(() => _synchronizeCloud(apiClient, owner));
+      if (!sync.isConnected || !identical(sync, _cloudSyncService)) {
+        throw const CloudSyncException(
+            'The live connection closed during sync. Reconnect to retry.');
+      }
+      _reportCloudOutcome();
+      if (_refreshRequested) _scheduleCloudPull();
+    } catch (error) {
+      final failure = _cloudFailed(error);
+      throw failure;
+    } finally {
+      _connectingCloud = false;
+    }
+  }
+
+  Future<void> disconnectCloudSync() async {
+    _closeCloudSession();
+    cloudSyncError = null;
+    _cloudState.value = CloudSyncState.disconnected;
+    await _cloudShutdown;
+    await _cloudQueue;
+  }
+
+  void _closeCloudSession() {
+    _cloudPullDebounce?.cancel();
+    _cloudOwner = null;
+    _refreshRequested = false;
+    final sync = _cloudSyncService;
+    _cloudSyncService = null;
+    _cloudApiClient = null;
+    if (sync != null) _cloudShutdown = sync.dispose();
+  }
+
+  CloudSyncException _cloudFailed(Object error) {
+    final message = switch (error) {
+      CloudSyncException(:final message) => message,
+      ApiException(statusCode: 401 || 403) =>
+        'The server rejected the token. Check it and reconnect.',
+      ApiException(statusCode: 409) =>
+        'A remote task has a conflicting identity. Review the records before retrying.',
+      FormatException() =>
+        'The server returned incomplete task data. Local tasks are still available.',
+      _ =>
+        'Cloud sync could not finish. Check the server and reconnect to retry.',
+    };
+    _closeCloudSession();
+    cloudSyncError = message;
+    _cloudState.value = CloudSyncState.failed;
+    return CloudSyncException(message);
+  }
+
+  Future<T> _retryCloudRequest<T>(Future<T> Function() request) async {
+    const delays = [
+      Duration(milliseconds: 200),
+      Duration(milliseconds: 500),
+    ];
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await request().timeout(const Duration(seconds: 8));
+      } catch (error) {
+        final retryable = error is TimeoutException ||
+            error is ClientException ||
+            (error is ApiException &&
+                (error.statusCode == 408 ||
+                    error.statusCode == 429 ||
+                    error.statusCode >= 500));
+        if (!retryable || attempt == delays.length) rethrow;
+        await Future<void>.delayed(delays[attempt]);
+      }
+    }
+  }
+
+  Future<void> _queueCloudOperation(Future<void> Function() action) {
+    final operation = _cloudQueue.then((_) => action());
+    _cloudQueue = operation.catchError((Object _) {});
+    return operation;
   }
 
   Future<void> pullCloudTasks() async {
     final apiClient = _cloudApiClient;
-    if (!_cloudSyncEnabled || apiClient == null) return;
-
+    final owner = _cloudOwner;
+    if (apiClient == null || owner == null || !_hasCloudSession) return;
     try {
-      final payloads =
-          await apiClient.fetchTasks().timeout(const Duration(seconds: 8));
-      _applyingCloudTasks = true;
-      final touchedDates = <DateTime>{};
-
-      for (final payload in payloads) {
-        final task = ApiClient.taskFromPayload(payload);
-        await _upsertCloudTaskLocally(task,
-            cloudTaskId: payload['task_id']?.toString());
-        touchedDates.add(
-            DateTime(task.dueDate.year, task.dueDate.month, task.dueDate.day));
-      }
-
-      for (final date in touchedDates) {
-        await recalculateProductivitySnapshotForDate(date);
-      }
+      await _queueCloudOperation(() async {
+        if (!identical(apiClient, _cloudApiClient)) return;
+        _refreshRequested = false;
+        await _synchronizeCloud(apiClient, owner);
+        if (identical(apiClient, _cloudApiClient)) _reportCloudOutcome();
+      });
     } catch (error) {
-      debugPrint('Cloud task pull failed: $error');
-    } finally {
-      _applyingCloudTasks = false;
+      if (identical(apiClient, _cloudApiClient)) _cloudFailed(error);
     }
+  }
+
+  Future<void> _synchronizeCloud(ApiClient client, String owner) async {
+    Future<_CloudSnapshotResult> refresh() async {
+      final snapshot =
+          await _retryCloudRequest(() => client.fetchTaskSnapshot(owner));
+      return _applyCloudSnapshot(client, owner, snapshot.records,
+          authoritative: snapshot.authoritative);
+    }
+
+    var snapshot = await refresh();
+    final writes = await _sendPendingCloudWrites(client, snapshot);
+    if (writes.sent) snapshot = await refresh();
+    cloudSyncIssueCount = snapshot.unresolved + writes.unresolved;
+  }
+
+  void _reportCloudOutcome() {
+    _cloudState.value = cloudSyncIssueCount == 0
+        ? CloudSyncState.connected
+        : CloudSyncState.connectedWithIssues;
   }
 
   void _handleCloudEvent(String event, Map<String, dynamic> data) {
-    if (!_cloudSyncEnabled) return;
-
-    if (event == 'task_deleted') {
-      unawaited(_deleteCloudTaskLocally(data['task_id']?.toString()));
-      return;
-    }
-
-    if (event == 'task_created' ||
-        event == 'task_updated' ||
-        event == 'task_completed' ||
-        event == 'schedule_changed') {
-      unawaited(_applyCloudTaskEvent(data));
-    }
-  }
-
-  Future<void> _applyCloudTaskEvent(Map<String, dynamic> data) async {
-    try {
-      _applyingCloudTasks = true;
-      final task = ApiClient.taskFromPayload(data);
-      await _upsertCloudTaskLocally(task,
-          cloudTaskId: data['task_id']?.toString());
-      await recalculateProductivitySnapshotForDate(task.dueDate);
-    } catch (error) {
-      debugPrint('Cloud task event apply failed: $error');
-      _scheduleCloudPull();
-    } finally {
-      _applyingCloudTasks = false;
+    // Deletion notifications can arrive late or be missed entirely. Only
+    // the authenticated complete snapshot can confirm a known task is gone.
+    if (const {
+      'task_created',
+      'task_updated',
+      'task_completed',
+      'schedule_changed',
+      'task_deleted',
+    }.contains(event)) {
+      _refreshRequested = true;
+      if (!_connectingCloud) _scheduleCloudPull();
     }
   }
 
   void _scheduleCloudPull() {
     _cloudPullDebounce?.cancel();
-    _cloudPullDebounce = Timer(const Duration(milliseconds: 500), () {
+    _cloudPullDebounce = Timer(const Duration(milliseconds: 220), () {
       unawaited(pullCloudTasks());
     });
   }
 
-  Future<void> _upsertCloudTaskLocally(Task task, {String? cloudTaskId}) async {
-    final key = _formatKey(task.dueDate);
-    final tasks = _storedTasksForDate(task.dueDate);
-    final index = tasks.indexWhere((candidate) {
-      return _cloudTaskId(candidate) == cloudTaskId ||
-          _matchesTaskIdentity(candidate, task);
+  Map<String, List<(String, Task)>> _localCloudIndex() {
+    final index = <String, List<(String, Task)>>{};
+    for (final key in _taskDateKeys) {
+      for (final task in _box.get(key)!.cast<Task>()) {
+        if (_isDailyJournalTask(task)) continue;
+        for (final id in {_cloudTaskId(task), task.id}) {
+          (index[id] ??= []).add((key, task));
+        }
+      }
+    }
+    return index;
+  }
+
+  List<(String, Task)> _matchingCloudRecords(
+      Map<String, List<(String, Task)>> index, String key, String entityId,
+      {required bool hasEntityId}) {
+    final records = {...?index[key], ...?index[entityId]}.toList();
+    if (records.map((item) => item.$2.id).toSet().length > 1 ||
+        (hasEntityId && records.any((item) => item.$2.id != entityId))) {
+      throw const FormatException('A remote task has a conflicting identity.');
+    }
+    return records;
+  }
+
+  Map<String, String> get _knownCloudTasks => {
+        for (final entry in (_box.get(_knownCloudTasksKey) ?? []))
+          entry[0] as String: entry[1] as String,
+      };
+
+  Future<void> _saveKnownCloudTasks(Map<String, String> known) => _box.put(
+      _knownCloudTasksKey,
+      known.entries.map((entry) => [entry.key, entry.value]).toList());
+
+  Future<_CloudSnapshotResult> _applyCloudSnapshot(
+      ApiClient client, String owner, List<dynamic> records,
+      {required bool authoritative}) async {
+    return _serializeTaskWrites(() async {
+      if (!identical(client, _cloudApiClient) || owner != _cloudOwner) {
+        throw const CloudSyncException(
+            'Cloud sync was interrupted. Reconnect to retry.');
+      }
+      final account = [apiBaseUrl, owner];
+      final linked = _box.get(_cloudAccountKey);
+      if (linked != null && !listEquals(linked, account)) {
+        throw const CloudSyncException(
+            'The snapshot belongs to a different account.');
+      }
+
+      final index = _localCloudIndex();
+      final retired = _legacyCloudConflicts;
+      final blocked = <String>{};
+      final present = <String>{};
+      final tasks = <String, _CloudTask>{};
+      final keysByLocalId = <String, List<String>>{};
+      var unresolved = 0;
+      for (final (position, record) in records.indexed) {
+        String? key;
+        try {
+          if (record is! Map<String, dynamic>) {
+            throw const FormatException('Invalid task record.');
+          }
+          key = ApiClient.requiredTaskId(record);
+          if (!present.add(key)) {
+            throw const FormatException('Duplicate remote task key.');
+          }
+          if (retired.contains(key)) continue;
+          final entityId = ApiClient.taskEntityId(record);
+          final hasEntityId = record['entity_id'] != null;
+          final matches = _matchingCloudRecords(index, key, entityId,
+              hasEntityId: hasEntityId);
+          final task = ApiClient.taskFromPayload(record,
+              existing: matches.firstOrNull?.$2);
+          tasks[key] = (
+            task: task,
+            entityId: entityId,
+            hasEntityId: hasEntityId,
+            records: matches
+          );
+          (keysByLocalId[task.id] ??= []).add(key);
+        } on FormatException catch (error) {
+          debugPrint('Cloud task row ${position + 1}: ${error.message}');
+          if (key != null) blocked.add(key);
+          unresolved++;
+        }
+      }
+
+      for (final keys
+          in keysByLocalId.values.where((keys) => keys.length > 1)) {
+        final entity = tasks[keys.first]!.entityId;
+        if (keys.contains(entity) &&
+            !blocked.contains(entity) &&
+            keys.every((key) =>
+                tasks[key]!.hasEntityId && tasks[key]!.entityId == entity)) {
+          // A repaired entity can retain an archival alias on the server.
+          retired.addAll(keys.where((key) => key != entity));
+        } else {
+          blocked.addAll(keys);
+          unresolved++;
+          debugPrint('Cloud snapshot contains conflicting task identities.');
+        }
+      }
+      tasks.removeWhere(
+          (key, _) => blocked.contains(key) || retired.contains(key));
+      if (tasks.isEmpty && unresolved > 0) {
+        throw const CloudSyncException(
+            'The server returned no usable task records. Review the remote records before retrying.');
+      }
+
+      if (linked == null) await _box.put(_cloudAccountKey, account);
+      final known = _knownCloudTasks;
+      final canReconcile = authoritative && unresolved == 0;
+      for (final entry in tasks.entries) {
+        final matches = entry.value.records;
+        final updated = _withNormalizedTaskName(entry.value.task);
+        final original = matches.firstOrNull?.$2;
+        final localKey = original == null ? entry.key : _cloudTaskId(original);
+        if (_box.containsKey('$_pendingCloudPrefix$localKey') ||
+            _box.containsKey('$_pendingCloudPrefix${entry.key}')) {
+          // A validated row for the same entity means a queued edit must
+          // update it, even if the first upload raced the snapshot.
+          if (localKey == entry.key) known[entry.key] = updated.id;
+          continue;
+        }
+        final target = _formatKey(updated.dueDate);
+        if (matches.length != 1 ||
+            matches.single.$1 != target ||
+            !mapEquals(
+              ApiClient.taskToPayload(original!)..remove('steps'),
+              ApiClient.taskToPayload(updated)..remove('steps'),
+            ) ||
+            !_sameCloudSteps(original, updated)) {
+          await _recordTaskMove(
+              matches.map((item) => item.$1).toSet().toList(), updated);
+        }
+        known[entry.key] = updated.id;
+      }
+      if (canReconcile) {
+        for (final id
+            in known.keys.toSet().difference(present).difference(retired)) {
+          if (_box.containsKey('$_pendingCloudPrefix$id')) continue;
+          for (final key in _taskDateKeys.toList()) {
+            final previous = _box.get(key)!.cast<Task>();
+            final remaining = previous
+                .where((task) =>
+                    task.id != known[id] ||
+                    _cloudTaskId(task) != id ||
+                    _isDailyJournalTask(task))
+                .toList();
+            if (remaining.length == previous.length) continue;
+            await _box.put(key, remaining);
+            await recalculateProductivitySnapshotForDate(DateTime.parse(key));
+          }
+          known.remove(id);
+        }
+      }
+      await _saveKnownCloudTasks(known);
+      if (retired.isNotEmpty) {
+        await _box.put(_legacyCloudConflictsKey, retired.toList());
+      }
+      return (
+        blocked: blocked,
+        present: present,
+        canReconcile: canReconcile,
+        unresolved: unresolved
+      );
     });
-
-    if (index >= 0) {
-      final existing = tasks[index];
-      tasks[index] = _withNormalizedTaskName(task.copyWith(
-        id: existing.id,
-        legacyCloudId: existing.legacyCloudId,
-        steps: task.steps ?? existing.steps,
-      ));
-    } else {
-      tasks.add(_withNormalizedTaskName(task));
-    }
-
-    await _putTasksForKey(key, tasks);
   }
 
-  Future<void> _deleteCloudTaskLocally(String? cloudTaskId) async {
-    if (cloudTaskId == null || cloudTaskId.trim().isEmpty) return;
+  bool _sameCloudSteps(Task left, Task right) {
+    final a = left.steps;
+    final b = right.steps;
+    if (a == null || b == null) return a == b;
+    return a.length == b.length &&
+        a.indexed
+            .every((entry) => mapEquals(entry.$2.toMap(), b[entry.$1].toMap()));
+  }
 
-    try {
-      _applyingCloudTasks = true;
-      for (final key in _box.keys) {
-        if (key is! String || DateTime.tryParse(key) == null) continue;
-        final rawList = _box.get(key);
-        if (rawList == null) continue;
-        final tasks = rawList.cast<Task>().toList();
-        final nextTasks =
-            tasks.where((task) => _cloudTaskId(task) != cloudTaskId).toList();
-        if (nextTasks.length == tasks.length) continue;
+  Iterable<String> get _pendingCloudKeys => _box.keys
+      .whereType<String>()
+      .where((key) => key.startsWith(_pendingCloudPrefix));
 
-        await _putTasksForKey(key, nextTasks, dedupeRecurring: false);
-        await recalculateProductivitySnapshotForDate(DateTime.parse(key));
+  Future<({bool sent, int unresolved})> _sendPendingCloudWrites(
+      ApiClient client, _CloudSnapshotResult snapshot) async {
+    var sent = false;
+    var unresolved = 0;
+    for (final key in _pendingCloudKeys.toList()) {
+      if (!identical(client, _cloudApiClient)) break;
+      final pending = _box.get(key);
+      if (pending == null) continue;
+      final task = pending[1] as Task;
+      final id = _cloudTaskId(task);
+      final delete = pending[0] == true;
+      final knownId = _knownCloudTasks[id];
+      final known = knownId == task.id;
+      if (_legacyCloudConflicts.contains(id) ||
+          snapshot.blocked.contains(id) ||
+          (knownId != null && !known) ||
+          (!delete &&
+              known &&
+              snapshot.canReconcile &&
+              !snapshot.present.contains(id))) {
+        // Keep the pending local record for review. An edit is never used
+        // to recreate a task the authoritative server says is gone.
+        unresolved++;
+        continue;
       }
-    } finally {
-      _applyingCloudTasks = false;
-    }
-  }
 
-  void _syncCloudUpsert(Task task) {
-    final apiClient = _cloudApiClient;
-    if (!_cloudSyncEnabled ||
-        _applyingCloudTasks ||
-        apiClient == null ||
-        _isDailyJournalTask(task)) return;
-
-    unawaited(() async {
       try {
-        await apiClient.createTask(task).timeout(const Duration(seconds: 8));
-      } catch (error) {
-        debugPrint('Cloud task upsert failed: $error');
+        if (delete) {
+          await _retryCloudRequest(() => client.deleteTask(task));
+        } else if (known || snapshot.present.contains(id)) {
+          // A deletion can race the snapshot. PUT fails if the task is gone;
+          // POST would recreate it and undo the remote deletion.
+          await _retryCloudRequest(() => client.updateTask(task));
+        } else {
+          await _retryCloudRequest(() => client.createTask(task));
+        }
+      } on ApiException catch (error) {
+        if (error.statusCode == 409 || (!delete && error.statusCode == 404)) {
+          unresolved++;
+          continue;
+        }
+        if (!delete || error.statusCode != 404) rethrow;
+        // An earlier delete can have committed before its response was lost.
       }
-    }());
+      sent = true;
+      await _serializeTaskWrites(() async {
+        final known = _knownCloudTasks;
+        if (delete) {
+          known.remove(id);
+        } else {
+          known[id] = task.id;
+        }
+        await _saveKnownCloudTasks(known);
+        if (identical(_box.get(key), pending)) await _box.delete(key);
+      });
+    }
+    return (sent: sent, unresolved: unresolved);
   }
 
-  void _syncCloudDelete(Task task) {
-    final apiClient = _cloudApiClient;
-    if (!_cloudSyncEnabled ||
-        _applyingCloudTasks ||
-        apiClient == null ||
-        _isDailyJournalTask(task)) return;
+  Future<void> _syncCloudUpsert(Task task) => _queueCloudWrite(task, false);
+  Future<void> _syncCloudDelete(Task task) => _queueCloudWrite(task, true);
 
-    unawaited(() async {
-      try {
-        await apiClient.deleteTask(task).timeout(const Duration(seconds: 8));
-      } catch (error) {
-        debugPrint('Cloud task delete failed: $error');
-      }
-    }());
+  Future<void> _queueCloudWrite(Task task, bool delete) async {
+    if (!cloudSyncAvailable ||
+        !_box.containsKey(_cloudAccountKey) ||
+        _isDailyJournalTask(task)) {
+      return;
+    }
+    await _box.put('$_pendingCloudPrefix${_cloudTaskId(task)}', [delete, task]);
+    if (_hasCloudSession) _scheduleCloudPull();
   }
 
   String _cloudTaskId(Task task) => ApiClient.taskCloudId(task);
@@ -282,26 +614,12 @@ class HiveService {
     return task.copyWith(task: task.task.trim(), steps: taskSteps(task));
   }
 
-  Future<void> _dedupeRecurringTasksOnStartup() async {
-    for (final key in _box.keys) {
-      if (key is! String) continue;
-      if (DateTime.tryParse(key) == null) continue;
-      final rawList = _box.get(key);
-      if (rawList == null) continue;
-      final tasks = rawList.cast<Task>().toList();
-      final deduped = _dedupeRecurringTasksForDate(tasks);
-      if (deduped.length != tasks.length) {
-        await _box.put(key, deduped);
-      }
-    }
-  }
-
   List<Task> _dedupeRecurringTasksForDate(List<Task> tasks) {
     final result = <Task>[];
     final recurringIndex = <String, int>{};
 
     for (final task in tasks) {
-      if (!task.repeatTask) {
+      if (!task.repeatTask || task.id.startsWith('recovery:')) {
         result.add(task);
         continue;
       }
@@ -336,47 +654,108 @@ class HiveService {
 
   Future<void> _runMigrationsIfNeeded() async {
     final storedVersion = _readStoredSchemaVersion();
-    if (storedVersion >= _currentSchemaVersion) return;
+    if (storedVersion > _currentSchemaVersion || storedVersion < 0) {
+      throw const HiveMigrationException(
+          'This database requires a different Momentum version.');
+    }
+    if (storedVersion == _currentSchemaVersion) return;
 
+    await backupBeforeMigration(_box, storedVersion);
+    await _recoverPendingTaskMove();
     if (storedVersion < 1) {
       await _migrateToV1();
     }
 
-    if (storedVersion < 3) {
-      await _migrateTaskIdentityAndSteps();
-    }
-
+    await _migrateTaskIdentityAndSteps(generateLegacyAlias: storedVersion < 3);
+    // Hive readers decode the append-only history as well as current rows.
+    // Remove superseded type-1 frames after the live records and backup are safe.
+    await _box.compact();
     await _box.put(_schemaVersionKey, <int>[_currentSchemaVersion]);
+    await _box.flush();
   }
 
   /// Writes every legacy date list before the version marker. A retry preserves
   /// IDs already written, and the original descriptions are never discarded.
-  Future<void> _migrateTaskIdentityAndSteps() async {
+  Future<void> _migrateTaskIdentityAndSteps(
+      {required bool generateLegacyAlias}) async {
+    final dateKeys = _taskDateKeys.toList();
+    final reserved = <String, Set<String>>{};
+    final originalIds = <String>{};
+    String? aliasFor(Task task) =>
+        task.legacyCloudId ??
+        (generateLegacyAlias ? ApiClient.legacyTaskCloudId(task) : null);
+    for (final key in dateKeys) {
+      for (final task in _box.get(key)!.cast<Task>()) {
+        originalIds.add(task.id);
+        (reserved[aliasFor(task) ?? task.id] ??= {}).add(task.id);
+      }
+    }
+    final conflicts = _legacyCloudConflicts;
+    conflicts.addAll(reserved.entries
+        .where((entry) => entry.value.length > 1)
+        .map((e) => e.key));
+    if (conflicts.isNotEmpty) {
+      await _box.put(_legacyCloudConflictsKey, conflicts.toList());
+      await _box.flush();
+    }
     final taskIds = <String>{};
     final stepIds = <String>{};
-    for (final key in _box.keys.toList()) {
-      if (key is! String || DateTime.tryParse(key) == null) continue;
-      final records = (_box.get(key) ?? <Task>[]).cast<Task>();
+    final remoteIds = <String>{};
+    for (final key in dateKeys) {
+      final records = _box.get(key)!.cast<Task>();
       final migrated = <Task>[];
       for (final task in records) {
         var id = task.id;
-        while (!taskIds.add(id)) { id = newEntityId(); }
+        if (!taskIds.add(id)) {
+          do {
+            id = newEntityId();
+          } while (originalIds.contains(id) || !taskIds.add(id));
+        }
+        var alias = aliasFor(task);
+        if (conflicts.contains(alias) || id != task.id) alias = null;
+        if (conflicts.contains(alias ?? id) ||
+            remoteIds.contains(alias ?? id) ||
+            (alias == null &&
+                (reserved[id]?.any((owner) => owner != task.id) ?? false))) {
+          var separateKey = 'resolved:$id';
+          while (reserved.containsKey(separateKey) ||
+              conflicts.contains(separateKey) ||
+              remoteIds.contains(separateKey)) {
+            separateKey = 'resolved:$separateKey';
+          }
+          alias = separateKey;
+        }
+        // Keep a repaired mapping explicit while a pre-v3 migration can retry.
+        if (generateLegacyAlias && alias == null) alias = id;
+        remoteIds.add(alias ?? id);
         final steps = <TaskStep>[];
         for (final step in taskSteps(task)) {
           var stepId = step.id;
-          while (!stepIds.add(stepId)) { stepId = newEntityId(); }
+          while (!stepIds.add(stepId)) {
+            stepId = newEntityId();
+          }
           steps.add(step.copyWith(id: stepId));
         }
         migrated.add(task.copyWith(
           id: id,
           steps: steps,
-          legacyCloudId: task.legacyCloudId ?? ApiClient.legacyTaskCloudId(task),
+          legacyCloudId: alias,
+          clearLegacyCloudId: alias == null,
         ));
       }
       await _box.put(key, migrated);
     }
     await _box.flush();
   }
+
+  Iterable<String> get _taskDateKeys => _box.keys
+      .whereType<String>()
+      .where((key) => DateTime.tryParse(key) != null);
+
+  Set<String> get _legacyCloudConflicts =>
+      (_box.get(_legacyCloudConflictsKey) ?? []).cast<String>().toSet();
+
+  int get legacyCloudConflictCount => _legacyCloudConflicts.length;
 
   int _readStoredSchemaVersion() {
     final raw = _box.get(_schemaVersionKey);
@@ -385,11 +764,14 @@ class HiveService {
     if (raw.isNotEmpty) {
       final value = raw.first;
       if (value is int) return value;
-      if (value is num) return value.toInt();
-      if (value is String) return int.tryParse(value) ?? 0;
+      if (value is String) {
+        final version = int.tryParse(value);
+        if (version != null) return version;
+      }
     }
 
-    return 0;
+    throw const HiveMigrationException(
+        'The database version could not be read.');
   }
 
   Future<void> _migrateToV1() async {
@@ -516,8 +898,7 @@ class HiveService {
   String _recurringSeriesKey(Task task) =>
       '${task.task.trim().toLowerCase()}|${task.category.trim().toLowerCase()}|${_normalizedRepeatFrequency(task.repeatFrequency)}';
 
-  String _nonRoutineTaskKey(Task task) =>
-      task.id;
+  String _nonRoutineTaskKey(Task task) => task.id;
 
   bool _recurrenceAppliesOn(Task task, DateTime start, DateTime day) {
     if (day.isBefore(start)) return false;
@@ -539,6 +920,14 @@ class HiveService {
   /// Log & Earn model. The saved record is the same Hive task occurrence read
   /// by Master Tasks, Schedule, Streak, Productivity, and Reports.
   Future<void> setTaskOccurrenceCompleted(
+    Task source,
+    DateTime occurrenceDate,
+    bool completed,
+  ) =>
+      _serializeTaskWrites(
+          () => _setTaskOccurrenceCompleted(source, occurrenceDate, completed));
+
+  Future<void> _setTaskOccurrenceCompleted(
     Task source,
     DateTime occurrenceDate,
     bool completed,
@@ -580,7 +969,9 @@ class HiveService {
       dueDate: dueDate,
     ));
     if (!source.repeatTask && !_isSameDate(sourceDay, day)) {
-      if (!await updateTaskByReference(source, updated)) throw StateError('Task no longer exists');
+      if (!await _updateTaskByReference(source, updated)) {
+        throw StateError('Task no longer exists');
+      }
       return;
     }
     if (index >= 0) {
@@ -591,7 +982,7 @@ class HiveService {
     await _putTasksForKey(key, tasks);
     await recalculateProductivitySnapshotForDate(day);
     if (completed) await _handleRecurringIfNeeded(updated: updated);
-    _syncCloudUpsert(updated);
+    await _syncCloudUpsert(updated);
   }
 
   Task _dailyJournalTaskForDate(DateTime date) {
@@ -657,12 +1048,34 @@ class HiveService {
     String key,
     List<Task> tasks, {
     bool dedupeRecurring = true,
+  }) =>
+      _writeTaskBuckets({key: tasks}, dedupeRecurring: dedupeRecurring);
+
+  Future<void> _writeTaskBuckets(
+    Map<String, List<Task>> buckets, {
+    bool dedupeRecurring = true,
+    Set<String> queuedIds = const {},
   }) async {
-    final filtered = tasks.where((task) => !_isDailyJournalTask(task)).toList();
-    await _box.put(
-      key,
-      dedupeRecurring ? _dedupeRecurringTasksForDate(filtered) : filtered,
-    );
+    final writes = <String, List>{};
+    final queue = queuedIds.isNotEmpty &&
+        cloudSyncAvailable &&
+        _box.containsKey(_cloudAccountKey);
+    for (final entry in buckets.entries) {
+      final filtered =
+          entry.value.where((task) => !_isDailyJournalTask(task)).toList();
+      final stored =
+          dedupeRecurring ? _dedupeRecurringTasksForDate(filtered) : filtered;
+      writes[entry.key] = stored;
+      if (queue) {
+        for (final task
+            in stored.where((task) => queuedIds.contains(task.id))) {
+          writes['$_pendingCloudPrefix${_cloudTaskId(task)}'] = [false, task];
+        }
+      }
+    }
+    // An occurrence and its sync work are saved in the same Hive write.
+    await _box.putAll(writes);
+    if (queue && _hasCloudSession) _scheduleCloudPull();
   }
 
   List<String> getCategories() {
@@ -763,14 +1176,17 @@ class HiveService {
           : '📸 Updated profile picture');
     }
     if (previous.displayName != next.displayName ||
-        previous.nickname != next.nickname)
+        previous.nickname != next.nickname) {
       changes.add('👤 Updated profile identity');
+    }
     if (previous.bio != next.bio) changes.add('😊 Changed bio');
-    if (previous.occupation != next.occupation)
+    if (previous.occupation != next.occupation) {
       changes.add('💼 Updated occupation');
+    }
     if (previous.favoriteTheme != next.favoriteTheme ||
-        previous.avatarBorderStyle != next.avatarBorderStyle)
+        previous.avatarBorderStyle != next.avatarBorderStyle) {
       changes.add('🎨 Updated profile style');
+    }
     if (changes.isEmpty) return;
 
     final now = DateTime.now();
@@ -814,13 +1230,18 @@ class HiveService {
 
   Map<String, dynamic>? getJournalDraft(DateTime date) {
     final stored = _box.get('__draft_journal_${_formatKey(date)}');
-    return stored == null || stored.isEmpty ? null : Map<String, dynamic>.from(stored.first as Map);
+    return stored == null || stored.isEmpty
+        ? null
+        : Map<String, dynamic>.from(stored.first as Map);
   }
 
   Future<void> saveJournalDraft(DateTime date, String text, String mood) =>
-      _box.put('__draft_journal_${_formatKey(date)}', [{'text': text, 'mood': mood}]);
+      _box.put('__draft_journal_${_formatKey(date)}', [
+        {'text': text, 'mood': mood}
+      ]);
 
-  Future<void> clearJournalDraft(DateTime date) => _box.delete('__draft_journal_${_formatKey(date)}');
+  Future<void> clearJournalDraft(DateTime date) =>
+      _box.delete('__draft_journal_${_formatKey(date)}');
 
   int getStartScreen() {
     final value = _box.get('__start_screen__');
@@ -828,7 +1249,8 @@ class HiveService {
     return index is int && index >= 0 && index < 4 ? index : 0;
   }
 
-  Future<void> setStartScreen(int index) => _box.put('__start_screen__', [index.clamp(0, 3)]);
+  Future<void> setStartScreen(int index) =>
+      _box.put('__start_screen__', [index.clamp(0, 3)]);
 
   JournalEntry? getJournalEntryForDate(DateTime date) {
     final raw = _box.get(_journalKey(date));
@@ -905,7 +1327,12 @@ class HiveService {
   }
 
   DashboardThemeType getDashboardTheme() {
-    if (getFollowSystemTheme()) return WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark ? DashboardThemeType.dark : DashboardThemeType.calm;
+    if (getFollowSystemTheme()) {
+      return WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+              Brightness.dark
+          ? DashboardThemeType.dark
+          : DashboardThemeType.calm;
+    }
     final stored = _box.get(_dashboardThemeKey);
     final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardThemeTypeFromStorage(
@@ -1053,11 +1480,15 @@ class HiveService {
     }
   }
 
-  Future<void> addTask(DateTime date, Task task) async {
+  Future<void> addTask(DateTime date, Task task) =>
+      _serializeTaskWrites(() => _addTask(date, task));
+
+  Future<void> _addTask(DateTime date, Task task) async {
     final key = _formatKey(date);
     final tasks = _storedTasksForDate(date);
     final normalizedTask = _withNormalizedTaskName(task);
-    final index = tasks.indexWhere((existing) => existing.id == normalizedTask.id);
+    final index =
+        tasks.indexWhere((existing) => existing.id == normalizedTask.id);
     if (index >= 0) {
       tasks[index] = normalizedTask;
     } else {
@@ -1065,10 +1496,13 @@ class HiveService {
     }
     await _putTasksForKey(key, tasks);
     await recalculateProductivitySnapshotForDate(date);
-    _syncCloudUpsert(normalizedTask);
+    await _syncCloudUpsert(normalizedTask);
   }
 
-  Future<void> updateTask(DateTime date, int index, Task task) async {
+  Future<void> updateTask(DateTime date, int index, Task task) =>
+      _serializeTaskWrites(() => _updateTask(date, index, task));
+
+  Future<void> _updateTask(DateTime date, int index, Task task) async {
     final normalizedTask = _withNormalizedTaskName(task);
     if (normalizedTask.repeatTask) {
       await _updateRecurringTaskForCurrentOccurrence(normalizedTask);
@@ -1079,7 +1513,8 @@ class HiveService {
     final key = _formatKey(date);
     final tasks = _storedTasksForDate(date);
     // The caller's list position can become stale while an editor is open.
-    final targetIndex = tasks.indexWhere((item) => item.id == normalizedTask.id);
+    final targetIndex =
+        tasks.indexWhere((item) => item.id == normalizedTask.id);
     if (targetIndex < 0) return;
 
     tasks[targetIndex] = normalizedTask;
@@ -1087,20 +1522,26 @@ class HiveService {
     await recalculateProductivitySnapshotForDate(date);
 
     await _handleRecurringIfNeeded(updated: normalizedTask);
-    _syncCloudUpsert(normalizedTask);
+    await _syncCloudUpsert(normalizedTask);
   }
 
-  Future<void> deleteTask(DateTime date, int index) async {
+  Future<void> deleteTask(DateTime date, int index) =>
+      _serializeTaskWrites(() => _deleteTask(date, index));
+
+  Future<void> _deleteTask(DateTime date, int index) async {
     final key = _formatKey(date);
     final tasks = _storedTasksForDate(date);
     if (index < 0 || index >= tasks.length) return;
     final deletedTask = tasks.removeAt(index);
     await _putTasksForKey(key, tasks, dedupeRecurring: false);
     await recalculateProductivitySnapshotForDate(date);
-    _syncCloudDelete(deletedTask);
+    await _syncCloudDelete(deletedTask);
   }
 
-  Future<void> toggleTaskStatus(DateTime date, int index) async {
+  Future<void> toggleTaskStatus(DateTime date, int index) =>
+      _serializeTaskWrites(() => _toggleTaskStatus(date, index));
+
+  Future<void> _toggleTaskStatus(DateTime date, int index) async {
     final key = _formatKey(date);
     final tasks = _storedTasksForDate(date);
     if (index < 0 || index >= tasks.length) return;
@@ -1117,7 +1558,7 @@ class HiveService {
     await recalculateProductivitySnapshotForDate(date);
 
     await _handleRecurringIfNeeded(updated: updatedTask);
-    _syncCloudUpsert(updatedTask);
+    await _syncCloudUpsert(updatedTask);
   }
 
   Future<void> _handleRecurringIfNeeded({
@@ -1136,6 +1577,7 @@ class HiveService {
 
     var nextOccurrence = updated.copyWith(
       newOccurrence: true,
+      id: _recurringOccurrenceId(updated, nextKey),
       dueDate: nextDueDate,
       done: false,
       status: 'Not Updated',
@@ -1146,13 +1588,15 @@ class HiveService {
     );
 
     if (existingIndex >= 0) {
-      nextOccurrence = _withOccurrenceIdentity(nextOccurrence, nextDateTasks[existingIndex]);
+      nextOccurrence =
+          _withOccurrenceIdentity(nextOccurrence, nextDateTasks[existingIndex]);
       nextDateTasks[existingIndex] = nextOccurrence;
     } else {
       nextDateTasks.add(nextOccurrence);
     }
 
-    await _putTasksForKey(nextKey, nextDateTasks);
+    await _writeTaskBuckets({nextKey: nextDateTasks},
+        queuedIds: {nextOccurrence.id});
   }
 
   bool _isTerminalStatus(String status) {
@@ -1240,7 +1684,7 @@ class HiveService {
     await _putTasksForKey(key, tasks);
     await recalculateProductivitySnapshotForDate(occurrenceDate);
     await _handleRecurringIfNeeded(updated: normalizedUpdated);
-    _syncCloudUpsert(normalizedUpdated);
+    await _syncCloudUpsert(normalizedUpdated);
     return true;
   }
 
@@ -1251,7 +1695,10 @@ class HiveService {
     if (!saved) throw StateError('The task no longer exists.');
   }
 
-  Future<bool> updateTaskByReference(Task original, Task updated) async {
+  Future<bool> updateTaskByReference(Task original, Task updated) =>
+      _serializeTaskWrites(() => _updateTaskByReference(original, updated));
+
+  Future<bool> _updateTaskByReference(Task original, Task updated) async {
     final normalizedUpdated = _withNormalizedTaskName(updated);
     if (normalizedUpdated.repeatTask) {
       return _updateRecurringTaskForCurrentOccurrence(normalizedUpdated);
@@ -1269,17 +1716,19 @@ class HiveService {
         if (identical(candidate, original) ||
             _matchesTaskIdentity(candidate, original)) {
           if (_formatKey(normalizedUpdated.dueDate) != key) {
-            final moved = normalizedUpdated.copyWith(id: candidate.id, legacyCloudId: candidate.legacyCloudId);
-            await _moveTaskWithRecovery(key, moved);
-            _syncCloudUpsert(moved);
+            final moved = normalizedUpdated.copyWith(
+                id: candidate.id, legacyCloudId: candidate.legacyCloudId);
+            await _recordTaskMove([key], moved);
+            await _syncCloudUpsert(moved);
             return true;
           }
-          tasks[i] = normalizedUpdated.copyWith(id: candidate.id, legacyCloudId: candidate.legacyCloudId);
+          tasks[i] = normalizedUpdated.copyWith(
+              id: candidate.id, legacyCloudId: candidate.legacyCloudId);
           await _putTasksForKey(key, tasks);
           final changedDate = DateTime.parse(key);
           await recalculateProductivitySnapshotForDate(changedDate);
           await _handleRecurringIfNeeded(updated: tasks[i]);
-          _syncCloudUpsert(tasks[i]);
+          await _syncCloudUpsert(tasks[i]);
           return true;
         }
       }
@@ -1288,41 +1737,61 @@ class HiveService {
     return false;
   }
 
-  /// Persist intent first so an interrupted date edit can be replayed at startup.
-  Future<void> _moveTaskWithRecovery(String sourceKey, Task updated) {
-    final operation = _taskMoveQueue.then((_) async {
-      await _recoverPendingTaskMove();
-      await _box.put(_pendingTaskMoveKey, [sourceKey, _formatKey(updated.dueDate), updated]);
-      await _box.flush();
-      await _recoverPendingTaskMove();
-    });
-    _taskMoveQueue = operation.catchError((Object _) {});
+  Future<T> _serializeTaskWrites<T>(Future<T> Function() action) {
+    final operation = _taskWriteQueue.then((_) => action());
+    _taskWriteQueue = operation.then<void>((_) {}, onError: (Object _) {});
     return operation;
+  }
+
+  /// Persist intent first so an interrupted date edit can be replayed at startup.
+  Future<void> _recordTaskMove(List<String> sources, Task updated) async {
+    await _recoverPendingTaskMove();
+    final target = _formatKey(updated.dueDate);
+    await _box.put(_pendingTaskMoveKey,
+        [sources.firstOrNull ?? target, target, updated, sources]);
+    await _box.flush();
+    await _recoverPendingTaskMove();
   }
 
   Future<void> _recoverPendingTaskMove() async {
     final intent = _box.get(_pendingTaskMoveKey);
     if (intent == null) return;
-    final sourceKey = intent[0] as String;
     final targetKey = intent[1] as String;
     final updated = intent[2] as Task;
+    final sources = intent.length > 3
+        ? (intent[3] as List).cast<String>()
+        : [intent[0] as String];
     final destination = (_box.get(targetKey) ?? []).cast<Task>().toList();
     final index = destination.indexWhere((task) => task.id == updated.id);
-    if (index < 0) { destination.add(updated); } else { destination[index] = updated; }
+    if (index < 0) {
+      destination.add(updated);
+    } else {
+      destination[index] = updated;
+      for (var i = destination.length - 1; i > index; i--) {
+        if (destination[i].id == updated.id) destination.removeAt(i);
+      }
+    }
     await _box.put(targetKey, destination);
     await _box.flush();
-    if (sourceKey != targetKey) {
-      final source = (_box.get(sourceKey) ?? []).cast<Task>()
-          .where((task) => task.id != updated.id).toList();
+    for (final sourceKey in sources.where((key) => key != targetKey)) {
+      final source = (_box.get(sourceKey) ?? [])
+          .cast<Task>()
+          .where((task) => task.id != updated.id)
+          .toList();
       await _box.put(sourceKey, source);
     }
     await _box.flush();
-    await recalculateProductivitySnapshotForDate(DateTime.parse(sourceKey));
-    await recalculateProductivitySnapshotForDate(DateTime.parse(targetKey));
+    for (final key in {...sources, targetKey}) {
+      await recalculateProductivitySnapshotForDate(DateTime.parse(key));
+    }
     await _box.delete(_pendingTaskMoveKey);
+    await _box.flush();
   }
 
-  Future<bool> deleteTaskByReference(Task original) async {
+  Future<bool> deleteTaskByReference(Task original) =>
+      _serializeTaskWrites(() => _deleteTaskByReference(original));
+
+  Future<bool> _deleteTaskByReference(Task original) async {
     for (final key in _box.keys) {
       if (key is! String || DateTime.tryParse(key) == null) continue;
 
@@ -1338,7 +1807,7 @@ class HiveService {
           await _putTasksForKey(key, tasks);
           final changedDate = DateTime.parse(key);
           await recalculateProductivitySnapshotForDate(changedDate);
-          _syncCloudDelete(candidate);
+          await _syncCloudDelete(candidate);
           return true;
         }
       }
@@ -1348,13 +1817,18 @@ class HiveService {
   }
 
   Future<bool> updateRecurringTaskSeriesByReference(
+          Task original, Task updated) =>
+      _serializeTaskWrites(
+          () => _updateRecurringTaskSeriesByReference(original, updated));
+
+  Future<bool> _updateRecurringTaskSeriesByReference(
       Task original, Task updated) async {
     if (!original.repeatTask || !updated.repeatTask) return false;
 
     final normalizedUpdated =
         _withNormalizedTaskName(updated.copyWith(repeatTask: true));
-    var changed = false;
-    final changedDates = <DateTime>[];
+    final buckets = <String, List<Task>>{};
+    final changedIds = <String>{};
 
     for (final key in _box.keys) {
       if (key is! String || DateTime.tryParse(key) == null) continue;
@@ -1367,42 +1841,48 @@ class HiveService {
       for (int i = 0; i < tasks.length; i++) {
         final candidate = tasks[i];
         if (_isSameRecurringSeriesIdentity(candidate, original)) {
-          tasks[i] = _withOccurrenceIdentity(normalizedUpdated, candidate).copyWith(
+          tasks[i] =
+              _withOccurrenceIdentity(normalizedUpdated, candidate).copyWith(
             dueDate: candidate.dueDate,
             done: candidate.done,
             status: candidate.status,
             hourSlot: candidate.hourSlot,
             routineEnabled: candidate.routineEnabled,
           );
+          changedIds.add(tasks[i].id);
           listChanged = true;
-          changed = true;
         }
       }
 
       if (listChanged) {
-        await _putTasksForKey(key, tasks);
-        changedDates.add(DateTime.parse(key));
+        buckets[key] = tasks;
       }
     }
 
-    for (final changedDate in changedDates) {
-      await recalculateProductivitySnapshotForDate(changedDate);
+    if (buckets.isEmpty) return false;
+    await _writeTaskBuckets(buckets, queuedIds: changedIds);
+    for (final key in buckets.keys) {
+      await recalculateProductivitySnapshotForDate(DateTime.parse(key));
     }
 
-    if (changed && normalizedUpdated.routineEnabled) {
+    if (normalizedUpdated.routineEnabled) {
       await _ensureCurrentRecurringOccurrenceEnabled(normalizedUpdated);
     }
 
-    if (changed) _syncCloudUpsert(normalizedUpdated);
-    return changed;
+    return true;
   }
 
   Future<bool> setRecurringTaskEnabledByReference(
+          Task original, bool enabled) =>
+      _serializeTaskWrites(
+          () => _setRecurringTaskEnabledByReference(original, enabled));
+
+  Future<bool> _setRecurringTaskEnabledByReference(
       Task original, bool enabled) async {
     if (!original.repeatTask) return false;
 
-    var changed = false;
-    final changedDates = <DateTime>[];
+    final buckets = <String, List<Task>>{};
+    final changedIds = <String>{};
     for (final key in _box.keys) {
       if (key is! String || DateTime.tryParse(key) == null) continue;
 
@@ -1415,27 +1895,27 @@ class HiveService {
         final candidate = tasks[i];
         if (_isSameRecurringSeriesIdentity(candidate, original)) {
           tasks[i] = candidate.copyWith(routineEnabled: enabled);
+          changedIds.add(tasks[i].id);
           listChanged = true;
-          changed = true;
         }
       }
 
       if (listChanged) {
-        await _putTasksForKey(key, tasks);
-        changedDates.add(DateTime.parse(key));
+        buckets[key] = tasks;
       }
     }
 
-    for (final changedDate in changedDates) {
-      await recalculateProductivitySnapshotForDate(changedDate);
+    if (buckets.isEmpty) return false;
+    await _writeTaskBuckets(buckets, queuedIds: changedIds);
+    for (final key in buckets.keys) {
+      await recalculateProductivitySnapshotForDate(DateTime.parse(key));
     }
 
-    if (enabled && changed) {
+    if (enabled) {
       await _ensureCurrentRecurringOccurrenceEnabled(original);
     }
 
-    if (changed) _syncCloudUpsert(original.copyWith(routineEnabled: enabled));
-    return changed;
+    return true;
   }
 
   Future<void> _ensureCurrentRecurringOccurrenceEnabled(Task original) async {
@@ -1446,6 +1926,7 @@ class HiveService {
     final occurrence = _withNormalizedTaskName(
       original.copyWith(
         newOccurrence: true,
+        id: _recurringOccurrenceId(original, key),
         dueDate: occurrenceDate,
         done: false,
         status: 'Not Updated',
@@ -1463,13 +1944,17 @@ class HiveService {
       tasks.add(occurrence);
     }
 
-    await _putTasksForKey(key, tasks);
+    final changed = existingIndex >= 0 ? tasks[existingIndex] : occurrence;
+    await _writeTaskBuckets({key: tasks}, queuedIds: {changed.id});
     await recalculateProductivitySnapshotForDate(occurrenceDate);
   }
 
   bool _matchesTaskIdentity(Task a, Task b) {
     return a.id == b.id;
   }
+
+  String _recurringOccurrenceId(Task template, String day) =>
+      '${template.id.replaceFirst(_occurrenceIdSuffix, '')}:occ:$day';
 
   Task _withOccurrenceIdentity(Task task, Task? existing) => task.copyWith(
         newOccurrence: true,
@@ -1574,8 +2059,9 @@ class HiveService {
     final occurrence = _instructionOccurrenceDate(instruction, date);
     for (final entry in instruction.history) {
       if (_isSameDate(
-          _instructionOccurrenceDate(instruction, entry.date), occurrence))
+          _instructionOccurrenceDate(instruction, entry.date), occurrence)) {
         return entry;
+      }
     }
     return null;
   }
@@ -1710,8 +2196,9 @@ class HiveService {
         standaloneOnly ? getStandaloneInstructions() : getInstructions();
     for (final instruction in instructions) {
       final entry = instructionEntryForDate(instruction, date);
-      if (instruction.enabled && entry != null && entry.followed)
+      if (instruction.enabled && entry != null && entry.followed) {
         total += entry.bonusPoints;
+      }
     }
     return total;
   }
@@ -1822,7 +2309,9 @@ class HiveService {
     DateTime? date,
   }) async {
     final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
-    if (cleanAmount <= 0) throw ArgumentError('Enter an amount greater than zero.');
+    if (cleanAmount <= 0) {
+      throw ArgumentError('Enter an amount greater than zero.');
+    }
     final summary = getRewardMoneySummary();
     if (cleanAmount > summary.availableRupees) {
       throw ArgumentError('Not enough reward balance available.');
@@ -1847,7 +2336,9 @@ class HiveService {
     String note = '',
   }) async {
     final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
-    if (cleanAmount <= 0) throw ArgumentError('Enter an amount greater than zero.');
+    if (cleanAmount <= 0) {
+      throw ArgumentError('Enter an amount greater than zero.');
+    }
     final summary = getRewardMoneySummary();
     if (cleanAmount > summary.availableRupees) {
       throw ArgumentError('Not enough reward balance available.');
@@ -1930,9 +2421,8 @@ class HiveService {
     final pointEvents = <ProductivityPointEvent>[];
 
     for (final task in tasks) {
-      final phases = task.repeatTask
-          ? const <TaskPhaseInfo>[]
-          : taskSteps(task);
+      final phases =
+          task.repeatTask ? const <TaskPhaseInfo>[] : taskSteps(task);
       if (phases.isNotEmpty) {
         final completedPhases =
             phases.where((phase) => phase.isCompleted).toList();
@@ -1976,7 +2466,7 @@ class HiveService {
             pointsBonus: 0,
             totalPoints: taskBasePoints,
             reason:
-                '$completedPhaseCount project phase${completedPhaseCount == 1 ? '' : 's'} completed • ${taskRecordedMinutes} min recorded',
+                '$completedPhaseCount project phase${completedPhaseCount == 1 ? '' : 's'} completed • $taskRecordedMinutes min recorded',
           ),
         );
         continue;
@@ -2129,8 +2619,9 @@ class HiveService {
 
   _RoutineTimingBonus _routineTimingBonusForTask(Task task) {
     final schedule = _routineScheduleForTask(task);
-    if (schedule == null || !_isCompletedTask(task))
+    if (schedule == null || !_isCompletedTask(task)) {
       return const _RoutineTimingBonus.none();
+    }
 
     var completed = (task.dueDate.hour * 60) + task.dueDate.minute;
     final start = schedule.startMinutes;
@@ -2226,26 +2717,33 @@ class HiveService {
   String? _routineMoodTimelineLine(Task task, DateTime day) {
     if (!task.repeatTask ||
         _isDailyJournalTask(task) ||
-        !_isCompletedTask(task)) return null;
+        !_isCompletedTask(task)) {
+      return null;
+    }
     final linkedInstructions = getTaskLinkedInstructions()
         .where((instruction) =>
             instruction.enabled && instruction.isLinkedToTask(task.task))
         .toList();
-    if (linkedInstructions.isEmpty)
+    if (linkedInstructions.isEmpty) {
       return '😐 ${task.task} steady at Neutral Mood';
+    }
 
     final followed = linkedInstructions.where((instruction) {
       return instructionEntryForDate(instruction, day)?.followed ?? false;
     }).length;
     final ratio = followed / linkedInstructions.length;
-    if (ratio >= 1)
+    if (ratio >= 1) {
       return '🤩 ${task.task} reached Excellent Mood • all instructions followed';
-    if (ratio >= 0.75)
+    }
+    if (ratio >= 0.75) {
       return '😄 ${task.task} recovered to Happy Mood • $followed/${linkedInstructions.length} instructions followed';
-    if (ratio >= 0.5)
+    }
+    if (ratio >= 0.5) {
       return '🙂 ${task.task} reached Good Mood • $followed/${linkedInstructions.length} instructions followed';
-    if (followed > 0)
+    }
+    if (followed > 0) {
       return '😐 ${task.task} stayed Neutral • $followed/${linkedInstructions.length} instructions followed';
+    }
     return '😕 ${task.task} completed but skipped linked instructions';
   }
 
@@ -2337,8 +2835,7 @@ class HiveService {
         lines.add('😞 ${task.task} missed today');
       }
 
-      for (final phase in taskSteps(task)
-          .where((phase) => phase.isCompleted)) {
+      for (final phase in taskSteps(task).where((phase) => phase.isCompleted)) {
         lines.add(
             '🧩 ${task.task} phase completed: ${phase.name} • +${phase.minutes} min');
       }
@@ -2356,20 +2853,24 @@ class HiveService {
             !_isDailyJournalTask(task) &&
             task.routineEnabled)
         .length;
-    if (disabledRoutines > 0)
+    if (disabledRoutines > 0) {
       lines.add(
           '⏸️ $disabledRoutines routine${disabledRoutines == 1 ? '' : 's'} disabled');
-    if (enabledRoutines > 0)
+    }
+    if (enabledRoutines > 0) {
       lines.add(
           '🔁 $enabledRoutines routine${enabledRoutines == 1 ? '' : 's'} enabled');
+    }
 
     lines.add(
         '📊 Productivity score: ${snapshot.productivityScore.toStringAsFixed(1)}%');
     lines.add('⭐ Points earned today: +${snapshot.totalPoints}');
-    if (snapshot.streakBonusPoints > 0)
+    if (snapshot.streakBonusPoints > 0) {
       lines.add('🏆 Streak bonus earned: +${snapshot.streakBonusPoints}');
-    if (snapshot.timingBonusPoints > 0)
+    }
+    if (snapshot.timingBonusPoints > 0) {
       lines.add('⏰ Timing bonus earned: +${snapshot.timingBonusPoints}');
+    }
     for (final event in snapshot.pointEvents.where((event) =>
         event.streakBonusPoints > 0 || event.timingBonusPoints > 0)) {
       if (event.streakBonusPoints > 0) {
@@ -2389,11 +2890,13 @@ class HiveService {
 
     if (journal != null) {
       lines.add('😊 Mood: ${journal.mood}');
-      if (journal.reflection.trim().isNotEmpty)
+      if (journal.reflection.trim().isNotEmpty) {
         lines.add('📝 Reflection added');
+      }
     }
-    if (photoCount > 0)
+    if (photoCount > 0) {
       lines.add('📷 $photoCount photo${photoCount == 1 ? '' : 's'} attached');
+    }
 
     final hasTaskActivity = tasks
         .any((task) => !_isDailyJournalTask(task) || _isCompletedTask(task));
@@ -2600,8 +3103,9 @@ class HiveService {
 
   MottoReminderSettings getMottoReminderSettings() {
     final raw = _box.get(_mottoSettingsKey);
-    if (raw is List && raw.isNotEmpty && raw.first is Map)
+    if (raw is List && raw.isNotEmpty && raw.first is Map) {
       return MottoReminderSettings.fromMap(raw.first as Map);
+    }
     return const MottoReminderSettings();
   }
 
@@ -2617,6 +3121,11 @@ class HiveService {
   /// Returns a ValueListenable that rebuilds when the box changes
   ValueListenable<Box<List>> getBoxListenable() {
     return _box.listenable();
+  }
+
+  /// Commit pending local writes before the operating system suspends the app.
+  Future<void> flush() async {
+    if (_box.isOpen) await _box.flush();
   }
 }
 

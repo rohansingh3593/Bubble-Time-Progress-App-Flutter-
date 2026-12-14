@@ -44,8 +44,8 @@ pubspec.yaml, pubspec.lock, analysis_options.yaml
 README.md, QUICK_START.md, COMPLETE_TASK_MANAGEMENT_GUIDE.md
 PRODUCTION_ARCHITECTURE.md, IMPLEMENTATION_SUMMARY.md,
 IMPLEMENTATION_COMPLETE.md, REQUIREMENTS_VERIFICATION.md
-run.ps1, server_run.ps1, mobile_api_run.ps1, mobile_lan_check.ps1,
-web_run.ps1, api_test.ps1, activate.ps1, clean_up.ps1, commit_id.ps1
+script/run.ps1, script/server_run.ps1, script/mobile_api_run.ps1, script/mobile_lan_check.ps1,
+script/web_run.ps1, script/api_test.ps1, script/activate.ps1, script/clean_up.ps1, commit_id.ps1
 ```
 
 Directory inventory and targeted source tracing covered app startup, persistence,
@@ -70,11 +70,11 @@ evidence of application-domain coverage. No deployed infrastructure was verified
 ### Working-tree preservation
 
 Pre-existing modified tracked files: PRODUCTION_ARCHITECTURE.md, README.md,
-activate.ps1, backend/main.py, backend/models.py, backend/websocket_manager.py,
+script/activate.ps1, backend/main.py, backend/models.py, backend/websocket_manager.py,
 lib/services/hive_service.dart, lib/services/sync_service.dart, pubspec.lock,
-pubspec.yaml. Pre-existing untracked code/scripts include api_test.ps1,
-lib/services/api_client.dart, mobile_api_run.ps1, mobile_lan_check.ps1,
-server_run.ps1 and web_run.ps1, plus the two local Python environments.
+pubspec.yaml. Pre-existing untracked code/scripts include script/api_test.ps1,
+lib/services/api_client.dart, script/mobile_api_run.ps1, script/mobile_lan_check.ps1,
+script/server_run.ps1 and script/web_run.ps1, plus the two local Python environments.
 These were reviewed as current evidence and preserved. The only authored changes
 for this request are the six root planning documents.
 
@@ -122,7 +122,7 @@ for this request are the six root planning documents.
 Installed-version metadata is not proof of runtime compatibility or a recommended
 lockfile. Python source uses union types requiring Python 3.10+ and Pydantic v2 APIs;
 dependency-specific Python minima must be checked when pinning a clean environment.
-The source contains no backend packaging/lock strategy. api_test.ps1 separately
+The source contains no backend packaging/lock strategy. script/api_test.ps1 separately
 installs websockets, whereas backend/requirements.txt does not explicitly request
 WebSocket runtime support. Verify that in any clean backend install.
 
@@ -264,10 +264,10 @@ dependency-oriented index explains why each change is needed:
 | F1/F3 safe date moves | lib/services/hive_service.dart | test/hive_service_test.dart | IDs, serialized writes, pending move replay; interrupt every step and restart. |
 | F1/F2/F5 UI/error behavior | lib/main.dart, lib/screens/task_screen.dart, lib/widgets/quick_add_task_dialog.dart and four period screens | test/task_flow_test.dart, test/period_views_test.dart | Existing save APIs and Hive listeners; failure/draft/date/layout tests. |
 | F4 domain preservation | lib/services/hive_service.dart, lib/utils/task_time_utils.dart, lib/services/log_reward_policy.dart | test/domain_regression_test.dart | Fixed clock/fixtures; journal/routine/points/ledger/profile round trip. |
-| F5 reproducibility/release | run.ps1, .gitignore, README.md, QUICK_START.md; pubspec.yaml only for versioning | None required | Direct test exit result, native offline smoke, restore rehearsal. |
+| F5 reproducibility/release | script/run.ps1, .gitignore, README.md, QUICK_START.md; pubspec.yaml only for versioning | None required | Direct test exit result, native offline smoke, restore rehearsal. |
 | S1 transport and queue | lib/services/api_client.dart, lib/services/sync_service.dart, lib/services/hive_service.dart, lib/main.dart | lib/services/task_sync_store.dart; test/api_client_test.dart, test/sync_service_test.dart, test/task_sync_store_test.dart | Stable IDs; canonical API; persistent queue/conflict/restart tests. |
 | S1/S2 backend | backend/main.py, backend/models.py, backend/database.py, backend/websocket_manager.py, backend/requirements.txt | backend/tests/test_tasks.py, backend/tests/test_websocket.py, backend/requirements-dev.txt, backend/.env.example | Test DB; schema-v2 and provider contracts; null/conflict/retry/owner checks. |
-| S1 native network | android/app/src/main/AndroidManifest.xml, api_test.ps1 | None required | Explicit release networking; isolated smoke DB; installed-device test. |
+| S1 native network | android/app/src/main/AndroidManifest.xml, script/api_test.ps1 | None required | Explicit release networking; isolated smoke DB; installed-device test. |
 
 No proposed file is presented as already created. S2 provider-specific auth/storage
 files and E1 export/platform work need their own decision record before coding.
@@ -294,7 +294,7 @@ an authenticated hosted instance requires separately supplied credentials.
 Backend calls load_dotenv; no template was found. Dart --dart-define is not a secret
 store. The server_run script currently prints MongoUrl, which could expose credentials
 if a real URI is supplied; replace that output with a redacted status before hosted
-use. .gitignore does not currently exclude .env, .venv_backend or test1.
+use. .gitignore excludes .env, .venv_backend and test1.
 
 ## F. Development and execution reference
 
@@ -316,8 +316,8 @@ flutter build apk
 flutter build web
 ```
 
-Evidence: README.md, QUICK_START.md, activate.ps1, run.ps1, analysis_options.yaml,
-web_run.ps1. `flutter build ios` also appears in QUICK_START.md but needs macOS/Xcode
+Evidence: README.md, QUICK_START.md, script/activate.ps1, script/run.ps1, analysis_options.yaml,
+script/web_run.ps1. `flutter build ios` also appears in QUICK_START.md but needs macOS/Xcode
 and signing; it was not run from this Windows workspace. Proposed/unverified:
 `flutter build windows` for the pilot artifact, and
 `dart run build_runner build --delete-conflicting-outputs` only after an authorized
@@ -338,44 +338,42 @@ for intentional development network access; the app has no real authentication.
 For a controlled Windows test, existing script parameters support:
 
 ```powershell
-.\server_run.ps1 -HostAddress 127.0.0.1 -MongoDatabase momentum_docs_test -SkipInstall
+.\script\server_run.ps1 -HostAddress 127.0.0.1 -MongoDatabase momentum_docs_test -SkipInstall
 ```
 
 This assumes .venv_backend exists with dependencies. Without SkipInstall the script
 may create/install its environment. It sets MONGO_URL/MONGO_DATABASE/PYTHONPATH and
 runs Uvicorn with reload. Backend credentials/production defaults are not verified.
 
-For mobile experimentation, mobile_api_run.ps1 supports DeviceId, ApiHost, Port,
+For mobile experimentation, script/mobile_api_run.ps1 supports DeviceId, ApiHost, Port,
 UserId and SkipPubGet. Example with documentation-only placeholder values:
 
 ```powershell
-.\mobile_api_run.ps1 -DeviceId '<device-id>' -ApiHost '<laptop-LAN-IP>' -SkipPubGet
+.\script\mobile_api_run.ps1 -DeviceId '<device-id>' -ApiHost '<laptop-LAN-IP>' -SkipPubGet
 ```
 
 Replace placeholders before running. This explicitly enables the unsafe starter
 sync, so use synthetic data and the same isolated backend. It is excluded from P0.
 Network/firewall/Android cleartext policy and phone/laptop reachability were not
-verified. mobile_lan_check.ps1 is a diagnostic helper, not proof of connectivity.
+verified. script/mobile_lan_check.ps1 is a diagnostic helper, not proof of connectivity.
 
 ### Existing verification scripts
 
 ```powershell
-.\run.ps1 -SkipDependencyInstall
-.\api_test.ps1 -MongoDatabase momentum_docs_test -HostAddress 127.0.0.1 -NoKeepAlive
+.\script\run.ps1 -SkipDependencyInstall
+.\script\api_test.ps1 -MongoDatabase momentum_docs_test -HostAddress 127.0.0.1 -NoKeepAlive
 ```
 
-Both are repository-backed but were not run wholesale. run.ps1 compiles Python,
-checks diff whitespace and invokes flutter test; Flutter failures are WarningOnly,
-so a zero exit does not mean tests passed. api_test.ps1 creates/uses test1 by default,
-installs requirements plus websockets unless skipped, starts a hidden server, tests
-HTTP CRUD/socket handshake, and may probe LAN addresses. It defaults to the normal
-application database unless overridden; CRUD is not read-only. Its no-database-test
-flag does not bypass the backend startup index requirement. Always use isolated data.
+`script/run.ps1` compiles Python, checks Git whitespace, and runs Flutter tests. A failed
+check exits nonzero. `script/api_test.ps1` uses an isolated test database by default,
+starts a loopback server, verifies its generated test owner's token, and tests HTTP and
+WebSocket behavior. It checks MongoDB connectivity before launching the server.
+`-NoDatabaseTest` skips CRUD and task-list checks while the backend still requires
+MongoDB at startup.
 
-web_run.ps1 can enable Flutter web, install packages, start a web-server or build
-and serve build/web using Python. It has options that open a browser or stop a port
-owner; inspect them before use. activate.ps1 stops processes, clears caches and runs
-flutter create .; clean_up.ps1 also deletes artifacts. Neither is a harmless test.
+`script/web_run.ps1` can start a Flutter development server or serve a static build.
+`script/activate.ps1` runs tests before the default Windows launch.
+See the [cleanup modes](../README.md#clean-local-project-files) before removing local files.
 
 Proposed/unverified future Python test command after files/dependencies exist:
 `python -m unittest discover -s backend/tests`. Backend integration tests require
@@ -399,7 +397,7 @@ not measured incident rates. Severity describes potential impact.
 | R8: Inconsistent scheduling/recurrence/time zones | Description markers plus dueDate/duration; end clipped to 23:59; month rollover and now-based occurrence paths | Medium / high near boundaries | Preserve P0 policy with fixed tests; explicitly decide midnight/month-end/time-zone semantics before S1 converter. |
 | R9: Motor support horizon and unpinned runtime | requirements.txt and upstream maintenance notice | Medium / high over backend maintenance | Pin tested runtime, migrate to PyMongo Async before hosted rollout; no database replacement. [Upstream notice](https://github.com/mongodb/motor) |
 | R10: Platform release gaps | Android main INTERNET absent, debug signing in app/build.gradle.kts; macOS outgoing entitlement absent; dart:io images | High / high for untested targets | Native local pilot first; test actual artifacts; fix release networking only with S1; web/macOS/iOS certification later. |
-| R11: Weak verification gates | One widget test; run.ps1 suppresses test failure exit; no CI found | High / high | Focused regression tests and direct failure gate; optional CI after reliable commands exist. |
+| R11: Weak verification gates | One widget test; script/run.ps1 suppresses test failure exit; no CI found | High / high | Focused regression tests and direct failure gate; optional CI after reliable commands exist. |
 | R12: Performance and startup delay | Full-store scans/rebuilds, sequential WS fan-out, unbounded GET, initial awaited 8-second pull | Medium / medium | Measure 1,000-task pilot; avoid remote startup dependency; paginate/bound requests in S1; cache only demonstrated hotspots. |
 | R13: Secret/privacy leakage | server_run prints Mongo URL; .env/venv ignore gaps; local profile/journal/photos stored without explicit box encryption | High / medium | Ignore secrets/envs, redact logs, OS access protection, keep private data local; encryption needs key/recovery design if threat model requires it. |
 | R14: API resilience/input gaps | Extra fields allowed, nulls dropped, no DB shutdown/readiness/send timeout | Medium / high under malformed data/outage | S1 explicit schema/limits/null semantics; S2 lifecycle, timeouts, sanitized diagnostics. |
@@ -449,8 +447,8 @@ Key evidence anchors for follow-up:
   [legacy adapter](../lib/models/task_model.g.dart).
 - [REST and WebSocket endpoints](../backend/main.py), [payloads](../backend/models.py),
   [database initialization](../backend/database.py), [fan-out](../backend/websocket_manager.py).
-- [Current test coverage](../test/widget_test.dart), [check wrapper](../run.ps1),
-  [API smoke script](../api_test.ps1).
+- [Current test coverage](../test/widget_test.dart), [check wrapper](../script/run.ps1),
+  [API smoke script](../script/api_test.ps1).
 - [Android release settings](../android/app/build.gradle.kts),
   [Android manifest](../android/app/src/main/AndroidManifest.xml),
   [macOS release entitlements](../macos/Runner/Release.entitlements).

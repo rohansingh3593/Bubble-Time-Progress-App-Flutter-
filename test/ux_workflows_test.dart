@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -124,11 +124,11 @@ void main() {
     expect(find.textContaining('Due date:'), findsOneWidget);
     expect(find.text('Add time (optional)'), findsOneWidget);
     expect(find.text('Repeat and more options'), findsOneWidget);
-    expect(find.text('Repeat Task'), findsNothing);
+    expect(find.text('Repeat task'), findsNothing);
 
     await tester.tap(find.text('Repeat and more options'));
     await tester.pumpAndSettle();
-    expect(find.text('Repeat Task'), findsOneWidget);
+    expect(find.text('Repeat task'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Cancel').last);
     await tester.pumpAndSettle();
@@ -145,8 +145,9 @@ void main() {
                     onPressed: () => showTaskFormDialog(context,
                             date: DateTime.now(), onSave: (task) async {
                           attempts++;
-                          if (attempts == 1)
+                          if (attempts == 1) {
                             throw StateError('disk unavailable');
+                          }
                           await service.addTask(task.dueDate, task);
                         }),
                     child: const Text('Create'))))));
@@ -296,7 +297,7 @@ void main() {
     await tester
         .pumpWidget(MaterialApp(home: LogEarnView(hiveService: service)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Select All'));
+    await tester.tap(find.text('Select all'));
     await tester.pumpAndSettle();
     expect(
         service.getTasksForDate(date).firstWhere((t) => t.id == task.id).done,

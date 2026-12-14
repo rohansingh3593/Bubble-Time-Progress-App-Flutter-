@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/user_profile.dart';
 
@@ -31,9 +31,16 @@ class ProfileAvatar extends StatelessWidget {
       height: radius * 2,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.all(color: border, width: profile.avatarBorderStyle == 'Golden Frame' ? 4 : 3),
+        border: Border.all(
+            color: border,
+            width: profile.avatarBorderStyle == 'Golden Frame' ? 4 : 3),
         boxShadow: showGlow
-            ? [BoxShadow(color: border.withOpacity(0.35), blurRadius: 18, spreadRadius: 1)]
+            ? [
+                BoxShadow(
+                    color: border.withAlpha(89),
+                    blurRadius: 18,
+                    spreadRadius: 1)
+              ]
             : null,
       ),
       child: ClipOval(child: _avatarContent(context)),
@@ -81,7 +88,10 @@ class ProfileAvatar extends StatelessWidget {
       alignment: Alignment.center,
       child: Text(
         profile.initials,
-        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: radius * 0.64),
+        style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w900,
+            fontSize: radius * 0.64),
       ),
     );
   }

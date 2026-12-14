@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../utils/text_formatters.dart';
@@ -11,7 +11,7 @@ import '../services/hive_service.dart';
 class GoalDashboardView extends StatefulWidget {
   final HiveService hiveService;
 
-  GoalDashboardView({super.key, required this.hiveService});
+  const GoalDashboardView({super.key, required this.hiveService});
 
   @override
   State<GoalDashboardView> createState() => _GoalDashboardViewState();
@@ -95,8 +95,7 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
           selected: selected,
           label: Text(filter),
           onSelected: (_) => setState(() => _filter = filter),
-          selectedColor:
-              Theme.of(context).colorScheme.primary.withOpacity(0.18),
+          selectedColor: Theme.of(context).colorScheme.primary.withAlpha(46),
           labelStyle: TextStyle(
               fontWeight: FontWeight.w600,
               color: selected
@@ -165,17 +164,19 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                                       amountRupees: value,
                                       note: note.text.trim());
                                   if (dialog.mounted) Navigator.pop(dialog);
-                                  if (mounted)
+                                  if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
                                             content:
                                                 Text('Goal money updated')));
+                                  }
                                 } catch (_) {
-                                  if (dialog.mounted)
+                                  if (dialog.mounted) {
                                     update(() {
                                       saving = false;
                                       error = 'Could not save. Please retry.';
                                     });
+                                  }
                                 }
                               },
                         child: Text(saving ? 'Saving...' : 'Add money'))
@@ -294,7 +295,7 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                       );
                     }),
                     DropdownButtonFormField<String>(
-                      value: category,
+                      initialValue: category,
                       decoration: InputDecoration(labelText: 'Goal Category'),
                       items: [
                         'Personal',
@@ -327,9 +328,10 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                                       DateTime.now(),
                               firstDate: DateTime(2000),
                               lastDate: DateTime(2100));
-                          if (picked != null && context.mounted)
+                          if (picked != null && context.mounted) {
                             setDialogState(() => startDateController.text =
                                 _formatIsoDate(picked));
+                          }
                         }),
                     TextFormField(
                         controller: deadlineController,
@@ -345,12 +347,13 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                                       DateTime.now(),
                               firstDate: DateTime(2000),
                               lastDate: DateTime(2100));
-                          if (picked != null && context.mounted)
+                          if (picked != null && context.mounted) {
                             setDialogState(() => deadlineController.text =
                                 _formatIsoDate(picked));
+                          }
                         }),
                     DropdownButtonFormField<String>(
-                      value: priority,
+                      initialValue: priority,
                       decoration: InputDecoration(labelText: 'Priority'),
                       items: ['Low', 'Medium', 'High', 'Critical']
                           .map((item) =>
@@ -360,7 +363,7 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                           setDialogState(() => priority = value ?? priority),
                     ),
                     DropdownButtonFormField<String>(
-                      value: status,
+                      initialValue: status,
                       decoration: InputDecoration(labelText: 'Status'),
                       items: [
                         RewardGoal.statusInProgress,
@@ -388,12 +391,13 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                           onPressed: () async {
                             final path =
                                 await _pickGoalImage(ImageSource.gallery);
-                            if (path != null)
+                            if (path != null) {
                               setDialogState(() => images = [
                                     ...images,
                                     RewardGoalImage(
                                         path: path, dateAdded: DateTime.now())
                                   ]);
+                            }
                           },
                           icon: Icon(Icons.photo_library_outlined),
                           label: Text('Add from Gallery'),
@@ -402,12 +406,13 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                           onPressed: () async {
                             final path =
                                 await _pickGoalImage(ImageSource.camera);
-                            if (path != null)
+                            if (path != null) {
                               setDialogState(() => images = [
                                     ...images,
                                     RewardGoalImage(
                                         path: path, dateAdded: DateTime.now())
                                   ]);
+                            }
                           },
                           icon: Icon(Icons.photo_camera_outlined),
                           label: Text('Add from Camera'),
@@ -534,11 +539,12 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                         await widget.hiveService.saveRewardGoal(result);
                         if (context.mounted) Navigator.pop(context, result);
                       } catch (_) {
-                        if (context.mounted)
+                        if (context.mounted) {
                           setDialogState(() {
                             saving = false;
                             error = 'Could not save. Please retry.';
                           });
+                        }
                       }
                     },
               child: Text('Save Goal'),
@@ -672,7 +678,7 @@ class _GoalImageThumb extends StatelessWidget {
   final VoidCallback? onMoveLeft;
   final VoidCallback? onMoveRight;
 
-  _GoalImageThumb(
+  const _GoalImageThumb(
       {required this.image,
       required this.isCover,
       this.onMakeCover,
@@ -751,7 +757,7 @@ class _ThumbActionButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onPressed;
 
-  _ThumbActionButton(
+  const _ThumbActionButton(
       {required this.tooltip, required this.icon, required this.onPressed});
 
   @override
@@ -770,7 +776,7 @@ class _ThumbActionButton extends StatelessWidget {
 class _GoalSummaryPanel extends StatelessWidget {
   final RewardMoneySummary summary;
 
-  _GoalSummaryPanel({required this.summary});
+  const _GoalSummaryPanel({required this.summary});
 
   @override
   Widget build(BuildContext context) {
@@ -787,45 +793,38 @@ class _GoalSummaryPanel extends StatelessWidget {
         goals.fold<int>(0, (sum, goal) => sum + goal.savedAmountRupees);
     final stillNeeded =
         (totalTarget - totalSaved).clamp(0, totalTarget).toInt();
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Container(
       padding: EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withOpacity(0.9),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-            color: Theme.of(context).colorScheme.primary.withOpacity(0.14)),
-        boxShadow: [
-          BoxShadow(
-              color: Color(0x11000000), blurRadius: 16, offset: Offset(0, 8))
-        ],
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('🎯 Goal Summary',
-              style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurface)),
+          Text('Goal summary', style: theme.textTheme.titleMedium),
           SizedBox(height: 12),
           Wrap(
-            spacing: 10,
-            runSpacing: 10,
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              _GoalStat(label: 'Total Goals', value: '${goals.length}'),
-              _GoalStat(label: 'In Progress', value: '$inProgress'),
+              _GoalStat(label: 'Total goals', value: '${goals.length}'),
+              _GoalStat(label: 'In progress', value: '$inProgress'),
               _GoalStat(
                   label: 'Achieved',
                   value: '$achieved',
                   color: Colors.green.shade700),
               _GoalStat(
-                  label: 'Total Target', value: _formatRupees(totalTarget)),
+                  label: 'Total target', value: _formatRupees(totalTarget)),
               _GoalStat(
-                  label: 'Total Saved',
+                  label: 'Total saved',
                   value: _formatRupees(totalSaved),
                   color: Theme.of(context).colorScheme.primary),
               _GoalStat(
-                  label: 'Still Needed',
+                  label: 'Still needed',
                   value: _formatRupees(stillNeeded),
                   color: Colors.deepOrange.shade700),
             ],
@@ -841,7 +840,7 @@ class _GoalStat extends StatelessWidget {
   final String value;
   final Color? color;
 
-  _GoalStat({required this.label, required this.value, this.color});
+  const _GoalStat({required this.label, required this.value, this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -879,7 +878,7 @@ class _GoalCard extends StatelessWidget {
   final VoidCallback onFund;
   final VoidCallback onView;
 
-  _GoalCard(
+  const _GoalCard(
       {required this.goal,
       required this.availableBalance,
       required this.onEdit,
@@ -889,164 +888,147 @@ class _GoalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final achieved = goal.effectiveStatus == RewardGoal.statusAchieved;
-    return InkWell(
-      onTap: onView,
-      borderRadius: BorderRadius.circular(24),
-      child: AnimatedContainer(
-        duration: Duration(milliseconds: 350),
-        margin: EdgeInsets.only(bottom: 12),
-        padding: EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color:
-              achieved ? Colors.green.shade50 : Colors.white.withOpacity(0.92),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-              color: achieved
-                  ? Colors.green.shade300
-                  : Theme.of(context).colorScheme.primary.withOpacity(0.14),
-              width: achieved ? 2 : 1),
-          boxShadow: [
-            BoxShadow(
-                color: achieved
-                    ? Colors.green.withOpacity(0.22)
-                    : Color(0x11000000),
-                blurRadius: achieved ? 24 : 12,
-                offset: Offset(0, 8))
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: goal.coverImagePath.isEmpty
-                      ? Container(
-                          width: 72,
-                          height: 72,
-                          color: Theme.of(context).colorScheme.surface,
-                          child: Icon(Icons.flag_outlined,
-                              color: Theme.of(context).colorScheme.primary,
-                              size: 32))
-                      : Image.file(File(goal.coverImagePath),
-                          width: 72,
-                          height: 72,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                              width: 72,
-                              height: 72,
-                              color: Theme.of(context).colorScheme.surface,
-                              child: Icon(Icons.flag_outlined))),
-                ),
-                SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                              child: Text(toTitleCase(goal.name),
-                                  style: TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w600,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurface))),
-                          _StatusPill(status: goal.effectiveStatus),
-                        ],
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                          toTitleCaseMetadata(
-                              [goal.category, '${goal.priority} Priority']),
-                          style: TextStyle(
-                              fontWeight: FontWeight.w500,
-                              fontSize: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant)),
-                      if (goal.description.isNotEmpty)
-                        Text(goal.description,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+    final theme = Theme.of(context);
+    final success = theme.brightness == Brightness.dark
+        ? Colors.green.shade300
+        : Colors.green.shade800;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onView,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: goal.coverImagePath.isEmpty
+                        ? Container(
+                            width: 72,
+                            height: 72,
+                            color: Theme.of(context).colorScheme.surface,
+                            child: Icon(Icons.flag_outlined,
+                                color: Theme.of(context).colorScheme.primary,
+                                size: 32))
+                        : Image.file(File(goal.coverImagePath),
+                            width: 72,
+                            height: 72,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Container(
+                                width: 72,
+                                height: 72,
+                                color: Theme.of(context).colorScheme.surface,
+                                child: Icon(Icons.flag_outlined))),
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                                child: Text(toTitleCase(goal.name),
+                                    style: TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w600,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurface))),
+                            _StatusPill(status: goal.effectiveStatus),
+                          ],
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                            toTitleCaseMetadata(
+                                [goal.category, '${goal.priority} Priority']),
                             style: TextStyle(
+                                fontWeight: FontWeight.w500,
+                                fontSize: 12,
                                 color: Theme.of(context)
                                     .colorScheme
                                     .onSurfaceVariant)),
-                    ],
+                        if (goal.description.isNotEmpty)
+                          Text(goal.description,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant)),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
-            SizedBox(height: 12),
-            Text(
-                'Target: ${_formatRupees(goal.targetAmountRupees)} • Saved: ${_formatRupees(goal.savedAmountRupees)} • Still Needed: ${_formatRupees(goal.remainingAmountRupees)}',
-                style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                  value: goal.progress,
-                  minHeight: 10,
-                  backgroundColor: Colors.black12,
-                  color: achieved
-                      ? Colors.green
-                      : Theme.of(context).colorScheme.primary),
-            ),
-            SizedBox(height: 6),
-            Text(
-                'Progress: ${(goal.progress * 100).round()}% • ${goal.deadline == null ? 'No deadline' : '${goal.deadline!.difference(DateTime.now()).inDays.clamp(0, 99999)} days remaining'} • ${goal.galleryImages.length} images • ${goal.milestones.length} milestones',
-                style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurface)),
-            if (achieved) ...[
-              SizedBox(height: 10),
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                    color: Colors.green.shade100,
-                    borderRadius: BorderRadius.circular(999)),
-                child: Text('🎉 Goal Achieved • Badge Unlocked',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w600, color: Colors.green)),
+                ],
               ),
-            ],
-            SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                    child: OutlinedButton.icon(
-                        onPressed: onEdit,
-                        icon: Icon(Icons.edit_outlined),
-                        label: Text('Edit'))),
-                SizedBox(width: 8),
-                Expanded(
-                    child: ElevatedButton.icon(
-                        onPressed:
-                            availableBalance > 0 && !achieved ? onFund : null,
-                        icon: Icon(Icons.add_card_outlined),
-                        label: Text('Add Money'))),
-              ],
-            ),
-            if (goal.history.isNotEmpty) ...[
-              SizedBox(height: 10),
-              Text('Goal Journey Timeline',
+              SizedBox(height: 12),
+              Text(
+                  'Target: ${_formatRupees(goal.targetAmountRupees)} • Saved: ${_formatRupees(goal.savedAmountRupees)} • Still Needed: ${_formatRupees(goal.remainingAmountRupees)}',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              SizedBox(height: 8),
+              LinearProgressIndicator(
+                  value: goal.progress,
+                  minHeight: 4,
+                  borderRadius: BorderRadius.circular(4),
+                  color: achieved
+                      ? success
+                      : Theme.of(context).colorScheme.primary),
+              SizedBox(height: 6),
+              Text(
+                  'Progress: ${(goal.progress * 100).round()}% • ${goal.deadline == null ? 'No deadline' : '${goal.deadline!.difference(DateTime.now()).inDays.clamp(0, 99999)} days remaining'} • ${goal.galleryImages.length} images • ${goal.milestones.length} milestones',
                   style: TextStyle(
                       fontWeight: FontWeight.w600,
                       color: Theme.of(context).colorScheme.onSurface)),
-              SizedBox(height: 6),
-              ...goal.history.reversed.take(3).map((entry) => Text(
-                  '• ${_formatDate(entry.date)} — ${entry.title}${entry.note.isEmpty ? '' : ' (${entry.note})'}',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w500,
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant))),
+              if (achieved) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(Icons.check_circle_outline, size: 16, color: success),
+                    const SizedBox(width: 8),
+                    Text('Goal achieved', style: TextStyle(color: success)),
+                  ],
+                ),
+              ],
+              SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                      child: OutlinedButton.icon(
+                          onPressed: onEdit,
+                          icon: Icon(Icons.edit_outlined),
+                          label: Text('Edit'))),
+                  SizedBox(width: 8),
+                  Expanded(
+                      child: ElevatedButton.icon(
+                          onPressed:
+                              availableBalance > 0 && !achieved ? onFund : null,
+                          icon: Icon(Icons.add_card_outlined),
+                          label: Text('Add money'))),
+                ],
+              ),
+              if (goal.history.isNotEmpty) ...[
+                SizedBox(height: 10),
+                Text('Goal Journey Timeline',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: Theme.of(context).colorScheme.onSurface)),
+                SizedBox(height: 6),
+                ...goal.history.reversed.take(3).map((entry) => Text(
+                    '• ${_formatDate(entry.date)} — ${entry.title}${entry.note.isEmpty ? '' : ' (${entry.note})'}',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        fontSize: 12,
+                        color:
+                            Theme.of(context).colorScheme.onSurfaceVariant))),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -1056,7 +1038,7 @@ class _GoalCard extends StatelessWidget {
 class _StatusPill extends StatelessWidget {
   final String status;
 
-  _StatusPill({required this.status});
+  const _StatusPill({required this.status});
 
   @override
   Widget build(BuildContext context) {
@@ -1067,10 +1049,10 @@ class _StatusPill extends StatelessWidget {
       _ => Theme.of(context).colorScheme.primary,
     };
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(999)),
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(4)),
       child: Text(status,
           style: TextStyle(
               color: color, fontWeight: FontWeight.w600, fontSize: 12)),
@@ -1079,14 +1061,14 @@ class _StatusPill extends StatelessWidget {
 }
 
 class _EmptyGoalsCard extends StatelessWidget {
-  _EmptyGoalsCard();
+  const _EmptyGoalsCard();
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.all(18),
       decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface.withOpacity(0.9),
+          color: Theme.of(context).colorScheme.surface.withAlpha(230),
           borderRadius: BorderRadius.circular(22)),
       child: Text(
           'No goals yet. Tap “Add Goal” to create your first offline reward goal.',

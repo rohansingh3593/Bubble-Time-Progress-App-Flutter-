@@ -16,7 +16,8 @@ class JournalEntry {
   });
 
   bool get hasReflection => reflection.trim().isNotEmpty;
-  double get completionRatio => totalTasks == 0 ? 0 : completedTasks / totalTasks;
+  double get completionRatio =>
+      totalTasks == 0 ? 0 : completedTasks / totalTasks;
 
   List<dynamic> toStorageList() {
     return [
@@ -29,7 +30,8 @@ class JournalEntry {
     ];
   }
 
-  factory JournalEntry.fromStorageList(List<dynamic> values, DateTime fallbackDate) {
+  factory JournalEntry.fromStorageList(
+      List<dynamic> values, DateTime fallbackDate) {
     final parsedDate = values.length > 2 && values[2] is String
         ? DateTime.tryParse(values[2] as String)
         : null;
@@ -43,7 +45,8 @@ class JournalEntry {
     );
   }
 
-  static DateTime _dateOnly(DateTime date) => DateTime(date.year, date.month, date.day);
+  static DateTime _dateOnly(DateTime date) =>
+      DateTime(date.year, date.month, date.day);
 
   static int _readInt(List<dynamic> values, int index) {
     if (values.length <= index) return 0;

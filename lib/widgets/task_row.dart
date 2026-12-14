@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/task_model.dart';
 import '../services/hive_service.dart';
 import 'task_completion.dart';
@@ -37,14 +37,16 @@ class _TaskRowState extends State<TaskRow> {
     setState(() => _busy = true);
     try {
       await widget.service.saveTaskChanges(original, moved);
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(
                 'Task moved to ${MaterialLocalizations.of(context).formatMediumDate(date)}')));
+      }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('Could not move this task. Please retry.')));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -76,7 +78,7 @@ class _TaskRowState extends State<TaskRow> {
     ].join(' \u2022 ');
     return Card(
         margin: widget.compact
-            ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
+            ? const EdgeInsets.symmetric(horizontal: 4, vertical: 2)
             : null,
         color: overdue
             ? Color.alphaBlend(
@@ -109,7 +111,7 @@ class _TaskRowState extends State<TaskRow> {
                   onTap: _busy ? null : widget.onEdit,
                   child: Padding(
                       padding: EdgeInsets.symmetric(
-                          vertical: widget.compact ? 7 : 14),
+                          vertical: widget.compact ? 8 : 12),
                       child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -124,14 +126,16 @@ class _TaskRowState extends State<TaskRow> {
                               Row(
                                 children: [
                                   Icon(Icons.schedule,
-                                      size: 14,
-                                      color: theme.colorScheme.primary),
+                                      size: 16,
+                                      color:
+                                          theme.colorScheme.onSurfaceVariant),
                                   const SizedBox(width: 4),
                                   Text(time.format(context),
                                       style: theme.textTheme.bodySmall
                                           ?.copyWith(
-                                              color: theme.colorScheme.primary,
-                                              fontWeight: FontWeight.w700)),
+                                              color:
+                                                  theme.colorScheme.onSurface,
+                                              fontWeight: FontWeight.w500)),
                                   if (metadata.isNotEmpty) ...[
                                     const SizedBox(width: 8),
                                     Flexible(
@@ -174,14 +178,15 @@ class _TaskRowState extends State<TaskRow> {
               enabled: !_busy,
               tooltip: 'Actions for ${task.task}',
               onSelected: (value) {
-                if (value == 'edit')
+                if (value == 'edit') {
                   widget.onEdit?.call();
-                else if (value == 'today')
+                } else if (value == 'today') {
                   _moveTo(today);
-                else if (value == 'tomorrow')
+                } else if (value == 'tomorrow') {
                   _moveTo(tomorrow);
-                else
+                } else {
                   widget.onDelete?.call();
+                }
               },
               itemBuilder: (_) => [
                 if (widget.onEdit != null)

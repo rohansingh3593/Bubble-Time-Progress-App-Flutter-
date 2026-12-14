@@ -1,10 +1,4 @@
-// GENERATED CODE - DO NOT MODIFY BY HAND
-
 part of 'task_model.dart';
-
-// **************************************************************************
-// TypeAdapterGenerator
-// **************************************************************************
 
 class TaskAdapter extends TypeAdapter<Task> {
   @override
@@ -34,7 +28,12 @@ class TaskAdapter extends TypeAdapter<Task> {
       colorValue: fields[14] == null ? 4280191205 : fields[14] as int,
       routineEnabled: fields[15] == null ? true : fields[15] as bool,
       id: fields[16] as String?,
-      steps: (fields[17] as List?)?.cast<TaskStep>(),
+      steps: (fields[17] as List?)?.map((step) {
+        // Schema 3 wrote registered objects. Schema 4 uses Hive primitives
+        // so an older TaskAdapter can read past this field.
+        if (step is TaskStep) return step;
+        return TaskStep.fromMap((step as Map).cast<String, dynamic>());
+      }).toList(),
       legacyCloudId: fields[18] as String?,
     );
   }
@@ -78,7 +77,7 @@ class TaskAdapter extends TypeAdapter<Task> {
       ..writeByte(16)
       ..write(obj.id)
       ..writeByte(17)
-      ..write(obj.steps)
+      ..write(obj.steps?.map((step) => step.toMap()).toList())
       ..writeByte(18)
       ..write(obj.legacyCloudId);
   }

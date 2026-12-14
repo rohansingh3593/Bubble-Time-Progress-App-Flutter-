@@ -3,11 +3,9 @@ import 'dart:math';
 /// Calculates optimal grid dimensions for bubble layouts
 /// Returns a map with 'rows', 'columns', and 'cellSize'
 Map<String, dynamic> calculateGridDimensions(
-  int totalItems,
-  double screenWidth,
-  double screenHeight,
-  {String viewType = 'year'} // 'year' or 'month'
-) {
+    int totalItems, double screenWidth, double screenHeight,
+    {String viewType = 'year'} // 'year' or 'month'
+    ) {
   if (viewType == 'month') {
     // Month view: fixed 7 columns (days of week), dynamic rows
     int columns = 7;

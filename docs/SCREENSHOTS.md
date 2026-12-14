@@ -91,9 +91,9 @@ Screen IDs: 00-app-shell, 01-dashboard, 02-year, 03-month, 04-week, 05-day, 06-t
 ## Requirements and fidelity
 
 - Flutter SDK and existing project dependencies, plus Python 3 for the HTML gallery. No new package dependencies.
-- Cached Inter TTF files. The Windows default is %APPDATA%\com.example\Momentum, where the app has already downloaded fonts. Override with -FontDirectory if needed.
-- The capture tool reads only font files from that cache. It initializes Hive in a separately created temporary directory, seeds synthetic tasks/journal/goals, disables cloud sync, then removes its own temporary database.
-- Headless captures use the cached regular TTF for all text weights to avoid network font downloads. If Inter is not cached, the first available cached TTF is used and logged, so typography may differ from the selected app font.
+- The script looks for TTF files in the Momentum cache at `%APPDATA%\com.example\Momentum`, then in `%windir%\Fonts`. Use `-FontDirectory` to select a different folder. The renderer prefers Inter Regular, then Arial, then another local TTF.
+- The capture tool reads font files from the selected folder. It initializes Hive in a separate temporary directory, seeds synthetic data, disables cloud sync, and removes its temporary database.
+- Headless captures reuse the selected TTF for all text weights. The script logs fallback fonts, which can change text spacing compared with Inter.
 - The default `-Palette all` captures the complete 12-palette set in each selected light/dark mode. Each palette uses a separate output subfolder; screenshot manifests and the generated inventory identify both palette and mode.
 - Use `-Resume` with an existing output directory after an interrupted run. Completed palette/mode variants are skipped; only variants without a manifest are captured.
 - It renders actual screen widgets using the application's theme. It explicitly loads Material Icons and Windows emoji/Hindi fallback fonts and removes the development DEBUG banner.

@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/services/api_client.dart';
+import 'package:momentum/services/hive_migration_backup.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/utils/task_time_utils.dart';
 
@@ -159,6 +161,8 @@ void main() {
       ]);
       await Hive.close();
       Hive.registerAdapter(TaskAdapter(), override: true);
+      final originalBytes =
+          await File('${directory.path}/tasksbox.hive').readAsBytes();
 
       await service.init();
       final migratedBox = Hive.box<List>('tasksBox');
@@ -180,7 +184,7 @@ void main() {
       expect(tasks.last.estimatedMinutes, 10);
       expect(tasks.last.steps, isEmpty);
       expect(migrated.legacyCloudId, ApiClient.legacyTaskCloudId(original));
-      expect(migratedBox.get('__meta_schema_version__'), [3]);
+      expect(migratedBox.get('__meta_schema_version__'), [4]);
       expect(migratedBox.get('__meta_username__'), ['Existing user']);
       expect(migratedBox.get('__unrelated_metadata__'), ['untouched', 42]);
       final taskIds = tasks.map((task) => task.id).toList();
@@ -191,6 +195,111 @@ void main() {
       expect(reloaded.map((task) => task.id), taskIds);
       expect(reloaded.first.steps!.map((step) => step.id), stepIds);
       expect(reloaded.first.description, legacyDescription);
+      expect(
+          await File('${directory.path}/tasksbox.hive.before-schema-1.backup')
+              .readAsBytes(),
+          originalBytes);
+    });
+
+    test('schema 3 typed objects migrate and the exact database is restorable',
+        () async {
+      Hive.registerAdapter(_LegacyTaskWriter(withTypedSteps: true),
+          override: true);
+      final box = await Hive.openBox<List>('tasksBox');
+      final step = TaskStep(
+          id: 'original-step',
+          name: 'Check | report',
+          minutes: 7,
+          actualMinutes: 0);
+      final task = Task(
+          id: 'original-task',
+          task: 'Preserve notes',
+          dueDate: day,
+          steps: [step]);
+      await box.put('__meta_schema_version__', [3]);
+      await box.put('__meta_username__', ['Test user']);
+      await box.put(dateKey, [task]);
+      await Hive.close();
+      final original = File('${directory.path}/tasksbox.hive');
+      final bytes = await original.readAsBytes();
+      Hive.registerAdapter(TaskAdapter(), override: true);
+
+      await service.init();
+      await Hive.close();
+      await service.init();
+      expect(
+          Hive.box<List>('tasksBox')
+              .get(dateKey)!
+              .cast<Task>()
+              .single
+              .steps!
+              .single
+              .toMap(),
+          step.toMap());
+      expect(Hive.box<List>('tasksBox').get('__meta_schema_version__'), [4]);
+      await Hive.close();
+      expect(await _readInIndependentIsolate(directory.path),
+          ['original-task', 'original-step']);
+
+      final restored = await directory.createTemp('restored');
+      final backup = File('${original.path}.before-schema-3.backup');
+      expect(await backup.readAsBytes(), bytes);
+      await backup.copy('${restored.path}/tasksbox.hive');
+      Hive.init(restored.path);
+      final restoredBox =
+          await Hive.openBox<List>('tasksBox', crashRecovery: false);
+      expect(restoredBox.get('__meta_schema_version__'), [3]);
+      expect(restoredBox.get('__meta_username__'), ['Test user']);
+      final restoredTask = restoredBox.get(dateKey)!.cast<Task>().single;
+      expect(restoredTask.id, task.id);
+      expect(restoredTask.steps!.single.toMap(), step.toMap());
+    });
+
+    test('future schema stops startup without changing the database', () async {
+      final box = await Hive.openBox<List>('tasksBox');
+      await box.put('__meta_schema_version__', [99]);
+      await box.put(dateKey, [Task(task: 'Future task', dueDate: day)]);
+      await Hive.close();
+      final file = File('${directory.path}/tasksbox.hive');
+      final previous = await file.readAsBytes();
+      await expectLater(service.init(), throwsA(isA<HiveMigrationException>()));
+      await Hive.close();
+      expect(await file.readAsBytes(), previous);
+    });
+
+    test('interrupted cloud move removes all prior copies on restart',
+        () async {
+      await service.init();
+      final box = Hive.box<List>('tasksBox');
+      final otherDay = day.add(const Duration(days: 1));
+      final destination = day.add(const Duration(days: 2));
+      final task = Task(
+        id: 'task-being-moved',
+        task: 'Keep this task',
+        dueDate: day,
+        done: true,
+        steps: [TaskStep(name: 'Keep this step')],
+      );
+      final updated = task.copyWith(dueDate: destination);
+      await box.put(dateKey, [task]);
+      await box.put('2026-10-29', [task.copyWith(dueDate: otherDay)]);
+      await box.put('2026-10-30', [updated, updated]);
+      await box.put('__pending_task_move__', [
+        dateKey,
+        '2026-10-30',
+        updated,
+        [dateKey, '2026-10-29']
+      ]);
+      await Hive.close();
+      await service.init();
+      final reloaded = Hive.box<List>('tasksBox');
+      expect(reloaded.get(dateKey), isEmpty);
+      expect(reloaded.get('2026-10-29'), isEmpty);
+      final saved = reloaded.get('2026-10-30')!.cast<Task>().single;
+      expect(saved.id, task.id);
+      expect(saved.done, isTrue);
+      expect(saved.steps!.single.id, task.steps!.single.id);
+      expect(reloaded.containsKey('__pending_task_move__'), isFalse);
     });
 
     test(
@@ -306,7 +415,26 @@ void main() {
   });
 }
 
+Future<List<String>> _readInIndependentIsolate(String path) =>
+    Isolate.run(() => _readWithoutStepAdapter(path));
+
+Future<List<String>> _readWithoutStepAdapter(String path) async {
+  Hive.init(path);
+  Hive.registerAdapter(TaskAdapter());
+  try {
+    final box = await Hive.openBox<List>('tasksBox', crashRecovery: false);
+    final task = box.get(dateKey)!.cast<Task>().single;
+    return [task.id, task.steps!.single.id];
+  } finally {
+    await Hive.close();
+  }
+}
+
 class _LegacyTaskWriter extends TypeAdapter<Task> {
+  _LegacyTaskWriter({this.withTypedSteps = false});
+
+  final bool withTypedSteps;
+
   @override
   int get typeId => 0;
 
@@ -331,7 +459,8 @@ class _LegacyTaskWriter extends TypeAdapter<Task> {
       task.estimatedMinutes,
       task.hourSlot,
       task.colorValue,
-      task.routineEnabled
+      task.routineEnabled,
+      if (withTypedSteps) ...[task.id, task.steps, task.legacyCloudId],
     ];
     writer.writeByte(fields.length);
     for (var index = 0; index < fields.length; index++) {

@@ -20,7 +20,8 @@ class JourneyEntry {
   });
 
   bool get hasImage => imageUrl != null && imageUrl!.trim().isNotEmpty;
-  bool get isAutoDailySummary => id.startsWith('auto_journey_') || type == 'Daily auto update';
+  bool get isAutoDailySummary =>
+      id.startsWith('auto_journey_') || type == 'Daily auto update';
 
   List<dynamic> toStorageList() {
     return [
@@ -35,13 +36,16 @@ class JourneyEntry {
     ];
   }
 
-  factory JourneyEntry.fromStorageList(List<dynamic> values, DateTime fallbackDate) {
+  factory JourneyEntry.fromStorageList(
+      List<dynamic> values, DateTime fallbackDate) {
     final parsedDate = values.length > 1 && values[1] is String
         ? DateTime.tryParse(values[1] as String)
         : null;
 
     return JourneyEntry(
-      id: values.isNotEmpty ? '${values[0]}' : fallbackDate.microsecondsSinceEpoch.toString(),
+      id: values.isNotEmpty
+          ? '${values[0]}'
+          : fallbackDate.microsecondsSinceEpoch.toString(),
       date: parsedDate ?? fallbackDate,
       type: values.length > 2 ? '${values[2]}' : 'Reflection',
       title: values.length > 3 ? '${values[3]}' : 'Journey update',
