@@ -8,6 +8,7 @@ import 'package:momentum/models/task_model.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/widgets/quick_add_task_dialog.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 final auditDay = DateTime(2027, 4, 12);
 final transcriptField = find.widgetWithText(TextField, 'Transcript');
@@ -36,8 +37,12 @@ class VoiceDeviceHarness {
     });
   }
 
-  List<Task> get tasks =>
-      store.getAllTasksByDate().values.expand((tasks) => tasks).toList();
+  List<Task> get tasks => store
+      .getAllTasksByDate()
+      .values
+      .expand((tasks) => tasks)
+      .where((task) => !store.isDailyJournalTask(task))
+      .toList();
 
   Future<void> mount(WidgetTester tester, {Task? source}) async {
     await tester.pumpWidget(MaterialApp(
@@ -115,28 +120,49 @@ Future<void> waitFor(
     await tester.pump(const Duration(milliseconds: 100));
   }
   if (ready()) return;
-  final state = tester
-      .widgetList<Text>(find.descendant(
-          of: find.byType(VoiceAssistant), matching: find.byType(Text)))
-      .map((text) => text.data)
-      .whereType<String>()
-      .join(' | ');
   fail(
-      '$failure Waited ${elapsed.elapsedMilliseconds} ms. Assistant UI [$state].');
+      '$failure Waited ${elapsed.elapsedMilliseconds} ms. Assistant UI [${_assistantText(tester)}].');
 }
+
+String _assistantText(WidgetTester tester) => tester
+    .widgetList<Text>(find.descendant(
+        of: find.byType(VoiceAssistant), matching: find.byType(Text)))
+    .map((text) => text.data)
+    .whereType<String>()
+    .join(' | ');
 
 String readTranscript(WidgetTester tester) =>
     tester.widget<TextField>(transcriptField).controller!.text;
 
 Future<int> startRealMic(WidgetTester tester, String id) async {
+  final granted = await tester.runAsync(() async {
+    final recorder = AudioRecorder();
+    try {
+      if (await recorder.hasPermission(request: false)) return true;
+      debugPrint(
+          'VA_OPERATOR $id Allow the Android microphone permission prompt.');
+      return await recorder
+          .hasPermission()
+          .timeout(const Duration(seconds: 30));
+    } finally {
+      await recorder.dispose();
+    }
+  });
+  expect(granted, isTrue,
+      reason: '$id requires Android microphone permission.');
+
   final elapsed = Stopwatch()..start();
   await tapVisible(tester, recordButton);
-  // The operator must approve any Android prompt. Cold start copies model files.
+  await tester.pump();
   await waitFor(
       tester,
-      () => stopButton.evaluate().isNotEmpty,
-      '$id did not enter listening. Check the native permission, bundled '
-      'model and Android recording logs.',
+      () =>
+          stopButton.evaluate().isNotEmpty ||
+          recordButton.evaluate().isNotEmpty,
+      '$id remained in recorder preparation after permission was granted.',
       limit: const Duration(seconds: 60));
+  expect(stopButton, findsOneWidget,
+      reason:
+          '$id returned to idle during startup. Assistant UI [${_assistantText(tester)}].');
   return elapsed.elapsedMilliseconds;
 }

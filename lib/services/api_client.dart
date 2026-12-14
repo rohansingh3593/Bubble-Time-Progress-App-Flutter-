@@ -8,18 +8,27 @@ import '../models/task_step.dart';
 class ApiClient {
   ApiClient({
     this.baseUrl = 'https://api.momentum.com',
-    this.userId = 'dev-user',
+    required this.accessToken,
     http.Client? httpClient,
   }) : _httpClient = httpClient ?? http.Client();
 
   final String baseUrl;
-  final String userId;
+  final String accessToken;
   final http.Client _httpClient;
 
   Map<String, String> get _headers => {
         'Content-Type': 'application/json',
-        'X-User-Id': userId,
+        'Authorization': 'Bearer $accessToken',
       };
+
+  Future<String> fetchOwner() async {
+    final response = await _httpClient.get(
+      Uri.parse('$baseUrl/sync/session'),
+      headers: _headers,
+    );
+    _ensureSuccess(response);
+    return (jsonDecode(response.body) as Map)['user_id'] as String;
+  }
 
   Future<List<Map<String, dynamic>>> fetchTasks() async {
     final response = await _httpClient.get(

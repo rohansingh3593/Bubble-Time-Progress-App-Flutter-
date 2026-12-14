@@ -36,7 +36,7 @@ flutter test integration_test/voice_assistant/voice_assistant_lifecycle_test.dar
 flutter test integration_test/voice_assistant/voice_assistant_device_test.dart -d $phone --flavor safe
 ```
 
-The integration commands automatically install a debug test build under the same package ID as the app. Authorize deployment to a dedicated phone before executing them. The test harness uses a temporary Hive directory separate from existing tasks. When the first Android permission prompt appears, select **While using the app**. Flutter integration has no permission-dialog driver. For the live suite, follow each `VA_OPERATOR` instruction. Read the synthetic phrase once during its 8-second window and leave the phone alone while the test transcribes and saves. Stay quiet for the timeout case. If an attempt fails, record the case ID and last completed attempt. Correct the environment or file a defect before retesting, and keep both results.
+The integration commands install a debug test build as `com.example.momentum.dev`. Authorize deployment to a dedicated phone before executing them. The test harness uses a temporary Hive directory. When the test requests Android microphone permission, select **While using the app**. The harness checks the permission before timing recorder startup. For the live suite, follow each `VA_OPERATOR` instruction. Read the synthetic phrase once during its 8-second window and leave the phone alone while the test transcribes and saves. Stay quiet for the timeout case. If an attempt fails, record the case ID and last completed attempt. Correct the environment or file a defect before retesting, and keep both results.
 
 To run builds, suites and reports with one command, use the runner below. Keep a second terminal open for app logs if test output is buffered.
 
@@ -47,7 +47,7 @@ adb -s $phone logcat -v threadtime 'flutter:V' 'AndroidRuntime:E' 'AudioRecord:W
 
 ## Standalone debug and release
 
-Run these only after authorizing the selected install. Stop after the debug install and complete its checklist before installing release. Build variants share the same package ID, so installing the next APK can replace the previous app. Preserve test data only when testing an upgrade. Use a dedicated device for a fresh install and confirm before removing existing app data.
+Build and install on the authorized device. Debug and release can coexist. The release APK uses `com.example.momentum`, the published package ID, and can update an existing installation when signed with the installed certificate. Configure the release signing variables before running the release build.
 
 ```powershell
 flutter build apk --flavor safe --debug
@@ -57,7 +57,7 @@ $releaseApk = 'build/app/outputs/flutter-apk/app-safe-release.apk'
 Get-FileHash -Algorithm SHA256 $debugApk, $releaseApk
 
 adb -s $phone install -r $debugApk
-adb -s $phone shell dumpsys package com.example.momentum |
+adb -s $phone shell dumpsys package com.example.momentum.dev |
   Select-String 'RECORD_AUDIO|versionName|versionCode'
 # Launch Momentum and complete the debug checklist before proceeding.
 adb -s $phone install -r $releaseApk
@@ -66,7 +66,7 @@ adb -s $phone shell dumpsys package com.example.momentum |
 # Launch Momentum and repeat the checks on the release APK.
 ```
 
-For an upgrade, install an older APK built with the same application ID and signing key, save a synthetic task, and update to a higher version code with `install -r`. Confirm task data and permissions, then record again. The release artifact in this project is a debug-signed QA build. Test a separately signed distribution artifact before production sign-off.
+For an upgrade, install an older APK built with the same application ID and signing key, save a synthetic task, and update to a higher version code with `install -r`. Confirm task data and permissions, then record again. Use `pro.ps1` with the installed APK as the release reference for distribution verification.
 
 ## Manual checklist for each APK
 

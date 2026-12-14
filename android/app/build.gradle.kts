@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
@@ -35,7 +37,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.momentum.production"
+        applicationId = "com.example.momentum"
+        manifestPlaceholders["appLabel"] = "Momentum"
 
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
@@ -50,6 +53,11 @@ android {
         create("safe") {
             dimension = "environment"
         }
+        create("recovery") {
+            dimension = "environment"
+            applicationIdSuffix = ".recovery"
+            manifestPlaceholders["appLabel"] = "Momentum Recovery"
+        }
     }
 
     val existingDebugKeystore = providers.environmentVariable("MOMENTUM_ANDROID_DEBUG_KEYSTORE").orNull
@@ -61,7 +69,8 @@ android {
 
     signingConfigs {
         create("production") {
-            storeType = "PKCS12"
+            storeType = providers.environmentVariable("MOMENTUM_KEYSTORE_TYPE")
+                .orElse("PKCS12").get()
 
             storeFile = momentumStorePath?.let { file(it) }
 
@@ -87,7 +96,55 @@ android {
 
 }
 
+val dartTarget = providers.gradleProperty("target").orElse("lib/main.dart")
+val voiceDirectory = file("../../assets/offline_voice")
+val voiceManifest = voiceDirectory.resolve("manifest.json")
+val voiceFiles = listOf("encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt")
+    .map { voiceDirectory.resolve(it) }
+val verifyOfflineVoiceAssets = tasks.register("verifyOfflineVoiceAssets") {
+    inputs.files(listOf(voiceManifest) + voiceFiles)
+    doLast {
+        val prepare = "Run python tool/prepare_voice_model.py from the repository root."
+        require(voiceManifest.isFile) { "Offline voice manifest is missing. $prepare" }
+        val manifest = JsonSlurper().parse(voiceManifest) as Map<*, *>
+        val entries = manifest["files"] as Map<*, *>
+        for (asset in voiceFiles) {
+            val expected = entries[asset.name] as? Map<*, *>
+            require(expected != null && asset.isFile && asset.length() == (expected["bytes"] as Number).toLong()) {
+                "Offline voice asset ${asset.name} is missing or incomplete. $prepare"
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            asset.inputStream().buffered().use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                var count = stream.read(buffer)
+                while (count != -1) {
+                    digest.update(buffer, 0, count)
+                    count = stream.read(buffer)
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            require(actual == expected["sha256"]) {
+                "Offline voice asset ${asset.name} failed SHA-256 verification. $prepare"
+            }
+        }
+    }
+}
+
 tasks.configureEach {
+    if (name.startsWith("compileFlutterBuild")) {
+        dependsOn(verifyOfflineVoiceAssets)
+    }
+    if (name.matches(Regex("pre(Safe|Recovery)(Debug|Profile|Release)Build"))) {
+        val recoveryVariant = name.startsWith("preRecovery")
+        doFirst {
+            val target = dartTarget.get().replace('\\', '/')
+            val recoveryTarget = target == "lib/recovery_main.dart" ||
+                target.endsWith("/lib/recovery_main.dart")
+            require(recoveryVariant == recoveryTarget) {
+                "Use --flavor recovery --target lib/recovery_main.dart for Momentum Recovery."
+            }
+        }
+    }
     if (
         name.startsWith("pre") &&
         name.endsWith("ReleaseBuild")

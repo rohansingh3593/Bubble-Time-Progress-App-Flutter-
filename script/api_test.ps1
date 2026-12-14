@@ -79,7 +79,16 @@ $requirementsPath = Join-Path $backendPath "requirements.txt"
 $venvPath = Join-Path $root $VenvName
 $venvPython = Join-Path $venvPath "Scripts\python.exe"
 $apiUrl = "http://127.0.0.1:$Port"
-$wsUrl = "ws://127.0.0.1:$Port/ws?user_id=dev-user"
+$wsUrl = "ws://127.0.0.1:$Port/ws"
+$tokenBytes = New-Object byte[] 32
+$tokenRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$tokenRng.GetBytes($tokenBytes)
+$tokenRng.Dispose()
+$apiTestToken = [Convert]::ToBase64String($tokenBytes)
+$tokenHasher = [System.Security.Cryptography.SHA256]::Create()
+$tokenDigest = [BitConverter]::ToString($tokenHasher.ComputeHash([Text.Encoding]::ASCII.GetBytes($apiTestToken))).Replace('-', '').ToLowerInvariant()
+$tokenHasher.Dispose()
+$apiTestHeaders = @{ Authorization = "Bearer $apiTestToken" }
 $logPath = Join-Path $root "api_test_server.log"
 $errorLogPath = Join-Path $root "api_test_server_error.log"
 $serverProcess = $null
@@ -184,27 +193,37 @@ function Test-WebSocket {
 
     $script = @"
 import asyncio
+import json
+import os
 import websockets
 
 async def main():
-    async with websockets.connect("$wsUrl", open_timeout=5):
-        return
+    async with websockets.connect("$wsUrl", open_timeout=5) as socket:
+        await socket.send(json.dumps({"event": "authenticate", "token": os.environ["MOMENTUM_API_TEST_TOKEN"]}))
+        response = await asyncio.wait_for(socket.recv(), timeout=5)
+        if json.loads(response)["event"] != "authenticated":
+            raise RuntimeError("WebSocket did not authenticate")
 
 asyncio.run(main())
 "@
 
-    $script | & $venvPython -
-    if ($LASTEXITCODE -ne 0) {
-        throw "Websocket handshake failed."
+    $previousTestToken = $env:MOMENTUM_API_TEST_TOKEN
+    try {
+        $env:MOMENTUM_API_TEST_TOKEN = $apiTestToken
+        $script | & $venvPython -
+        if ($LASTEXITCODE -ne 0) { throw "WebSocket authentication failed." }
+    }
+    finally {
+        $env:MOMENTUM_API_TEST_TOKEN = $previousTestToken
     }
 
     Write-Host "[ok] websocket handshake $wsUrl"
 }
 
 function Test-TaskRestCrud {
-    Write-Host "[run] REST task CRUD with owner header"
+    Write-Host "[run] REST task CRUD with bearer authentication"
 
-    $headers = @{ "X-User-Id" = "dev-user" }
+    $headers = $apiTestHeaders
     $taskId = "api-test-$([guid]::NewGuid().ToString('N'))"
     $body = @{
         task_id = $taskId
@@ -231,7 +250,7 @@ function Test-TaskRestCrud {
 
     Invoke-RestMethod -Uri "$apiUrl/tasks/$taskId" -Method Delete -Headers $headers -TimeoutSec 5 | Out-Null
 
-    Write-Host "[ok] REST task CRUD with owner header"
+    Write-Host "[ok] REST task CRUD with bearer authentication"
 }
 
 function Get-LanAddresses {
@@ -284,11 +303,15 @@ try {
     $previousMongoUrl = $env:MONGO_URL
     $previousMongoDatabase = $env:MONGO_DATABASE
     $previousPythonPath = $env:PYTHONPATH
+    $previousDigests = $env:MOMENTUM_SYNC_TOKEN_DIGESTS
+    $previousLegacyOwner = $env:MOMENTUM_LEGACY_TASK_OWNER
 
     try {
         $env:MONGO_URL = $MongoUrl
         $env:MONGO_DATABASE = $MongoDatabase
         $env:PYTHONPATH = $backendPath
+        $env:MOMENTUM_SYNC_TOKEN_DIGESTS = @{ 'api-test' = $tokenDigest } | ConvertTo-Json -Compress
+        $env:MOMENTUM_LEGACY_TASK_OWNER = ' '
 
         $serverProcess = Start-Process `
             -FilePath $venvPython `
@@ -303,6 +326,8 @@ try {
         $env:MONGO_URL = $previousMongoUrl
         $env:MONGO_DATABASE = $previousMongoDatabase
         $env:PYTHONPATH = $previousPythonPath
+        $env:MOMENTUM_SYNC_TOKEN_DIGESTS = $previousDigests
+        $env:MOMENTUM_LEGACY_TASK_OWNER = $previousLegacyOwner
     }
 
     Write-Host "[ok] started API server, pid $($serverProcess.Id)"
@@ -339,7 +364,7 @@ try {
     if (-not $NoDatabaseTest) {
         Test-TaskRestCrud
 
-        $tasks = Test-HttpJson -Url "$apiUrl/tasks" -Name "database-backed GET /tasks" -WarningOnly
+        $tasks = Test-HttpJsonWithHeaders -Url "$apiUrl/tasks" -Name "database-backed GET /tasks" -Headers $apiTestHeaders
         if ($null -ne $tasks) {
             Write-Host "   tasks returned: $($tasks.Count)"
         }
@@ -360,14 +385,14 @@ try {
         Write-Host "Use one of these from your mobile app when the phone is on the same network:"
         foreach ($address in $lanAddresses) {
             $lanApiUrl = "http://$address`:$Port"
-            $lanWsUrl = "ws://$address`:$Port/ws?user_id=dev-user"
+            $lanWsUrl = "ws://$address`:$Port/ws"
             Write-Host "   $lanApiUrl"
             Write-Host "   $lanWsUrl"
 
             $lanTasks = Test-HttpJsonWithHeaders `
                 -Url "$lanApiUrl/tasks" `
                 -Name "LAN GET /tasks at $lanApiUrl" `
-                -Headers @{ "X-User-Id" = "dev-user" } `
+                -Headers $apiTestHeaders `
                 -WarningOnly
             if ($null -ne $lanTasks) {
                 Write-Host "   LAN tasks returned: $($lanTasks.Count)"

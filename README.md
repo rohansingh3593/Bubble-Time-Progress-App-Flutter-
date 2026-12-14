@@ -188,6 +188,22 @@ the note about labels and color swatches present in the supplied images.
 This repository includes a FastAPI and MongoDB backend. Flutter writes tasks
 through the REST API and listens for changes over WebSocket.
 
+Generate a separate random token for each sync owner with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`. Deliver each
+token privately and configure `MOMENTUM_SYNC_TOKEN_DIGESTS` on the server as a
+JSON object mapping owner IDs to lowercase SHA-256 digests of those tokens.
+REST accepts `Authorization: Bearer <token>`. The first WebSocket message is
+`{"event":"authenticate","token":"<token>"}`. Use HTTPS and WSS outside debug
+builds. Enter the token in **Settings → Connect cloud sync** for each app
+session. The local database remembers the linked server and owner.
+
+For a legacy single-owner collection, set `MOMENTUM_LEGACY_TASK_OWNER` to its
+verified owner ID before starting the updated service. Startup backfills tasks
+with missing or null ownership. It leaves existing owners intact and stops on
+duplicate task IDs within that owner. Reconcile collisions before retrying.
+For a collection with several legacy owners, establish ownership from records
+or backups before migration.
+
 ```bash
 cd backend
 pip install -r requirements.txt
@@ -202,10 +218,9 @@ On Windows/PowerShell, run the repository checks with:
 
 - Backend health check: `http://localhost:8000`
 - REST API endpoint: `http://<your-windows-ip>:8000/tasks`
-- WebSocket endpoint: `ws://<your-windows-ip>:8000/ws?user_id=dev-user`
+- WebSocket endpoint: `ws://<your-windows-ip>:8000/ws`
 - Production API endpoint: `https://api.momentum.com`
 - Production WebSocket endpoint: `wss://api.momentum.com/ws`
-- Development owner header: `X-User-Id: dev-user`
 - Flutter REST client: `lib/services/api_client.dart`
 - Flutter sync helper: `lib/services/sync_service.dart`
 
@@ -249,10 +264,19 @@ powershell -ExecutionPolicy Bypass -File .\script\server_run.ps1
 Run the Flutter app with cloud sync pointed at your laptop LAN IP:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId <device-id>
+powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId <device-id> -Flavor safe
 ```
 
 When enabled, task add/edit/complete/delete changes save to Hive first, then sync to FastAPI/MongoDB. Other clients pull `/tasks` and refresh when FastAPI broadcasts task WebSocket events.
+
+### Build an Android update
+
+Use the APK that is already distributed as the signing and version reference.
+Run `./pro.ps1 -InstalledApk <previous.apk> -KeystorePath <existing-keystore> -KeyAlias <alias>`.
+Pass `-KeystoreType JKS` for a JKS keystore. The script reads the version from
+`pubspec.yaml` unless overridden with `-BuildName` and `-BuildNumber`.
+It verifies the package ID and certificate, requires a higher version code,
+and writes the verified APK and checksum to a versioned release directory.
 
 ---
 

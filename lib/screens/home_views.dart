@@ -241,9 +241,7 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                           tasks.where((t) => !taskCompleted(t)).toList();
                       final done = tasks.length - pending.length;
                       final motto = widget.service.getNextMotivationMotto();
-                      final contentTop = MediaQuery.viewPaddingOf(context).top +
-                          kToolbarHeight +
-                          8;
+                      final contentTop = MediaQuery.paddingOf(context).top + 8;
                       final content = Align(
                         alignment: Alignment.topCenter,
                         child: ConstrainedBox(
@@ -941,6 +939,59 @@ class _MoreViewState extends State<MoreView> {
 class SettingsView extends StatelessWidget {
   const SettingsView({super.key, required this.service});
   final HiveService service;
+
+  Future<void> _connectSync(BuildContext context) async {
+    var input = '';
+    final token = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Connect cloud sync'),
+        content: TextField(
+          autofocus: true,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(labelText: 'Sync token'),
+          onChanged: (value) => input = value.trim(),
+          onSubmitted: (_) => Navigator.pop(dialogContext, input),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, input),
+            child: const Text('Connect'),
+          ),
+        ],
+      ),
+    );
+    if (token == null || token.isEmpty || !context.mounted) return;
+    try {
+      await service.connectCloudSync(token);
+    } on StateError catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+      return;
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content:
+              Text('Could not connect to sync. Check the token and server.'),
+        ));
+      }
+      return;
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Cloud sync connected for this session.'),
+      ));
+    }
+  }
+
   Future<void> _save(
       BuildContext context, Future<void> Function() action) async {
     try {
@@ -1070,6 +1121,13 @@ class SettingsView extends StatelessWidget {
                                 context,
                                 MotivationMottoDashboardView(
                                     hiveService: service))),
+                        if (service.cloudSyncAvailable)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Connect cloud sync'),
+                            trailing: const Icon(Icons.cloud_outlined),
+                            onTap: () => _connectSync(context),
+                          ),
                         const Padding(
                             padding: EdgeInsets.symmetric(vertical: 12),
                             child:

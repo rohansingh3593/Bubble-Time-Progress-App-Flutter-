@@ -155,7 +155,7 @@ $env:PYTHONPATH = $backendPath
 Write-Host ""
 Write-Host "Backend starting:"
 Write-Host "  API: http://127.0.0.1:$Port"
-Write-Host "  WebSocket: ws://127.0.0.1:$Port/ws?user_id=dev-user"
+Write-Host "  WebSocket: ws://127.0.0.1:$Port/ws"
 Write-Host "  Production/API: https://api.momentum.com"
 Write-Host "  Production/WebSocket: wss://api.momentum.com/ws"
 Write-Host "  MongoDB: $MongoUrl / $MongoDatabase"
@@ -167,7 +167,7 @@ if ($lanAddresses) {
     foreach ($address in $lanAddresses) {
         Write-Host "  API: http://$address`:$Port"
         Write-Host "  Tasks: http://$address`:$Port/tasks"
-        Write-Host "  WebSocket: ws://$address`:$Port/ws?user_id=dev-user"
+        Write-Host "  WebSocket: ws://$address`:$Port/ws"
     }
 }
 Write-Host ""

@@ -23,7 +23,7 @@ prepare the public sample used by the native decoder check.
 
 .PARAMETER InstallApks
 Offers to install the verified standalone debug and release APKs for manual verification.
-Installing a variant can replace the existing com.example.momentum installation.
+The release APK can replace an existing com.example.momentum installation.
 
 .PARAMETER ApproveDeviceInstall
 Gives explicit advance approval for integration and requested standalone APK installations
@@ -75,7 +75,8 @@ foreach ($case in $cases) { $byId[$case.Id] = $case }
 $script:failed = $false
 $script:blocked = $false
 $script:deviceLabel = 'No physical device selected'
-$packageId = 'com.example.momentum'
+$debugPackageId = 'com.example.momentum.dev'
+$releasePackageId = 'com.example.momentum'
 $androidIds = @('VA_COMMAND_001', 'VA_COMMAND_002', 'VA_COMMAND_003', 'VA_COMMAND_004',
     'VA_LIFECYCLE_001', 'VA_SPEECH_001', 'VA_SPEECH_002', 'VA_PERFORMANCE_001')
 $installIds = @('VA_RELEASE_003', 'VA_RELEASE_004')
@@ -323,7 +324,7 @@ try {
             Set-Result $id 'BLOCKED' 'Prepare the verified offline model before running integration tests.' '' '' $script:deviceLabel
         }
     } elseif ($serial) {
-        $message = "Flutter integration tests install a debug test APK for $packageId on $($script:deviceLabel). Use a dedicated test phone."
+        $message = "Flutter integration tests install a debug test APK for $debugPackageId on $($script:deviceLabel). Use a dedicated test phone."
         if (Confirm-Deployment $message) {
             $deviceArgs = @('-d', $serial, '--flavor', 'safe')
             Run-FlutterTests 'android-task-flows' ($deviceArgs + 'integration_test/voice_assistant/voice_assistant_integration_test.dart') $null $androidIds[0..3] $script:deviceLabel
@@ -347,6 +348,7 @@ try {
     if ($serial -and $InstallApks) {
         foreach ($buildMode in @('debug', 'release')) {
             $id = if ($buildMode -eq 'debug') { 'VA_RELEASE_003' } else { 'VA_RELEASE_004' }
+            $packageId = if ($buildMode -eq 'debug') { $debugPackageId } else { $releasePackageId }
             if (-not $verifiedApks.ContainsKey($buildMode)) {
                 Set-Result $id 'BLOCKED' "No verified $buildMode APK to install." '' '' $script:deviceLabel
                 continue

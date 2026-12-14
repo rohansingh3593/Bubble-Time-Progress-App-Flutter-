@@ -95,6 +95,10 @@ void main() {
 
   testWidgets('Today keeps the selected wallpaper fixed behind its app bar',
       (tester) async {
+    tester.view.padding = const FakeViewPadding(top: 42);
+    tester.view.viewPadding = const FakeViewPadding(top: 42);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
     await launch(tester);
     tester.view.physicalSize = const Size(390, 320);
     await tester.pumpAndSettle();

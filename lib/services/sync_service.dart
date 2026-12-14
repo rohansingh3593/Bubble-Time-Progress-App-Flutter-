@@ -7,12 +7,10 @@ import 'api_client.dart';
 class SyncService {
   SyncService({
     this.websocketUrl = 'wss://api.momentum.com/ws',
-    this.userId = 'dev-user',
-    ApiClient? apiClient,
-  }) : _apiClient = apiClient ?? ApiClient(userId: userId);
+    required ApiClient apiClient,
+  }) : _apiClient = apiClient;
 
   final String websocketUrl;
-  final String userId;
   final ApiClient _apiClient;
   WebSocketChannel? _channel;
 
@@ -20,9 +18,9 @@ class SyncService {
         (message) => jsonDecode(message as String) as Map<String, dynamic>,
       );
 
-  void connect(
-      {void Function(String event, Map<String, dynamic> data)? onEvent}) {
-    final channel = WebSocketChannel.connect(_websocketUri());
+  Future<void> connect(
+      {void Function(String event, Map<String, dynamic> data)? onEvent}) async {
+    final channel = WebSocketChannel.connect(Uri.parse(websocketUrl));
     _channel = channel;
 
     channel.stream.listen((message) {
@@ -31,7 +29,14 @@ class SyncService {
       final data = (decoded['data'] as Map?)?.cast<String, dynamic>() ?? {};
 
       onEvent?.call(event, data);
+    }, onError: (Object _) {
+      // REST sync remains available when the WebSocket connection drops.
     });
+    await channel.ready.timeout(const Duration(seconds: 8));
+    channel.sink.add(jsonEncode({
+      'event': 'authenticate',
+      'token': _apiClient.accessToken,
+    }));
   }
 
   Future<void> updateTaskTime({
@@ -56,14 +61,5 @@ class SyncService {
     _channel?.sink.close();
     _channel = null;
     _apiClient.close();
-  }
-
-  Uri _websocketUri() {
-    final uri = Uri.parse(websocketUrl);
-    if (uri.queryParameters.containsKey('user_id')) return uri;
-    return uri.replace(queryParameters: {
-      ...uri.queryParameters,
-      'user_id': userId,
-    });
   }
 }

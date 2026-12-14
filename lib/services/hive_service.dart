@@ -77,10 +77,7 @@ class HiveService {
     'MOMENTUM_WS_URL',
     defaultValue: 'wss://api.momentum.com/ws',
   );
-  static const String _cloudUserId = String.fromEnvironment(
-    'MOMENTUM_USER_ID',
-    defaultValue: 'dev-user',
-  );
+  static const _cloudAccountKey = '__meta_cloud_account__';
 
   static const List<String> _defaultCategories = [
     'Work',
@@ -93,6 +90,7 @@ class HiveService {
   late Box<List> _box;
   ApiClient? _cloudApiClient;
   SyncService? _cloudSyncService;
+  bool _connectingCloud = false;
   Timer? _cloudPullDebounce;
   bool _applyingCloudTasks = false;
   Future<void> _taskMoveQueue = Future<void>.value();
@@ -110,28 +108,54 @@ class HiveService {
     await _recoverPendingTaskMove();
     await _dedupeRecurringTasksOnStartup();
     await refreshProductivitySnapshotsFromTasks();
-    await _startCloudSyncIfEnabled();
   }
 
-  Future<void> _startCloudSyncIfEnabled() async {
-    if (!_cloudSyncEnabled) return;
+  bool get cloudSyncAvailable => _cloudSyncEnabled;
 
-    final apiClient =
-        ApiClient(baseUrl: _cloudApiBaseUrl, userId: _cloudUserId);
-    _cloudApiClient = apiClient;
-    _cloudSyncService = SyncService(
-      websocketUrl: _cloudWebSocketUrl,
-      userId: _cloudUserId,
-      apiClient: apiClient,
-    );
-
-    try {
-      _cloudSyncService!.connect(onEvent: _handleCloudEvent);
-    } catch (error) {
-      debugPrint('Cloud sync websocket unavailable: $error');
+  Future<void> connectCloudSync(String token) async {
+    if (!_cloudSyncEnabled || _connectingCloud) {
+      throw StateError(
+          'Sync is unavailable or a connection is already in progress.');
+    }
+    if (!kDebugMode &&
+        (Uri.parse(_cloudApiBaseUrl).scheme != 'https' ||
+            Uri.parse(_cloudWebSocketUrl).scheme != 'wss')) {
+      throw StateError('Sync requires HTTPS and WSS in release builds.');
     }
 
-    await pullCloudTasks();
+    _connectingCloud = true;
+    final apiClient = ApiClient(baseUrl: _cloudApiBaseUrl, accessToken: token);
+    try {
+      final owner =
+          await apiClient.fetchOwner().timeout(const Duration(seconds: 8));
+      final account = [_cloudApiBaseUrl, owner];
+      final existing = _box.get(_cloudAccountKey);
+      if (existing != null && !listEquals(existing, account)) {
+        throw StateError(
+            'This local database is linked to another sync account.');
+      }
+      if (existing == null) await _box.put(_cloudAccountKey, account);
+    } catch (_) {
+      apiClient.close();
+      _connectingCloud = false;
+      rethrow;
+    }
+
+    final sync =
+        SyncService(websocketUrl: _cloudWebSocketUrl, apiClient: apiClient);
+    _cloudSyncService?.dispose();
+    _cloudSyncService = sync;
+    _cloudApiClient = apiClient;
+    try {
+      try {
+        await sync.connect(onEvent: _handleCloudEvent);
+      } on Exception {
+        debugPrint('Cloud sync WebSocket unavailable.');
+      }
+      await pullCloudTasks();
+    } finally {
+      _connectingCloud = false;
+    }
   }
 
   Future<void> pullCloudTasks() async {

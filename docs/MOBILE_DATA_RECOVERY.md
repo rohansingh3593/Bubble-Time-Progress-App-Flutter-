@@ -1,8 +1,8 @@
 # Momentum mobile data recovery — initial implementation
 
-Keep the original app installed. This branch uses Android application ID
-com.example.momentum.recovery and label Momentum Recovery, with the same
-Kotlin namespace. Do not merge this package change into a normal update branch.
+Keep the original app installed. The Android `safe` release keeps the published
+package `com.example.momentum`. The dedicated `recovery` release uses
+`com.example.momentum.recovery` and the label Momentum Recovery.
 Neither a different package nor ADB can read the old non-debuggable app's private
 Hive files. No raw database extraction is claimed.
 
@@ -46,12 +46,14 @@ Identical task titles on a date are not assumed to be duplicates.
 
 ## Build separately
 
-Prepare offline voice assets as required by master. Use a persistent backed-up
-signing key for this new package (existing Gradle override expects standard
-debug alias/password). Keep cloud sync disabled. Explicit build:
+Prepare the offline voice assets. Use a persistent backed-up signing key for
+the recovery package. Configure `MOMENTUM_KEYSTORE_PATH`,
+`MOMENTUM_KEY_ALIAS`, `MOMENTUM_KEYSTORE_PASSWORD`, and `MOMENTUM_KEY_PASSWORD`
+in the build environment. The keystore defaults to PKCS12 and
+`MOMENTUM_KEYSTORE_TYPE` can select JKS. Keep cloud sync disabled.
 
     flutter pub get
-    flutter build apk --flavor safe --release --target lib/recovery_main.dart
+    flutter build apk --flavor recovery --release --target lib/recovery_main.dart
 
 Check APK package using aapt badging: MUST be com.example.momentum.recovery.
 Verify signature with apksigner. Do not install until package verification and

@@ -5,7 +5,8 @@ Runs Momentum with cloud sync pointed at a development API and WebSocket server.
 .DESCRIPTION
 Run the examples from the repository root. Start the backend first using server_run.ps1.
 The script resolves the app project, detects a LAN IPv4 address when no API host is
-supplied, and passes the API, WebSocket, and development user settings to flutter run.
+supplied, and passes the API and WebSocket settings to Flutter. In the running app,
+open Settings and enter the token under Connect cloud sync.
 The debug session stays in the current terminal.
 
 .PARAMETER DeviceId
@@ -17,9 +18,6 @@ LAN IPv4 address. Use 10.0.2.2 for a standard Android emulator reaching the host
 
 .PARAMETER Port
 Backend HTTP and WebSocket port. Defaults to 8000.
-
-.PARAMETER UserId
-Development identity for task sync. Defaults to dev-user.
 
 .PARAMETER SkipPubGet
 Skips the preliminary flutter pub get. Flutter run can still resolve dependencies.
@@ -36,7 +34,7 @@ Omit it for a target without product flavors.
 Use flutter devices to list the actual device IDs.
 
 .EXAMPLE
-.\script\mobile_api_run.ps1 -DeviceId 'YOUR_ANDROID_DEVICE_ID' -ApiHost 192.168.1.8 -Port 8001 -UserId dev-user -Flavor safe -SkipPubGet
+.\script\mobile_api_run.ps1 -DeviceId 'YOUR_ANDROID_DEVICE_ID' -ApiHost 192.168.1.8 -Port 8001 -Flavor safe -SkipPubGet
 Replace the device ID and LAN address with those of your development setup.
 
 .NOTES
@@ -49,7 +47,6 @@ param(
     [string]$DeviceId = "",
     [string]$ApiHost = "",
     [int]$Port = 8000,
-    [string]$UserId = "dev-user",
     [switch]$SkipPubGet,
     [string]$Flavor = ""
 )
@@ -120,15 +117,14 @@ try {
     Write-Host "Running Momentum with cloud sync:"
     Write-Host "  API: $apiBaseUrl"
     Write-Host "  WebSocket: $wsUrl"
-    Write-Host "  User: $UserId"
+    Write-Host "  Open Settings > Connect cloud sync to enter your token."
     Write-Host ""
 
     $arguments = @(
         "run",
         "--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=true",
         "--dart-define=MOMENTUM_API_BASE_URL=$apiBaseUrl",
-        "--dart-define=MOMENTUM_WS_URL=$wsUrl",
-        "--dart-define=MOMENTUM_USER_ID=$UserId"
+        "--dart-define=MOMENTUM_WS_URL=$wsUrl"
     )
 
     if (-not [string]::IsNullOrWhiteSpace($DeviceId)) {
