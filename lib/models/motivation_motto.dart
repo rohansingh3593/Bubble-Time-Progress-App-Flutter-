@@ -75,7 +75,8 @@ class MotivationMotto {
       todaysMotto: map['todaysMotto'] == true,
       createdAt: parseDate(map['createdAt']) ?? DateTime.now(),
       lastShownAt: parseDate(map['lastShownAt']),
-      showCount: (map['showCount'] is num) ? (map['showCount'] as num).toInt() : 0,
+      showCount:
+          (map['showCount'] is num) ? (map['showCount'] as num).toInt() : 0,
     );
   }
 
@@ -135,11 +136,17 @@ class MottoReminderSettings {
   final int frequencyMinutes;
   final bool activeOnly;
 
-  const MottoReminderSettings({this.popupEnabled = true, this.frequencyMinutes = 15, this.activeOnly = true});
+  const MottoReminderSettings(
+      {this.popupEnabled = false,
+      this.frequencyMinutes = 15,
+      this.activeOnly = true});
 
-  factory MottoReminderSettings.fromMap(Map<dynamic, dynamic> map) => MottoReminderSettings(
+  factory MottoReminderSettings.fromMap(Map<dynamic, dynamic> map) =>
+      MottoReminderSettings(
         popupEnabled: map['popupEnabled'] != false,
-        frequencyMinutes: (map['frequencyMinutes'] is num) ? (map['frequencyMinutes'] as num).toInt() : 15,
+        frequencyMinutes: (map['frequencyMinutes'] is num)
+            ? (map['frequencyMinutes'] as num).toInt()
+            : 15,
         activeOnly: map['activeOnly'] != false,
       );
 

@@ -38,24 +38,31 @@ class InstructionHistoryEntry {
   bool get notApplicable => status == statusNotApplicable;
   bool get hasLevel => levelId.isNotEmpty;
   bool get hasOption => optionId.isNotEmpty || selectedOptions.isNotEmpty;
-  int get selectedOptionCount => selectedOptions.isNotEmpty ? selectedOptions.length : (optionId.isNotEmpty ? 1 : 0);
+  int get selectedOptionCount => selectedOptions.isNotEmpty
+      ? selectedOptions.length
+      : (optionId.isNotEmpty ? 1 : 0);
 
   String get levelSummary {
     if (!hasLevel) return '';
-    final targetText = completedTarget % 1 == 0 ? completedTarget.toStringAsFixed(0) : completedTarget.toStringAsFixed(1);
+    final targetText = completedTarget % 1 == 0
+        ? completedTarget.toStringAsFixed(0)
+        : completedTarget.toStringAsFixed(1);
     return '$levelName - $targetText $unit'.trim();
   }
 
   String get optionSummary {
     if (selectedOptions.isNotEmpty) {
-      return selectedOptions.map((option) => '${option.emoji} ${option.name}'.trim()).join(', ');
+      return selectedOptions
+          .map((option) => '${option.emoji} ${option.name}'.trim())
+          .join(', ');
     }
     return optionId.isNotEmpty ? '$optionEmoji $optionName'.trim() : '';
   }
 
   String get selectionSummary => hasOption ? optionSummary : levelSummary;
 
-  double selectedPercentage(int totalOptions) => totalOptions <= 0 ? 0 : (selectedOptionCount / totalOptions) * 100;
+  double selectedPercentage(int totalOptions) =>
+      totalOptions <= 0 ? 0 : (selectedOptionCount / totalOptions) * 100;
 
   String progressEmoji(int totalOptions) {
     if (missed) return '😞';
@@ -85,7 +92,9 @@ class InstructionHistoryEntry {
 
   factory InstructionHistoryEntry.fromStorageList(List<dynamic> raw) {
     return InstructionHistoryEntry(
-      date: raw.isNotEmpty ? DateTime.tryParse('${raw[0]}') ?? DateTime.now() : DateTime.now(),
+      date: raw.isNotEmpty
+          ? DateTime.tryParse('${raw[0]}') ?? DateTime.now()
+          : DateTime.now(),
       status: raw.length > 1 ? '${raw[1]}' : statusMissed,
       bonusPoints: _readInt(raw, 2),
       pointsEarned: _readInt(raw, 3),
@@ -120,17 +129,21 @@ class InstructionLevel {
   });
 
   String get targetLabel {
-    final targetText = target % 1 == 0 ? target.toStringAsFixed(0) : target.toStringAsFixed(1);
+    final targetText =
+        target % 1 == 0 ? target.toStringAsFixed(0) : target.toStringAsFixed(1);
     return '$targetText $unit'.trim();
   }
 
   String get displayLabel => '$name - $targetLabel';
 
-  List<dynamic> toStorageList() => [id, name, target, unit, bonusPoints, pointsEarned];
+  List<dynamic> toStorageList() =>
+      [id, name, target, unit, bonusPoints, pointsEarned];
 
   factory InstructionLevel.fromStorageList(List<dynamic> raw) {
     return InstructionLevel(
-      id: raw.isNotEmpty ? '${raw[0]}' : 'level_${DateTime.now().microsecondsSinceEpoch}',
+      id: raw.isNotEmpty
+          ? '${raw[0]}'
+          : 'level_${DateTime.now().microsecondsSinceEpoch}',
       name: raw.length > 1 ? '${raw[1]}' : 'Level',
       target: _readDouble(raw, 2),
       unit: raw.length > 3 ? '${raw[3]}' : '',
@@ -139,7 +152,6 @@ class InstructionLevel {
     );
   }
 }
-
 
 class InstructionOption {
   final String id;
@@ -167,7 +179,9 @@ class InstructionOption {
   });
 
   String get displayLabel => '$emoji $name'.trim();
-  String get activeCoverImage => coverImagePath.isNotEmpty ? coverImagePath : (imagePaths.isNotEmpty ? imagePaths.first : '');
+  String get activeCoverImage => coverImagePath.isNotEmpty
+      ? coverImagePath
+      : (imagePaths.isNotEmpty ? imagePaths.first : '');
   List<String> get effectiveLinks {
     final links = <String>[];
     for (final link in [linkUrl, ...linkUrls]) {
@@ -179,11 +193,24 @@ class InstructionOption {
 
   bool get hasLink => effectiveLinks.isNotEmpty;
 
-  List<dynamic> toStorageList() => [id, name, bonusPoints, pointsEarned, emoji, description, imagePaths, coverImagePath, linkUrl, linkUrls];
+  List<dynamic> toStorageList() => [
+        id,
+        name,
+        bonusPoints,
+        pointsEarned,
+        emoji,
+        description,
+        imagePaths,
+        coverImagePath,
+        linkUrl,
+        linkUrls
+      ];
 
   factory InstructionOption.fromStorageList(List<dynamic> raw) {
     return InstructionOption(
-      id: raw.isNotEmpty ? '${raw[0]}' : 'option_${DateTime.now().microsecondsSinceEpoch}',
+      id: raw.isNotEmpty
+          ? '${raw[0]}'
+          : 'option_${DateTime.now().microsecondsSinceEpoch}',
       name: raw.length > 1 ? '${raw[1]}' : 'Option',
       bonusPoints: _readInt(raw, 2),
       pointsEarned: _readInt(raw, 3),
@@ -196,6 +223,7 @@ class InstructionOption {
     );
   }
 }
+
 class InstructionRule {
   static const String repeatDaily = 'Daily';
   static const String repeatWeekly = 'Weekly';
@@ -265,14 +293,17 @@ class InstructionRule {
   bool get isOptionBased => true;
   bool get isSimple => false;
   int get totalOptionCount => options.length;
-  String get activeCoverImage => coverImagePath.isNotEmpty ? coverImagePath : (imagePaths.isNotEmpty ? imagePaths.first : '');
+  String get activeCoverImage => coverImagePath.isNotEmpty
+      ? coverImagePath
+      : (imagePaths.isNotEmpty ? imagePaths.first : '');
 
   static String normalizeInstructionType(String value) => typeMultipleOption;
 
   bool isLinkedToTask(String taskName) {
     final normalizedTaskName = _normalizeLink(taskName);
     if (normalizedTaskName.isEmpty) return false;
-    return linkedTasks.any((task) => _normalizeLink(task) == normalizedTaskName);
+    return linkedTasks
+        .any((task) => _normalizeLink(task) == normalizedTaskName);
   }
 
   static String encodeLinks(Iterable<String> values) {
@@ -290,7 +321,8 @@ class InstructionRule {
   static List<String> splitLinks(String raw) {
     final normalizedRaw = raw.trim();
     if (normalizedRaw.isEmpty) return const <String>[];
-    final separator = normalizedRaw.contains(linkDelimiter) ? linkDelimiter : ',';
+    final separator =
+        normalizedRaw.contains(linkDelimiter) ? linkDelimiter : ',';
     final parts = normalizedRaw.split(separator);
     final unique = <String>[];
     final seen = <String>{};
@@ -374,39 +406,59 @@ class InstructionRule {
     final parsedHistory = <InstructionHistoryEntry>[];
     if (raw.length > 12 && raw[12] is Iterable) {
       for (final entry in raw[12] as Iterable) {
-        if (entry is List) parsedHistory.add(InstructionHistoryEntry.fromStorageList(entry.cast<dynamic>()));
+        if (entry is List) {
+          parsedHistory.add(
+              InstructionHistoryEntry.fromStorageList(entry.cast<dynamic>()));
+        }
       }
     }
     final parsedLevels = <InstructionLevel>[];
     if (raw.length > 15 && raw[15] is Iterable) {
       for (final level in raw[15] as Iterable) {
-        if (level is List) parsedLevels.add(InstructionLevel.fromStorageList(level.cast<dynamic>()));
+        if (level is List) {
+          parsedLevels
+              .add(InstructionLevel.fromStorageList(level.cast<dynamic>()));
+        }
       }
     }
     final parsedOptions = <InstructionOption>[];
     if (raw.length > 16 && raw[16] is Iterable) {
       for (final option in raw[16] as Iterable) {
-        if (option is List) parsedOptions.add(InstructionOption.fromStorageList(option.cast<dynamic>()));
+        if (option is List) {
+          parsedOptions
+              .add(InstructionOption.fromStorageList(option.cast<dynamic>()));
+        }
       }
     }
     return InstructionRule(
-      id: raw.isNotEmpty ? '${raw[0]}' : 'instruction_${DateTime.now().microsecondsSinceEpoch}',
+      id: raw.isNotEmpty
+          ? '${raw[0]}'
+          : 'instruction_${DateTime.now().microsecondsSinceEpoch}',
       name: raw.length > 1 ? '${raw[1]}' : 'Instruction',
       description: raw.length > 2 ? '${raw[2]}' : '',
       linkedTask: raw.length > 3 ? '${raw[3]}' : '',
       linkedPhase: raw.length > 4 ? '${raw[4]}' : '',
       repeatType: raw.length > 5 ? '${raw[5]}' : repeatDaily,
-      instructionType: normalizeInstructionType(raw.length > 13 ? '${raw[13]}' : typeMultipleOption),
+      instructionType: normalizeInstructionType(
+          raw.length > 13 ? '${raw[13]}' : typeMultipleOption),
       unit: raw.length > 14 ? '${raw[14]}' : '',
       levels: parsedLevels,
       options: parsedOptions,
-      archived: raw.length > 17 ? raw[17] == true || '${raw[17]}'.toLowerCase() == 'true' : false,
+      archived: raw.length > 17
+          ? raw[17] == true || '${raw[17]}'.toLowerCase() == 'true'
+          : false,
       bonusPoints: _readInt(raw, 6, fallback: 20),
       pointsEarned: _readInt(raw, 7, fallback: 5),
       colorValue: _readInt(raw, 8, fallback: 0xFF43A047),
-      enabled: raw.length > 9 ? raw[9] == true || '${raw[9]}'.toLowerCase() == 'true' : true,
-      streakTracking: raw.length > 10 ? raw[10] == true || '${raw[10]}'.toLowerCase() == 'true' : true,
-      createdAt: raw.length > 11 ? DateTime.tryParse('${raw[11]}') ?? DateTime.now() : DateTime.now(),
+      enabled: raw.length > 9
+          ? raw[9] == true || '${raw[9]}'.toLowerCase() == 'true'
+          : true,
+      streakTracking: raw.length > 10
+          ? raw[10] == true || '${raw[10]}'.toLowerCase() == 'true'
+          : true,
+      createdAt: raw.length > 11
+          ? DateTime.tryParse('${raw[11]}') ?? DateTime.now()
+          : DateTime.now(),
       history: parsedHistory,
       imagePaths: _readStringList(raw, 18),
       coverImagePath: raw.length > 19 ? '${raw[19]}' : '',
@@ -414,7 +466,8 @@ class InstructionRule {
   }
 }
 
-String _normalizeLink(String value) => value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+String _normalizeLink(String value) =>
+    value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
 int _readInt(List<dynamic> raw, int index, {int fallback = 0}) {
   if (raw.length <= index) return fallback;
@@ -422,7 +475,6 @@ int _readInt(List<dynamic> raw, int index, {int fallback = 0}) {
   if (value is num) return value.round();
   return int.tryParse('$value') ?? fallback;
 }
-
 
 double _readDouble(List<dynamic> raw, int index, {double fallback = 0}) {
   if (raw.length <= index) return fallback;
@@ -432,15 +484,22 @@ double _readDouble(List<dynamic> raw, int index, {double fallback = 0}) {
 }
 
 List<InstructionOption> _readOptions(List<dynamic> raw, int index) {
-  if (raw.length <= index || raw[index] is! Iterable) return const <InstructionOption>[];
+  if (raw.length <= index || raw[index] is! Iterable) {
+    return const <InstructionOption>[];
+  }
   final options = <InstructionOption>[];
   for (final option in raw[index] as Iterable) {
-    if (option is List) options.add(InstructionOption.fromStorageList(option.cast<dynamic>()));
+    if (option is List) {
+      options.add(InstructionOption.fromStorageList(option.cast<dynamic>()));
+    }
   }
   return options;
 }
 
 List<String> _readStringList(List<dynamic> raw, int index) {
   if (raw.length <= index || raw[index] is! Iterable) return const <String>[];
-  return (raw[index] as Iterable).map((item) => '$item').where((item) => item.trim().isNotEmpty).toList();
+  return (raw[index] as Iterable)
+      .map((item) => '$item')
+      .where((item) => item.trim().isNotEmpty)
+      .toList();
 }

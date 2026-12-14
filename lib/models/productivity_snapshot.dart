@@ -122,7 +122,8 @@ class ProductivitySnapshot {
   }
 
   factory ProductivitySnapshot.fromStorageList(List<dynamic> raw) {
-    final parsedDate = DateTime.tryParse(raw.isNotEmpty ? '${raw[0]}' : '') ?? DateTime.now();
+    final parsedDate =
+        DateTime.tryParse(raw.isNotEmpty ? '${raw[0]}' : '') ?? DateTime.now();
     return ProductivitySnapshot(
       date: DateTime(parsedDate.year, parsedDate.month, parsedDate.day),
       bothHours: _asDouble(raw, 1),
@@ -139,11 +140,14 @@ class ProductivitySnapshot {
       completedTasks: _asInt(raw, 9),
       routineCompletions: _asInt(raw, 10),
       projectPhasesCompleted: _asInt(raw, 11),
-      completedTaskNames: raw.length > 12 && raw[12] is List ? (raw[12] as List).map((item) => '$item').toList() : const <String>[],
+      completedTaskNames: raw.length > 12 && raw[12] is List
+          ? (raw[12] as List).map((item) => '$item').toList()
+          : const <String>[],
       pointEvents: raw.length > 15 && raw[15] is List
           ? (raw[15] as List)
               .whereType<List>()
-              .map((event) => ProductivityPointEvent.fromStorageList(event.cast<dynamic>()))
+              .map((event) =>
+                  ProductivityPointEvent.fromStorageList(event.cast<dynamic>()))
               .toList()
           : const <ProductivityPointEvent>[],
     );
@@ -240,7 +244,9 @@ class LifetimeProductivityStats {
 
   int get points => xp;
 
-  factory LifetimeProductivityStats.fromSnapshots(List<ProductivitySnapshot> input, {DateTime? now}) {
+  factory LifetimeProductivityStats.fromSnapshots(
+      List<ProductivitySnapshot> input,
+      {DateTime? now}) {
     final snapshots = input.toList()..sort((a, b) => a.date.compareTo(b.date));
     if (snapshots.isEmpty) {
       return const LifetimeProductivityStats(
@@ -265,21 +271,35 @@ class LifetimeProductivityStats {
       );
     }
 
-    final totalPoints = snapshots.fold<int>(0, (sum, snapshot) => sum + snapshot.totalPoints);
+    final totalPoints =
+        snapshots.fold<int>(0, (sum, snapshot) => sum + snapshot.totalPoints);
     final totalBonusEarned = snapshots.fold<int>(
       0,
-      (sum, snapshot) => sum + snapshot.streakBonusPoints + snapshot.timingBonusPoints,
+      (sum, snapshot) =>
+          sum + snapshot.streakBonusPoints + snapshot.timingBonusPoints,
     );
-    final highestStreakBonus = snapshots.fold<int>(0, (highest, snapshot) => math.max(highest, snapshot.streakBonusPoints));
-    final totalFocusHours = snapshots.fold<double>(0, (sum, snapshot) => sum + snapshot.focusedHours);
-    final totalCompletedTasks = snapshots.fold<int>(0, (sum, snapshot) => sum + snapshot.completedTasks);
-    final averageScore = snapshots.fold<double>(0, (sum, snapshot) => sum + snapshot.productivityScore) / snapshots.length;
-    final sortedScores = snapshots.map((snapshot) => snapshot.productivityScore).toList()..sort();
+    final highestStreakBonus = snapshots.fold<int>(0,
+        (highest, snapshot) => math.max(highest, snapshot.streakBonusPoints));
+    final totalFocusHours = snapshots.fold<double>(
+        0, (sum, snapshot) => sum + snapshot.focusedHours);
+    final totalCompletedTasks = snapshots.fold<int>(
+        0, (sum, snapshot) => sum + snapshot.completedTasks);
+    final averageScore = snapshots.fold<double>(
+            0, (sum, snapshot) => sum + snapshot.productivityScore) /
+        snapshots.length;
+    final sortedScores = snapshots
+        .map((snapshot) => snapshot.productivityScore)
+        .toList()
+      ..sort();
     final median = sortedScores.length.isOdd
         ? sortedScores[sortedScores.length ~/ 2]
-        : (sortedScores[(sortedScores.length ~/ 2) - 1] + sortedScores[sortedScores.length ~/ 2]) / 2;
-    final highest = snapshots.reduce((a, b) => a.productivityScore >= b.productivityScore ? a : b);
-    final lowest = snapshots.reduce((a, b) => a.productivityScore <= b.productivityScore ? a : b);
+        : (sortedScores[(sortedScores.length ~/ 2) - 1] +
+                sortedScores[sortedScores.length ~/ 2]) /
+            2;
+    final highest = snapshots
+        .reduce((a, b) => a.productivityScore >= b.productivityScore ? a : b);
+    final lowest = snapshots
+        .reduce((a, b) => a.productivityScore <= b.productivityScore ? a : b);
     final xp = totalPoints ~/ 10;
 
     return LifetimeProductivityStats(
@@ -297,17 +317,26 @@ class LifetimeProductivityStats {
       medianProductivity: median,
       highestDay: highest,
       lowestDay: lowest,
-      routineCompletions: snapshots.fold<int>(0, (sum, snapshot) => sum + snapshot.routineCompletions),
-      projectPhasesCompleted: snapshots.fold<int>(0, (sum, snapshot) => sum + snapshot.projectPhasesCompleted),
+      routineCompletions: snapshots.fold<int>(
+          0, (sum, snapshot) => sum + snapshot.routineCompletions),
+      projectPhasesCompleted: snapshots.fold<int>(
+          0, (sum, snapshot) => sum + snapshot.projectPhasesCompleted),
       xp: xp,
       level: math.max(1, (xp ~/ 120) + 1),
     );
   }
 
-  static int _currentStreak(List<ProductivitySnapshot> snapshots, DateTime now) {
-    final activeDates = snapshots.where((snapshot) => snapshot.productivityScore > 0).map((snapshot) => DateTime(snapshot.date.year, snapshot.date.month, snapshot.date.day)).toSet();
+  static int _currentStreak(
+      List<ProductivitySnapshot> snapshots, DateTime now) {
+    final activeDates = snapshots
+        .where((snapshot) => snapshot.productivityScore > 0)
+        .map((snapshot) => DateTime(
+            snapshot.date.year, snapshot.date.month, snapshot.date.day))
+        .toSet();
     var cursor = DateTime(now.year, now.month, now.day);
-    if (!activeDates.contains(cursor)) cursor = cursor.subtract(const Duration(days: 1));
+    if (!activeDates.contains(cursor)) {
+      cursor = cursor.subtract(const Duration(days: 1));
+    }
     var streak = 0;
     while (activeDates.contains(cursor)) {
       streak++;
@@ -317,7 +346,12 @@ class LifetimeProductivityStats {
   }
 
   static int _bestStreak(List<ProductivitySnapshot> snapshots) {
-    final dates = snapshots.where((snapshot) => snapshot.productivityScore > 0).map((snapshot) => DateTime(snapshot.date.year, snapshot.date.month, snapshot.date.day)).toList()..sort();
+    final dates = snapshots
+        .where((snapshot) => snapshot.productivityScore > 0)
+        .map((snapshot) => DateTime(
+            snapshot.date.year, snapshot.date.month, snapshot.date.day))
+        .toList()
+      ..sort();
     if (dates.isEmpty) return 0;
     var best = 1;
     var current = 1;

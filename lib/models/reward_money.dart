@@ -41,8 +41,12 @@ class RewardLedgerEntry {
 
   factory RewardLedgerEntry.fromStorageList(List<dynamic> raw) {
     return RewardLedgerEntry(
-      id: raw.isNotEmpty ? '${raw[0]}' : 'reward_${DateTime.now().microsecondsSinceEpoch}',
-      date: raw.length > 1 ? DateTime.tryParse('${raw[1]}') ?? DateTime.now() : DateTime.now(),
+      id: raw.isNotEmpty
+          ? '${raw[0]}'
+          : 'reward_${DateTime.now().microsecondsSinceEpoch}',
+      date: raw.length > 1
+          ? DateTime.tryParse('${raw[1]}') ?? DateTime.now()
+          : DateTime.now(),
       type: raw.length > 2 ? '${raw[2]}' : typeWithdrawal,
       amountRupees: _readInt(raw, 3),
       reason: raw.length > 4 ? '${raw[4]}' : '',
@@ -76,7 +80,9 @@ class RewardGoalHistoryEntry {
 
   factory RewardGoalHistoryEntry.fromStorageList(List<dynamic> raw) {
     return RewardGoalHistoryEntry(
-      date: raw.isNotEmpty ? DateTime.tryParse('${raw[0]}') ?? DateTime.now() : DateTime.now(),
+      date: raw.isNotEmpty
+          ? DateTime.tryParse('${raw[0]}') ?? DateTime.now()
+          : DateTime.now(),
       title: raw.length > 1 ? '${raw[1]}' : 'Goal updated',
       note: raw.length > 2 ? '${raw[2]}' : '',
       amountRupees: _readInt(raw, 3),
@@ -84,23 +90,29 @@ class RewardGoalHistoryEntry {
   }
 }
 
-
 class RewardGoalImage {
   final String path;
   final String caption;
   final String description;
   final DateTime dateAdded;
 
-  const RewardGoalImage({required this.path, this.caption = '', this.description = '', required this.dateAdded});
+  const RewardGoalImage(
+      {required this.path,
+      this.caption = '',
+      this.description = '',
+      required this.dateAdded});
 
-  List<dynamic> toStorageList() => [path, caption, description, dateAdded.toIso8601String()];
+  List<dynamic> toStorageList() =>
+      [path, caption, description, dateAdded.toIso8601String()];
 
   factory RewardGoalImage.fromStorageList(List<dynamic> raw) {
     return RewardGoalImage(
       path: raw.isNotEmpty ? '${raw[0]}' : '',
       caption: raw.length > 1 ? '${raw[1]}' : '',
       description: raw.length > 2 ? '${raw[2]}' : '',
-      dateAdded: raw.length > 3 ? DateTime.tryParse('${raw[3]}') ?? DateTime.now() : DateTime.now(),
+      dateAdded: raw.length > 3
+          ? DateTime.tryParse('${raw[3]}') ?? DateTime.now()
+          : DateTime.now(),
     );
   }
 }
@@ -114,13 +126,23 @@ class RewardGoalMilestone {
   final String reward;
   final int bonusPoints;
 
-  const RewardGoalMilestone({required this.id, required this.percent, required this.title, this.description = '', this.imagePath = '', this.reward = '', this.bonusPoints = 0});
+  const RewardGoalMilestone(
+      {required this.id,
+      required this.percent,
+      required this.title,
+      this.description = '',
+      this.imagePath = '',
+      this.reward = '',
+      this.bonusPoints = 0});
 
-  List<dynamic> toStorageList() => [id, percent, title, description, imagePath, reward, bonusPoints];
+  List<dynamic> toStorageList() =>
+      [id, percent, title, description, imagePath, reward, bonusPoints];
 
   factory RewardGoalMilestone.fromStorageList(List<dynamic> raw) {
     return RewardGoalMilestone(
-      id: raw.isNotEmpty ? '${raw[0]}' : 'milestone_${DateTime.now().microsecondsSinceEpoch}',
+      id: raw.isNotEmpty
+          ? '${raw[0]}'
+          : 'milestone_${DateTime.now().microsecondsSinceEpoch}',
       percent: _readInt(raw, 1),
       title: raw.length > 2 ? '${raw[2]}' : 'Milestone',
       description: raw.length > 3 ? '${raw[3]}' : '',
@@ -130,6 +152,7 @@ class RewardGoalMilestone {
     );
   }
 }
+
 class RewardGoal {
   static const String statusInProgress = 'In Progress';
   static const String statusAchieved = 'Achieved';
@@ -172,12 +195,22 @@ class RewardGoal {
     this.history = const [],
   });
 
-  List<RewardGoalImage> get galleryImages => images.isNotEmpty ? images : (imagePath.isEmpty ? const [] : [RewardGoalImage(path: imagePath, dateAdded: createdAt)]);
-  String get coverImagePath => galleryImages.isEmpty ? imagePath : galleryImages.first.path;
+  List<RewardGoalImage> get galleryImages => images.isNotEmpty
+      ? images
+      : (imagePath.isEmpty
+          ? const []
+          : [RewardGoalImage(path: imagePath, dateAdded: createdAt)]);
+  String get coverImagePath =>
+      galleryImages.isEmpty ? imagePath : galleryImages.first.path;
 
-  int get remainingAmountRupees => (targetAmountRupees - savedAmountRupees).clamp(0, targetAmountRupees).toInt();
-  double get progress => targetAmountRupees <= 0 ? 0 : (savedAmountRupees / targetAmountRupees).clamp(0, 1).toDouble();
-  bool get isCompleted => targetAmountRupees > 0 && savedAmountRupees >= targetAmountRupees;
+  int get remainingAmountRupees => (targetAmountRupees - savedAmountRupees)
+      .clamp(0, targetAmountRupees)
+      .toInt();
+  double get progress => targetAmountRupees <= 0
+      ? 0
+      : (savedAmountRupees / targetAmountRupees).clamp(0, 1).toDouble();
+  bool get isCompleted =>
+      targetAmountRupees > 0 && savedAmountRupees >= targetAmountRupees;
   bool get isAchieved => status == statusAchieved || isCompleted;
   String get effectiveStatus => isAchieved ? statusAchieved : status;
 
@@ -242,36 +275,53 @@ class RewardGoal {
     if (raw.length > 11 && raw[11] is Iterable) {
       for (final entry in raw[11] as Iterable) {
         if (entry is List) {
-          parsedHistory.add(RewardGoalHistoryEntry.fromStorageList(entry.cast<dynamic>()));
+          parsedHistory.add(
+              RewardGoalHistoryEntry.fromStorageList(entry.cast<dynamic>()));
         }
       }
     }
     final parsedImages = <RewardGoalImage>[];
     if (raw.length > 12 && raw[12] is Iterable) {
       for (final image in raw[12] as Iterable) {
-        if (image is List) parsedImages.add(RewardGoalImage.fromStorageList(image.cast<dynamic>()));
+        if (image is List) {
+          parsedImages
+              .add(RewardGoalImage.fromStorageList(image.cast<dynamic>()));
+        }
       }
     }
     final parsedMilestones = <RewardGoalMilestone>[];
     if (raw.length > 13 && raw[13] is Iterable) {
       for (final milestone in raw[13] as Iterable) {
-        if (milestone is List) parsedMilestones.add(RewardGoalMilestone.fromStorageList(milestone.cast<dynamic>()));
+        if (milestone is List) {
+          parsedMilestones.add(
+              RewardGoalMilestone.fromStorageList(milestone.cast<dynamic>()));
+        }
       }
     }
     return RewardGoal(
-      id: raw.isNotEmpty ? '${raw[0]}' : 'goal_${DateTime.now().microsecondsSinceEpoch}',
+      id: raw.isNotEmpty
+          ? '${raw[0]}'
+          : 'goal_${DateTime.now().microsecondsSinceEpoch}',
       name: raw.length > 1 ? '${raw[1]}' : 'Reward Goal',
       targetAmountRupees: _readInt(raw, 2),
       savedAmountRupees: _readInt(raw, 3),
       imagePath: raw.length > 4 ? '${raw[4]}' : '',
       images: parsedImages,
       milestones: parsedMilestones,
-      startDate: raw.length > 14 && '${raw[14]}'.trim().isNotEmpty ? DateTime.tryParse('${raw[14]}') : null,
-      completedAt: raw.length > 15 && '${raw[15]}'.trim().isNotEmpty ? DateTime.tryParse('${raw[15]}') : null,
+      startDate: raw.length > 14 && '${raw[14]}'.trim().isNotEmpty
+          ? DateTime.tryParse('${raw[14]}')
+          : null,
+      completedAt: raw.length > 15 && '${raw[15]}'.trim().isNotEmpty
+          ? DateTime.tryParse('${raw[15]}')
+          : null,
       description: raw.length > 5 ? '${raw[5]}' : '',
-      deadline: raw.length > 6 && '${raw[6]}'.trim().isNotEmpty ? DateTime.tryParse('${raw[6]}') : null,
+      deadline: raw.length > 6 && '${raw[6]}'.trim().isNotEmpty
+          ? DateTime.tryParse('${raw[6]}')
+          : null,
       priority: raw.length > 7 ? '${raw[7]}' : 'Medium',
-      createdAt: raw.length > 8 ? DateTime.tryParse('${raw[8]}') ?? DateTime.now() : DateTime.now(),
+      createdAt: raw.length > 8
+          ? DateTime.tryParse('${raw[8]}') ?? DateTime.now()
+          : DateTime.now(),
       category: raw.length > 9 ? '${raw[9]}' : 'Personal',
       status: raw.length > 10 ? '${raw[10]}' : statusInProgress,
       history: parsedHistory,
@@ -297,7 +347,8 @@ class RewardMoneySummary {
   });
 
   int get usedRupees => withdrawnRupees + goalFundedRupees;
-  int get availableRupees => (earnedRupees - usedRupees).clamp(0, earnedRupees).toInt();
+  int get availableRupees =>
+      (earnedRupees - usedRupees).clamp(0, earnedRupees).toInt();
 }
 
 int _readInt(List<dynamic> raw, int index) {

@@ -1,6 +1,41 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+import 'package:material_ui/material_ui.dart';
 
 import '../constants/dashboard_themes.dart';
+
+class CalendarPeriodChip extends StatelessWidget {
+  const CalendarPeriodChip({
+    super.key,
+    required this.label,
+    required this.minWidth,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final double minWidth;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: minWidth),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        showCheckmark: false,
+        selectedColor: scheme.primary,
+        backgroundColor: scheme.surface,
+        labelStyle: TextStyle(
+          color: selected ? scheme.onPrimary : scheme.onSurface,
+        ),
+        onSelected: (_) => onTap(),
+      ),
+    );
+  }
+}
 
 class PeriodProgressBubbleMap extends StatelessWidget {
   final DashboardThemeStyle theme;
@@ -42,186 +77,245 @@ class PeriodProgressBubbleMap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final normalizedCurrentIndex = currentIndex != null && currentIndex! >= 0 && currentIndex! < totalItems ? currentIndex : null;
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
     final visibleItems = displayItemCount ?? totalItems;
-    final progress = totalItems == 0 ? 0.0 : (passedItems / totalItems).clamp(0.0, 1.0).toDouble();
-    final progressLabel = '${(progress * 100).round()}%';
+    final progress = totalItems == 0
+        ? 0.0
+        : (passedItems / totalItems).clamp(0.0, 1.0).toDouble();
+    final passedColor = Color.alphaBlend(
+      theme.primary.withValues(alpha: 0.30),
+      scheme.surface,
+    );
+    final remainingColor = Color.alphaBlend(
+      scheme.onSurface.withValues(alpha: 0.08),
+      scheme.surface,
+    );
+    const spacing = 4.0;
 
-    Color bubbleColor(int index) {
-      if (index == normalizedCurrentIndex) return theme.accent;
-      if (index < passedItems) return theme.primary;
-      return theme.textMuted.withOpacity(0.28);
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final spacing = constraints.maxWidth < 600 ? 4.0 : 5.0;
-        final horizontalPadding = constraints.maxWidth < 600 ? 28.0 : 36.0;
-        final availableWidth = constraints.maxWidth - horizontalPadding - (spacing * (itemsPerRow - 1));
-        final cellWidth = availableWidth / itemsPerRow;
-        final bubbleSize = cellWidth < minBubbleSize ? cellWidth : cellWidth.clamp(minBubbleSize, maxBubbleSize).toDouble();
-        final cellHeight = belowLabelBuilder == null ? bubbleSize : bubbleSize + 18;
-
-        return Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: theme.surface,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: theme.primary.withOpacity(0.14)),
-            boxShadow: [BoxShadow(color: theme.primary.withOpacity(0.10), blurRadius: 24, offset: const Offset(0, 12))],
+    final summary = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: text.titleMedium?.copyWith(fontWeight: FontWeight.w600),
           ),
-          child: Column(
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${(progress * 100).round()}%',
+          style: text.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w500,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          style: text.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 8),
+        LinearProgressIndicator(
+          value: progress,
+          minHeight: 4,
+          borderRadius: BorderRadius.circular(4),
+          color: theme.primary,
+          backgroundColor: remainingColor,
+        ),
+      ],
+    );
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 600;
+          final spacingWidth = spacing * (itemsPerRow - 1);
+          final idealGridWidth = maxBubbleSize * itemsPerRow + spacingWidth;
+          final availableWidth = math.min(constraints.maxWidth, idealGridWidth);
+          final cellWidth = math
+              .max(0.0, (availableWidth - spacingWidth) / itemsPerRow)
+              .floorToDouble();
+          final gridWidth = cellWidth * itemsPerRow + spacingWidth;
+          final bubbleSize = cellWidth < minBubbleSize
+              ? cellWidth
+              : cellWidth.clamp(minBubbleSize, maxBubbleSize).toDouble();
+          final grid = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, style: TextStyle(color: theme.textPrimary, fontSize: 18, fontWeight: FontWeight.w900)),
-                        const SizedBox(height: 3),
-                        Text(subtitle, style: TextStyle(color: theme.textMuted, fontWeight: FontWeight.w700)),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: (theme.cardTint ?? theme.elevatedSurface).withOpacity(theme.dark ? 0.40 : 0.72),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: theme.primary.withOpacity(0.14)),
-                    ),
-                    child: Text(progressLabel, style: TextStyle(color: theme.primary, fontWeight: FontWeight.w900)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 9,
-                  color: theme.primary,
-                  backgroundColor: theme.primary.withOpacity(0.12),
+              SizedBox(
+                width: gridWidth,
+                child: Wrap(
+                  spacing: spacing,
+                  runSpacing: belowLabelBuilder == null ? spacing : 8,
+                  children: List.generate(visibleItems, (index) {
+                    if (index >= totalItems) {
+                      return SizedBox(width: cellWidth, height: bubbleSize);
+                    }
+                    final isCurrent = index == currentIndex;
+                    final hasPassed = index < passedItems;
+                    final label =
+                        bubbleLabelBuilder?.call(index) ?? '${index + 1}';
+                    final belowLabel = belowLabelBuilder?.call(index);
+                    return Tooltip(
+                      message: tooltipBuilder?.call(index) ?? '${index + 1}',
+                      child: SizedBox(
+                        width: cellWidth,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: bubbleSize,
+                              height: bubbleSize,
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: isCurrent
+                                    ? scheme.surface
+                                    : hasPassed
+                                        ? passedColor
+                                        : remainingColor,
+                                shape: BoxShape.circle,
+                                border: isCurrent
+                                    ? Border.all(color: theme.primary, width: 2)
+                                    : null,
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  label,
+                                  textAlign: TextAlign.center,
+                                  style: text.bodySmall?.copyWith(
+                                    color: scheme.onSurface,
+                                    height: 1.1,
+                                    fontWeight: isCurrent
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (belowLabel != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                belowLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: text.bodySmall
+                                    ?.copyWith(color: scheme.onSurfaceVariant),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
                 ),
               ),
               const SizedBox(height: 12),
-              Column(
-                children: List.generate((visibleItems / itemsPerRow).ceil(), (rowIndex) {
-                  return Padding(
-                    padding: EdgeInsets.only(bottom: rowIndex == (visibleItems / itemsPerRow).ceil() - 1 ? 0 : spacing),
-                    child: Row(
-                      children: List.generate(itemsPerRow, (columnIndex) {
-                        final index = (rowIndex * itemsPerRow) + columnIndex;
-                        if (index >= visibleItems) {
-                          return const Expanded(child: SizedBox.shrink());
-                        }
-                        final isPlaceholder = index >= totalItems;
-                        final label = isPlaceholder ? '' : bubbleLabelBuilder?.call(index) ?? '${index + 1}';
-                        final belowLabel = isPlaceholder ? null : belowLabelBuilder?.call(index);
-                        final bubble = Center(
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            width: bubbleSize,
-                            height: bubbleSize,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: isPlaceholder ? theme.textMuted.withOpacity(0.12) : bubbleColor(index),
-                              shape: BoxShape.circle,
-                              boxShadow: !isPlaceholder && index == normalizedCurrentIndex ? [BoxShadow(color: theme.accent.withOpacity(0.55), blurRadius: 12, spreadRadius: 2)] : null,
-                            ),
-                            child: Text(
-                              label,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: !isPlaceholder && (index < passedItems || index == normalizedCurrentIndex) ? theme.surface : theme.textMuted,
-                                fontSize: bubbleSize < 40 ? 10 : 11,
-                                fontWeight: FontWeight.w900,
-                                height: 1.0,
-                              ),
-                            ),
-                          ),
-                        );
-                        final cellContent = belowLabel == null
-                            ? bubble
-                            : Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  bubble,
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    belowLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: theme.textMuted, fontSize: 9, fontWeight: FontWeight.w800),
-                                  ),
-                                ],
-                              );
-                        final cell = SizedBox(
-                          height: cellHeight,
-                          child: isPlaceholder
-                              ? bubble
-                              : Tooltip(
-                                  message: tooltipBuilder?.call(index) ?? '${index + 1}',
-                                  child: cellContent,
-                                ),
-                        );
-                        return Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.only(right: columnIndex == itemsPerRow - 1 ? 0 : spacing),
-                            child: cell,
-                          ),
-                        );
-                      }),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  _LegendItem(theme: theme, color: theme.primary, label: passedLabel),
-                  _LegendItem(theme: theme, color: theme.accent, label: currentLabel, glow: true),
-                  _LegendItem(theme: theme, color: theme.textMuted.withOpacity(0.28), label: remainingLabel),
-                ],
+              ProgressBubbleLegend(
+                passedColor: passedColor,
+                currentOutline: theme.primary,
+                remainingColor: remainingColor,
+                passedLabel: passedLabel,
+                currentLabel: currentLabel,
+                remainingLabel: remainingLabel,
               ),
             ],
-          ),
-        );
-      },
+          );
+          if (wide) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: summary),
+                const SizedBox(width: 32),
+                SizedBox(width: math.max(gridWidth, 320), child: grid),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              summary,
+              const SizedBox(height: 16),
+              grid,
+            ],
+          );
+        },
+      ),
     );
   }
 }
 
-class _LegendItem extends StatelessWidget {
-  final DashboardThemeStyle theme;
-  final Color color;
-  final String label;
-  final bool glow;
+class ProgressBubbleLegend extends StatelessWidget {
+  const ProgressBubbleLegend({
+    super.key,
+    required this.passedColor,
+    required this.currentOutline,
+    required this.remainingColor,
+    this.passedLabel = 'Passed',
+    this.currentLabel = 'Today',
+    this.remainingLabel = 'Remaining',
+  });
 
-  const _LegendItem({required this.theme, required this.color, required this.label, this.glow = false});
+  final Color passedColor;
+  final Color currentOutline;
+  final Color remainingColor;
+  final String passedLabel;
+  final String currentLabel;
+  final String remainingLabel;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: 12,
+      runSpacing: 8,
       children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            boxShadow: glow ? [BoxShadow(color: theme.accent.withOpacity(0.45), blurRadius: 10, spreadRadius: 1)] : null,
+        for (final (label, fill, outline) in [
+          (passedLabel, passedColor, null),
+          (currentLabel, theme.colorScheme.surface, currentOutline),
+          (remainingLabel, remainingColor, null),
+        ])
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: fill,
+                  shape: BoxShape.circle,
+                  border: outline == null
+                      ? null
+                      : Border.all(color: outline, width: 2),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-        const SizedBox(width: 6),
-        Text(label, style: TextStyle(color: theme.textMuted, fontWeight: FontWeight.w800)),
       ],
     );
   }
