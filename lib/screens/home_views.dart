@@ -970,8 +970,9 @@ class SettingsView extends StatelessWidget {
     if (token == null || token.isEmpty || !context.mounted) return;
     try {
       await service.connectCloudSync(token);
-    } on StateError catch (error) {
-      if (context.mounted) {
+    } on CloudSyncException catch (error) {
+      if (context.mounted &&
+          service.cloudSyncState.value != CloudSyncState.failed) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(error.message)));
       }
@@ -979,16 +980,10 @@ class SettingsView extends StatelessWidget {
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content:
-              Text('Could not connect to sync. Check the token and server.'),
+          content: Text(
+              'Could not complete cloud sync. Check the server and retry.'),
         ));
       }
-      return;
-    }
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Cloud sync connected for this session.'),
-      ));
     }
   }
 
@@ -1122,11 +1117,44 @@ class SettingsView extends StatelessWidget {
                                 MotivationMottoDashboardView(
                                     hiveService: service))),
                         if (service.cloudSyncAvailable)
+                          ValueListenableBuilder<CloudSyncState>(
+                            valueListenable: service.cloudSyncState,
+                            builder: (context, state, _) {
+                              final status = switch (state) {
+                                CloudSyncState.disconnected => 'Disconnected',
+                                CloudSyncState.connecting => 'Connecting…',
+                                CloudSyncState.synchronizing =>
+                                  'Synchronizing…',
+                                CloudSyncState.connected =>
+                                  'Connected and synchronized',
+                                CloudSyncState.failed => service
+                                        .cloudSyncError ??
+                                    'Synchronization failed. Retry available.',
+                              };
+                              final retry = state == CloudSyncState.failed;
+                              final canConnect =
+                                  retry || state == CloudSyncState.disconnected;
+                              return ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                    retry ? 'Retry cloud sync' : 'Cloud sync'),
+                                subtitle: Text(status),
+                                trailing: const Icon(Icons.cloud_outlined),
+                                onTap: canConnect
+                                    ? () => _connectSync(context)
+                                    : null,
+                              );
+                            },
+                          ),
+                        if (service.cloudSyncAvailable &&
+                            service.legacyCloudConflictCount > 0)
                           ListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text('Connect cloud sync'),
-                            trailing: const Icon(Icons.cloud_outlined),
-                            onTap: () => _connectSync(context),
+                            title:
+                                const Text('Legacy sync records need review'),
+                            subtitle: Text(
+                                '${service.legacyCloudConflictCount} shared remote task keys were set aside. '
+                                'Local tasks were kept. Compare server records and backups before restoring their history.'),
                           ),
                         const Padding(
                             padding: EdgeInsets.symmetric(vertical: 12),

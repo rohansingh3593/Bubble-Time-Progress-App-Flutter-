@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import WebSocketDisconnect
+from pymongo.errors import DuplicateKeyError
 
 import main
 
@@ -36,19 +37,63 @@ class TaskCollection:
             if row.get("user_id") == query["user_id"]:
                 yield row
 
+    @staticmethod
+    def matches(row, query):
+        return all(
+            any(TaskCollection.matches(row, option) for option in value)
+            if key == "$or"
+            else row.get(key) == value
+            for key, value in query.items()
+        )
 
-async def get_tasks(headers):
+    async def find_one(self, query, projection=None):
+        for row in self.rows:
+            if self.matches(row, query):
+                return dict(row)
+        return None
+
+    async def update_one(self, query, update, upsert=False):
+        changes = update["$set"]
+        for row in self.rows:
+            if self.matches(row, query):
+                row.update(changes)
+                return SimpleNamespace(matched_count=1, upserted_id=None)
+        if not upsert:
+            return SimpleNamespace(matched_count=0, upserted_id=None)
+        if await self.find_one({key: changes[key] for key in ("task_id", "user_id")}):
+            raise DuplicateKeyError("simulated unique task key")
+        row = {"_id": f"fixture-{len(self.rows) + 1}", **changes}
+        self.rows.append(row)
+        return SimpleNamespace(matched_count=0, upserted_id=row["_id"])
+
+    async def find_one_and_update(self, query, update, *, return_document):
+        assert return_document == main.ReturnDocument.AFTER
+        for row in self.rows:
+            if self.matches(row, query):
+                row.update(update["$set"])
+                return dict(row)
+        return None
+
+    async def delete_one(self, query):
+        for index, row in enumerate(self.rows):
+            if self.matches(row, query):
+                self.rows.pop(index)
+                return SimpleNamespace(deleted_count=1)
+        return SimpleNamespace(deleted_count=0)
+
+
+async def request(headers, method="GET", path="/tasks", body=None, query=b""):
     sent = []
 
     async def receive():
-        return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
 
     async def send(message):
         sent.append(message)
 
     await main.app({
-        "type": "http", "method": "GET", "scheme": "http", "path": "/tasks",
-        "query_string": b"", "headers": headers,
+        "type": "http", "method": method, "scheme": "http", "path": path,
+        "query_string": query, "headers": headers + [(b"content-type", b"application/json")],
     }, receive, send)
     return sent[0]["status"], json.loads(sent[-1]["body"])
 
@@ -69,9 +114,9 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_rest_uses_verified_owner(self):
         collection = TaskCollection()
         with patch.object(main, "tasks_collection", collection), patch.object(main, "token_digests", TEST_DIGESTS):
-            status, _ = await get_tasks([(b"x-user-id", b"bob")])
+            status, _ = await request([(b"x-user-id", b"bob")])
             self.assertEqual(status, 401)
-            status, result = await get_tasks([
+            status, result = await request([
                 (b"x-user-id", b"alice"),
                 (b"authorization", f"Bearer {BOB_TOKEN}".encode()),
             ])
@@ -94,6 +139,79 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             await main.websocket_endpoint(socket)
             connect.assert_not_called()
             socket.close.assert_awaited_once_with(code=1008)
+
+    async def test_completion_broadcasts_persisted_task_to_its_owner(self):
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        task = {
+            "task_id": "move-key", "entity_id": "entity-1",
+            "title": "Keep this", "due_date": "2026-12-13T13:00:00",
+            "category": "Work", "description": "Keep notes",
+            "steps": [{"id": "step-1", "name": "First step", "minutes": 5}],
+        }
+        with (
+            patch.object(main, "tasks_collection", TaskCollection()),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            self.assertEqual((await request(headers, "POST", body=task))[0], 200)
+            for _ in range(2):
+                status, result = await request(
+                    headers, "PUT", "/tasks/move-key", {"done": True, "status": "completed"}
+                )
+                self.assertEqual(status, 200)
+                owner, event = broadcast.await_args.args
+                self.assertEqual(owner, "alice")
+                self.assertEqual(event["event"], "task_completed")
+                self.assertEqual(event["data"], result["task"])
+                for field, value in task.items():
+                    self.assertEqual(event["data"][field], value)
+                self.assertTrue(event["data"]["done"])
+            status, rows = await request(headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(rows, [result["task"]])
+
+    async def test_entity_collisions_preserve_the_existing_task(self):
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        task = {"task_id": "taken", "entity_id": "first", "title": "First"}
+        with (
+            patch.object(main, "tasks_collection", TaskCollection()),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            self.assertEqual((await request(headers, "POST", body=task))[0], 200)
+            broadcast.reset_mock()
+            second = {**task, "entity_id": "second", "title": "Second"}
+            self.assertEqual((await request(headers, "POST", body=second))[0], 409)
+            self.assertEqual((await request(headers, "PUT", "/tasks/taken", second))[0], 409)
+            self.assertEqual((await request(
+                headers, "DELETE", "/tasks/taken", query=b"entity_id=second"
+            ))[0], 409)
+            broadcast.assert_not_awaited()
+            self.assertEqual((await request(headers))[1][0]["title"], "First")
+
+    async def test_invalid_or_missing_update_does_not_broadcast(self):
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        collection = TaskCollection()
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            self.assertEqual((await request(
+                headers, "PUT", "/tasks/missing", {"done": True}
+            ))[0], 404)
+            for patch_body in (
+                {"due_date": "bad-date"}, {"title": " "},
+                {"steps": [{"id": "step", "name": "Step", "minutes": -1}]},
+            ):
+                self.assertEqual((await request(
+                    headers, "PUT", "/tasks/legacy", patch_body
+                ))[0], 422)
+            with patch.object(collection, "find_one_and_update",
+                              side_effect=RuntimeError("fixture write failure")):
+                with self.assertRaisesRegex(RuntimeError, "fixture write failure"):
+                    await request(headers, "PUT", "/tasks/legacy", {"done": True})
+            broadcast.assert_not_awaited()
 
 
 if __name__ == "__main__":

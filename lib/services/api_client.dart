@@ -27,7 +27,11 @@ class ApiClient {
       headers: _headers,
     );
     _ensureSuccess(response);
-    return (jsonDecode(response.body) as Map)['user_id'] as String;
+    final owner = (jsonDecode(response.body) as Map)['user_id'];
+    if (owner is! String || owner.trim().isEmpty) {
+      throw const FormatException('The server did not return a sync owner.');
+    }
+    return owner;
   }
 
   Future<List<Map<String, dynamic>>> fetchTasks() async {
@@ -56,7 +60,7 @@ class ApiClient {
   Future<Map<String, dynamic>> updateTask(Task task) async {
     final taskId = taskCloudId(task);
     final response = await _httpClient.put(
-      Uri.parse('$baseUrl/tasks/$taskId'),
+      _taskUri(taskId),
       headers: _headers,
       body: jsonEncode(taskToPayload(task)..remove('task_id')),
     );
@@ -66,7 +70,8 @@ class ApiClient {
 
   Future<void> deleteTask(Task task) async {
     final response = await _httpClient.delete(
-      Uri.parse('$baseUrl/tasks/${taskCloudId(task)}'),
+      _taskUri(taskCloudId(task))
+          .replace(queryParameters: {'entity_id': task.id}),
       headers: _headers,
     );
     _ensureSuccess(response);
@@ -79,7 +84,7 @@ class ApiClient {
     required String endTime,
   }) async {
     final response = await _httpClient.put(
-      Uri.parse('$baseUrl/tasks/$taskId'),
+      _taskUri(taskId),
       headers: _headers,
       body: jsonEncode({
         'title': title,
@@ -94,7 +99,7 @@ class ApiClient {
 
   Future<Map<String, dynamic>> completeTask(String taskId) async {
     final response = await _httpClient.put(
-      Uri.parse('$baseUrl/tasks/$taskId'),
+      _taskUri(taskId),
       headers: _headers,
       body: jsonEncode({
         'status': 'completed',
@@ -108,6 +113,9 @@ class ApiClient {
   void close() {
     _httpClient.close();
   }
+
+  Uri _taskUri(String id) =>
+      Uri.parse('$baseUrl/tasks/${Uri.encodeComponent(id)}');
 
   static String taskCloudId(Task task) => task.legacyCloudId ?? task.id;
 
@@ -153,22 +161,35 @@ class ApiClient {
     }..removeWhere((_, value) => value == null);
   }
 
+  static String requiredTaskId(Map<String, dynamic> payload) {
+    final id = payload['task_id'];
+    if (id is! String || id.trim().isEmpty) {
+      throw const FormatException('A remote task is missing its task ID.');
+    }
+    return id;
+  }
+
   static Task taskFromPayload(Map<String, dynamic> payload) {
-    final dueDateText = payload['due_date']?.toString();
-    final dueDate = dueDateText == null
-        ? DateTime.now()
-        : DateTime.tryParse(dueDateText) ?? DateTime.now();
-    final title = payload['title']?.toString();
+    final taskId = requiredTaskId(payload);
+    final entityId = payload['entity_id'] ?? taskId;
+    final dueDateText = payload['due_date'];
+    final dueDate =
+        dueDateText is String ? DateTime.tryParse(dueDateText) : null;
+    final title = payload['title'];
+    if (entityId is! String ||
+        entityId.trim().isEmpty ||
+        title is! String ||
+        title.trim().isEmpty ||
+        dueDate == null) {
+      throw const FormatException(
+          'A remote task is missing a valid identity, title or due date.');
+    }
 
     return Task(
-      id: (payload['entity_id'] ?? payload['task_id'])?.toString(),
-      legacyCloudId: payload['legacy_cloud_id']?.toString(),
-      steps: (payload['steps'] as List?)
-          ?.map(
-              (step) => TaskStep.fromMap((step as Map).cast<String, dynamic>()))
-          .toList(),
-      task:
-          title == null || title.trim().isEmpty ? 'Synced Task' : title.trim(),
+      id: entityId,
+      legacyCloudId: taskId == entityId ? null : taskId,
+      steps: _decodeSteps(payload['steps']),
+      task: title.trim(),
       done: payload['done'] == true,
       description: payload['description']?.toString() ?? '',
       dueDate: dueDate,
@@ -187,6 +208,25 @@ class ApiClient {
       colorValue: _intFromPayload(payload['color_value'], fallback: 0xFF1E88E5),
       routineEnabled: payload['routine_enabled'] != false,
     );
+  }
+
+  static List<TaskStep>? _decodeSteps(Object? value) {
+    if (value == null) return null;
+    try {
+      return (value as List).map((step) {
+        final map = (step as Map).cast<String, dynamic>();
+        if ((map['id'] as String?)?.trim().isNotEmpty != true ||
+            (map['name'] as String?)?.trim().isNotEmpty != true) {
+          throw const FormatException(
+              'A remote task step requires an ID and name.');
+        }
+        return TaskStep.fromMap(map);
+      }).toList();
+    } on TypeError {
+      throw const FormatException('A remote task has invalid steps.');
+    } on ArgumentError {
+      throw const FormatException('A remote task has invalid step durations.');
+    }
   }
 
   static String _slug(String value) {
@@ -227,5 +267,5 @@ class ApiException implements Exception {
   final String body;
 
   @override
-  String toString() => 'ApiException($statusCode): $body';
+  String toString() => 'ApiException($statusCode)';
 }

@@ -1,10 +1,11 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'models/task_model.dart';
 import 'models/motivation_motto.dart';
 import 'services/hive_service.dart';
+import 'services/hive_migration_backup.dart';
 import 'screens/productivity_timeline_view.dart';
 import 'constants/dashboard_themes.dart';
 import 'utils/text_formatters.dart';
@@ -12,18 +13,48 @@ import 'widgets/app_text.dart';
 import 'widgets/dashboard_wallpaper_background.dart';
 import 'screens/home_views.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   _configureFlutterFrameworkErrorFiltering();
-  await Hive.initFlutter();
+  await runWithMomentumStorage(() => MyApp(hiveService: HiveService.instance));
+}
 
-  if (!Hive.isAdapterRegistered(0)) {
-    Hive.registerAdapter(TaskAdapter());
+Future<void> runWithMomentumStorage(Widget Function() buildApp) async {
+  try {
+    await Hive.initFlutter();
+    await HiveService.instance.init();
+    runApp(buildApp());
+  } catch (error) {
+    if (error is! HiveMigrationException &&
+        error is! HiveError &&
+        error is! FileSystemException) {
+      rethrow;
+    }
+    runApp(MaterialApp(
+      home: Scaffold(
+        appBar: AppBar(title: const Text('Momentum storage')),
+        body: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(error is HiveMigrationException
+                  ? error.message
+                  : 'Momentum could not open or back up your database.'),
+              const SizedBox(height: 12),
+              const Text(
+                  'Keep your app data. Check available storage or use a compatible Momentum version before retrying.'),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => runWithMomentumStorage(buildApp),
+                child: const Text('Try again'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ));
   }
-
-  await HiveService.instance.init();
-
-  runApp(MyApp(hiveService: HiveService.instance));
 }
 
 void _configureFlutterFrameworkErrorFiltering() {

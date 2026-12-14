@@ -10,6 +10,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from database import tasks_collection
@@ -114,11 +115,47 @@ def public_task(task: dict) -> dict:
 def validate_schedule(task_data: dict) -> None:
     for field_name in ("start_time", "end_time"):
         value = task_data.get(field_name)
-        if value is not None and not TIME_PATTERN.match(str(value)):
+        if value is not None and not TIME_PATTERN.fullmatch(str(value)):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"{field_name} must use HH:MM 24-hour format.",
             )
+    if "due_date" in task_data:
+        due_date = task_data["due_date"]
+        try:
+            if not isinstance(due_date, str):
+                raise ValueError
+            datetime.fromisoformat(due_date)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid task due date.") from None
+    if "title" in task_data and not (task_data["title"] or "").strip():
+        raise HTTPException(status_code=422, detail="A task title is required.")
+    if "entity_id" in task_data:
+        identifier = task_data["entity_id"]
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise HTTPException(status_code=422, detail="Invalid task entity ID.")
+    if "steps" in task_data:
+        steps = task_data["steps"]
+        if not isinstance(steps, list) or any(
+            not isinstance(step, dict)
+            or any(not isinstance(step.get(key), str) or not step[key].strip()
+                   for key in ("id", "name"))
+            or type(step.get("minutes", 15)) is not int
+            or step.get("minutes", 15) < 1
+            for step in steps
+        ):
+            raise HTTPException(status_code=422, detail="Invalid task steps.")
+
+
+def task_identity_filter(user_id: str, task_id: str, entity_id: str | None) -> dict:
+    query = {"user_id": user_id, "task_id": task_id}
+    if entity_id is not None:
+        query["$or"] = [{"entity_id": entity_id}, {"entity_id": None}]
+    return query
+
+
+def task_identity_conflict() -> HTTPException:
+    return HTTPException(status_code=409, detail="Task ID belongs to another entity.")
 
 
 def task_event_name(task_data: dict, default: str) -> str:
@@ -159,20 +196,31 @@ async def create_task(
 ):
     task_data = task.model_dump(exclude_none=True)
     task_data.pop("user_id", None)
+    task_data.pop("_id", None)
     validate_schedule(task_data)
     task_data["user_id"] = user_id
     task_data["updated_at"] = utc_now_iso()
 
-    result = await tasks_collection.update_one(
-        {"task_id": task_data["task_id"], "user_id": user_id},
-        {"$set": task_data},
-        upsert=True,
-    )
+    task_id = task_data["task_id"]
+    query = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
+    try:
+        result = await tasks_collection.update_one(query, {"$set": task_data}, upsert=True)
+    except DuplicateKeyError:
+        # A simultaneous insert may have claimed this same entity. Apply the
+        # update only if the identity still matches.
+        result = await tasks_collection.update_one(query, {"$set": task_data})
+        if result.matched_count == 0:
+            raise task_identity_conflict() from None
+
+    persisted = await tasks_collection.find_one(query)
+    if persisted is None:
+        raise HTTPException(status_code=409, detail="Task changed before it could be read.")
 
     event = "task_created" if result.upserted_id is not None else task_event_name(task_data, "task_updated")
-    await broadcast_task_event(user_id, event, task_data)
+    canonical = public_task(persisted)
+    await broadcast_task_event(user_id, event, canonical)
 
-    return {"message": "Task saved", "task": task_data}
+    return {"message": "Task saved", "task": canonical}
 
 
 @app.put("/tasks/{task_id}")
@@ -181,32 +229,45 @@ async def update_task(
     task: TaskUpdatePayload,
     user_id: SyncOwner,
 ):
-    task_data = task.model_dump(exclude_none=True)
+    task_data = task.model_dump(exclude_unset=True)
     task_data.pop("user_id", None)
+    task_data.pop("_id", None)
     validate_schedule(task_data)
     task_data["task_id"] = task_id
     task_data["user_id"] = user_id
     task_data["updated_at"] = utc_now_iso()
 
-    result = await tasks_collection.update_one(
-        {"task_id": task_id, "user_id": user_id},
+    query = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
+    persisted = await tasks_collection.find_one_and_update(
+        query,
         {"$set": task_data},
+        return_document=ReturnDocument.AFTER,
     )
-    if result.matched_count == 0:
+    if persisted is None:
+        if "entity_id" in task_data and await tasks_collection.find_one(
+            {"user_id": user_id, "task_id": task_id}, {"_id": 1}
+        ):
+            raise task_identity_conflict()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
 
     event = task_event_name(task_data, "task_updated")
-    await broadcast_task_event(user_id, event, task_data)
-    return {"message": "Task updated", "task": task_data}
+    canonical = public_task(persisted)
+    await broadcast_task_event(user_id, event, canonical)
+    return {"message": "Task updated", "task": canonical}
 
 
 @app.delete("/tasks/{task_id}")
 async def delete_task(
     task_id: str,
     user_id: SyncOwner,
+    entity_id: str | None = None,
 ):
-    result = await tasks_collection.delete_one({"task_id": task_id, "user_id": user_id})
+    result = await tasks_collection.delete_one(task_identity_filter(user_id, task_id, entity_id))
     if result.deleted_count == 0:
+        if entity_id is not None and await tasks_collection.find_one(
+            {"user_id": user_id, "task_id": task_id}, {"_id": 1}
+        ):
+            raise task_identity_conflict()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
 
     data = {"task_id": task_id, "user_id": user_id, "updated_at": utc_now_iso()}

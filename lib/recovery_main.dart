@@ -6,9 +6,8 @@ import 'services/recovery_import_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Hive.initFlutter();
-  await HiveService.instance.init();
-  runApp(const MaterialApp(home: RecoveryScreen()));
+  await app
+      .runWithMomentumStorage(() => const MaterialApp(home: RecoveryScreen()));
 }
 
 class RecoveryScreen extends StatefulWidget {

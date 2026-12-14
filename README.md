@@ -278,6 +278,9 @@ Pass `-KeystoreType JKS` for a JKS keystore. The script reads the version from
 It verifies the package ID and certificate, requires a higher version code,
 and writes the verified APK and checksum to a versioned release directory.
 
+See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
+database snapshots, schema compatibility, and legacy cloud identity conflicts.
+
 ---
 
 ## 📱 Build APK

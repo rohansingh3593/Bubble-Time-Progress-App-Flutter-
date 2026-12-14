@@ -2,9 +2,9 @@ import 'package:hive/hive.dart';
 import '../utils/entity_id.dart';
 import 'task_step.dart';
 
-part 'task_model.g.dart';
+part 'task_adapter.dart';
 
-@HiveType(typeId: 0)
+// The custom adapter keeps the on-disk field numbers stable across releases.
 class Task {
   @HiveField(0)
   String task;
@@ -109,13 +109,15 @@ class Task {
     String? id,
     List<TaskStep>? steps,
     String? legacyCloudId,
+    bool clearLegacyCloudId = false,
     bool newOccurrence = false,
   }) {
     return Task(
       id: id ?? (newOccurrence ? newEntityId() : this.id),
       steps: steps ?? this.steps,
-      legacyCloudId:
-          legacyCloudId ?? (newOccurrence ? null : this.legacyCloudId),
+      legacyCloudId: clearLegacyCloudId
+          ? null
+          : legacyCloudId ?? (newOccurrence ? null : this.legacyCloudId),
       task: task ?? this.task,
       done: done ?? this.done,
       description: description ?? this.description,
