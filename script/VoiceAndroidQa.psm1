@@ -89,12 +89,15 @@ function Invoke-VerifiedVoiceAndroidOperation {
     if ((Get-VoiceApkPackage $Aapt $Apk) -cne $developmentPackage) {
         throw "Android QA requires an APK with application ID $developmentPackage."
     }
+    $Apk = (Resolve-Path -LiteralPath $Apk -ErrorAction Stop).ProviderPath
+    $apkHash = (Get-FileHash -LiteralPath $Apk -Algorithm SHA256 -ErrorAction Stop).Hash
     $before = Save-VoicePackageInventory $Adb $Device "$InventoryPrefix-before.txt"
     Write-Host "Android QA preflight verified $developmentPackage on $($Device.Serial) ($($Device.Name))."
     $result = $null
     try {
         Assert-VoiceEmulator $Adb $Device
-        if ((Get-VoiceApkPackage $Aapt $Apk) -cne $developmentPackage) {
+        if ((Get-VoiceApkPackage $Aapt $Apk) -cne $developmentPackage -or
+            (Get-FileHash -LiteralPath $Apk -Algorithm SHA256 -ErrorAction Stop).Hash -cne $apkHash) {
             throw 'The verified development APK changed before launch.'
         }
         if ($Target) {

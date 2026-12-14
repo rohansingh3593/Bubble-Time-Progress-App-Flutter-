@@ -63,6 +63,9 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if (($LiveSpeech -or $InstallApks) -and -not $DeviceId) {
+    throw '-LiveSpeech and -InstallApks require an explicit emulator -DeviceId.'
+}
 Import-Module (Join-Path $PSScriptRoot 'VoiceAndroidQa.psm1') -Force
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $qa = Join-Path $project 'examine/voice_assistant'

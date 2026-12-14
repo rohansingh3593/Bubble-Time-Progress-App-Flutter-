@@ -4,8 +4,7 @@ Starts Momentum on Windows, in Chrome, or on an Android emulator, or builds Andr
 
 .DESCRIPTION
 Run the examples from the repository root. The script resolves the root from its own location.
-With no switches, it stops matching local app and Flutter processes, clears generated build
-and tool caches, restores dependencies, runs Flutter tests, and launches the Windows app.
+With no switches, it restores dependencies, runs Flutter tests, and launches the Windows app.
 After the Windows run ends it attempts to launch the app on a configured Android emulator.
 
 .PARAMETER Chrome
@@ -20,8 +19,8 @@ Cleans generated outputs before each safe APK build. Writes the fresh debug and 
 APKs to build/app/outputs/flutter-apk and keeps local test reports.
 
 .PARAMETER AndroidDebugKeystore
-Path to an existing Android debug keystore to use for both APKs. For an in-place update,
-use the keystore that signed the app already installed on the phone.
+Path to the existing keystore for the safe debug APK. The release APK uses the separately
+configured release signing identity.
 
 .PARAMETER AndroidUpdateSignerSha256
 Optional 64-character SHA-256 fingerprint of the installed app's signing certificate.
@@ -51,7 +50,7 @@ to keep the child terminal from opening another window.
 
 .NOTES
 Use one launch switch at a time. Set ANDROID_EMULATOR_ID to choose a configured AVD.
-Android build setup updates the project's Gradle, Android Gradle Plugin, and Kotlin versions.
+Android builds use the project's checked-in Gradle, Android Gradle Plugin, and Kotlin versions.
 FLUTTER_JDK_DIR selects a JDK and saves it to the user's Flutter settings. The emulator
 launch requires Android SDK Platform-Tools. The Windows setup requires plugin symlink support.
 #>
@@ -89,21 +88,6 @@ if ($AndroidDebugKeystore) {
 }
 
 Write-Host "====================================="
-Write-Host "Branch Pull setup Started."
-Write-Host "====================================="
-Write-Host "====================================="
-# $BRANCH_NAME = "main"
-# # $BRANCH_NAME = "codex/propose-production-ready-architecture-for-app"
-# # $BRANCH_NAME = "codex/add-log-earn-dashboard"
-
-# git fetch origin
-# git checkout $BRANCH_NAME
-# git pull origin $BRANCH_NAME
-Write-Host "====================================="
-Write-Host "Branch Pull setup completed."
-Write-Host "====================================="
-
-Write-Host "====================================="
 Write-Host "Environment setup Started."
 Write-Host "====================================="
 
@@ -130,54 +114,17 @@ if ($Chrome -or ($AndroidEmulator -and -not $RunInCurrentTerminal)) {
     return
 }
 
-$projectPrefix = $projectRoot + [System.IO.Path]::DirectorySeparatorChar
-
-function Update-AndroidBuildToolchain {
-    $wrapper = Join-Path $projectRoot 'android\gradle\wrapper\gradle-wrapper.properties'
-    $settings = Join-Path $projectRoot 'android\settings.gradle.kts'
-
-    $wrapperText = [System.IO.File]::ReadAllText($wrapper)
-    $settingsText = [System.IO.File]::ReadAllText($settings)
-    $wrapperVersion = '(?m)^(distributionUrl=.*?/gradle-)[\d.]+(-all\.zip)'
-    $agpVersion = '(id\("com\.android\.application"\)\s+version\s+")[^"]+'
-    $kotlinVersion = '(id\("org\.jetbrains\.kotlin\.android"\)\s+version\s+")[^"]+'
-
-    if ($wrapperText -notmatch $wrapperVersion -or
-        $settingsText -notmatch $agpVersion -or
-        $settingsText -notmatch $kotlinVersion) {
-        throw 'Could not locate the Gradle, Android Gradle Plugin, and Kotlin version declarations.'
-    }
-
-    $updatedWrapper = $wrapperText -replace $wrapperVersion, '${1}9.5.0$2'
-    $updatedSettings = $settingsText -replace $agpVersion, '${1}9.3.1'
-    $updatedSettings = $updatedSettings -replace $kotlinVersion, '${1}2.4.20'
+function Set-RequestedFlutterJdk {
+    if (-not $env:FLUTTER_JDK_DIR) { return }
 
     $jdk = $env:FLUTTER_JDK_DIR
-    if (-not $jdk) {
-        $portableJdk = Join-Path $env:TEMP 'codex-voice-qa-jdk21'
-        $jdk = Get-ChildItem -LiteralPath $portableJdk -Directory -ErrorAction SilentlyContinue |
-            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'bin\java.exe') -PathType Leaf } |
-            Select-Object -First 1 -ExpandProperty FullName
+    if (-not (Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe') -PathType Leaf)) {
+        throw "Java executable not found in '$jdk'. Check FLUTTER_JDK_DIR."
     }
-
-    if ($jdk) {
-        if (-not (Test-Path -LiteralPath (Join-Path $jdk 'bin\java.exe') -PathType Leaf)) {
-            throw "Java executable not found in '$jdk'. Check FLUTTER_JDK_DIR."
-        }
-        & flutter config "--jdk-dir=$jdk"
-        if ($LASTEXITCODE -ne 0) {
-            throw "Flutter could not configure JDK '$jdk'."
-        }
-        $env:JAVA_HOME = $jdk
+    & flutter config "--jdk-dir=$jdk"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Flutter could not configure JDK '$jdk'."
     }
-
-    if ($updatedWrapper -cne $wrapperText) {
-        [System.IO.File]::WriteAllText($wrapper, $updatedWrapper)
-    }
-    if ($updatedSettings -cne $settingsText) {
-        [System.IO.File]::WriteAllText($settings, $updatedSettings)
-    }
-    Write-Host '[ok] Android toolchain versions: Gradle 9.5.0, AGP 9.3.1, Kotlin 2.4.20.'
 }
 
 function Assert-PluginSymlinkSupport {
@@ -226,32 +173,6 @@ Run Start-Process 'ms-settings:developers', enable Developer Mode, and rerun thi
     }
 }
 
-function Stop-ProcessIfRunning {
-    param([Parameter(Mandatory = $true)] [string]$ImageName)
-
-    taskkill /F /IM $ImageName 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "[ok] stopped $ImageName"
-    }
-}
-
-function Remove-GeneratedPath {
-    param([Parameter(Mandatory = $true)] [string]$Path)
-
-    $target = Join-Path $projectRoot $Path
-    if (-not (Test-Path -LiteralPath $target)) {
-        return
-    }
-
-    $resolvedTarget = (Resolve-Path -LiteralPath $target).Path
-    if (-not $resolvedTarget.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to remove path outside repository: $resolvedTarget"
-    }
-
-    Remove-Item -LiteralPath $resolvedTarget -Recurse -Force
-    Write-Host "[ok] removed generated path $Path"
-}
-
 function Get-AndroidEmulatorSerial {
     param([string]$Adb, [string]$EmulatorId)
 
@@ -261,10 +182,12 @@ function Get-AndroidEmulatorSerial {
     }
 
     foreach ($line in $deviceLines) {
-        if ($line -match '^(emulator-\d+)\s+(?:device|offline)(?:\s|$)') {
+        if ($line -match '^(emulator-\d+)\s+device(?:\s|$)') {
             $serial = $Matches[1]
-            $avdName = & $Adb -s $serial emu avd name 2>$null | Select-Object -First 1
-            if ($LASTEXITCODE -eq 0 -and "$avdName".Trim() -eq $EmulatorId) {
+            $avdName = @(& $Adb -s $serial emu avd name 2>$null |
+                ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            if ($LASTEXITCODE -eq 0 -and $avdName.Count -eq 2 -and
+                $avdName[0] -ceq $EmulatorId -and $avdName[1] -ceq 'OK') {
                 return $serial
             }
         }
@@ -343,7 +266,7 @@ function Start-AndroidEmulator {
 Push-Location -LiteralPath $projectRoot
 try {
     if ($AndroidEmulator) {
-        Update-AndroidBuildToolchain
+        Set-RequestedFlutterJdk
         $androidDeviceId = Start-AndroidEmulator
         Write-Host "Running the app on Android device '$androidDeviceId'."
         flutter run --flavor safe -d $androidDeviceId
@@ -351,7 +274,7 @@ try {
     }
 
     if ($AndroidApks) {
-        Update-AndroidBuildToolchain
+        Set-RequestedFlutterJdk
         Import-Module -Name (Join-Path $PSScriptRoot 'AndroidBuild.psm1') -ErrorAction Stop
 
         if ($AndroidDebugKeystore) {
@@ -374,7 +297,6 @@ try {
             Write-Host "[OK] Android debug signing certificate SHA-256: $actualSigner"
         }
 
-        $gradlew = Join-Path $projectRoot 'android\gradlew.bat'
         $outputDirectory = Join-Path $projectRoot 'build\app\outputs\flutter-apk'
         $debugApkName = 'app-safe-debug.apk'
         $stagingPath = Join-Path ([IO.Path]::GetTempPath()) "momentum-apks-$([guid]::NewGuid().ToString('N'))"
@@ -388,9 +310,6 @@ try {
             }
             foreach ($buildMode in @('debug', 'release')) {
                 Write-Host "[run] Clean and build safe $buildMode APK"
-                & $gradlew --stop
-                if ($LASTEXITCODE -ne 0) { throw 'Could not stop Gradle before cleaning.' }
-
                 Clear-AndroidBuildOutputs -ProjectRoot $projectRoot
                 $buildStartedUtc = [DateTime]::UtcNow
                 flutter build apk --flavor safe "--$buildMode"
@@ -421,73 +340,26 @@ try {
 
     Assert-PluginSymlinkSupport
 
-    Stop-ProcessIfRunning "momentum.exe"
-    Stop-ProcessIfRunning "flutter_tester.exe"
-    Stop-ProcessIfRunning "dart.exe"
-
-    if (Test-Path -LiteralPath ".\android\gradlew.bat") {
-        Update-AndroidBuildToolchain
-        Push-Location ".\android"
-        try {
-            .\gradlew.bat --stop
-        }
-        finally {
-            Pop-Location
-        }
-    }
-
-    Remove-GeneratedPath "build"
-    Remove-GeneratedPath ".dart_tool"
-    Remove-GeneratedPath "android\.gradle"
-    Remove-GeneratedPath "android\.kotlin"
-
-    flutter clean
     flutter pub get
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
-    # flutter analyze   # Flutter SDK is not installed in this environment (flutter: command not found).
-    # flutter test      # Flutter SDK is not installed in this environment (flutter: command not found).
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    flutter test --no-pub
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-
-    Write-Host ""
-    Write-Host "====================================="
-    Write-Host "Environment setup completed."
-    Write-Host "====================================="
-    Write-Host "Application Running"
-
-    flutter test
-
-    Write-Host ""
-    Write-Host "====================================="
-    Write-Host "Testing completed."
-    Write-Host "====================================="
-    Write-Host "Application Running"
-
-
-    flutter config --enable-windows-desktop
-    flutter config --enable-web
-    flutter create .
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
     flutter run -d windows
-    $windowsExitCode = $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     try {
         $androidDeviceId = Start-AndroidEmulator
     }
     catch {
         Write-Warning "Android run skipped. $($_.Exception.Message)"
-        exit $windowsExitCode
+        return
     }
 
     Write-Host "Running the app on Android device '$androidDeviceId'."
     flutter run --flavor safe -d $androidDeviceId
-
-    # Default build for easy installation with Play Protect
-    # flutter build apk --release --flavor safe
+    exit $LASTEXITCODE
 }
 finally {
     Pop-Location

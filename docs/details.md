@@ -364,18 +364,16 @@ verified. script/mobile_lan_check.ps1 is a diagnostic helper, not proof of conne
 .\script\api_test.ps1 -MongoDatabase momentum_docs_test -HostAddress 127.0.0.1 -NoKeepAlive
 ```
 
-Both are repository-backed but were not run wholesale. script/run.ps1 compiles Python,
-checks diff whitespace and invokes flutter test; Flutter failures are WarningOnly,
-so a zero exit does not mean tests passed. script/api_test.ps1 creates/uses test1 by default,
-installs requirements plus websockets unless skipped, starts a hidden server, tests
-HTTP CRUD/socket handshake, and may probe LAN addresses. It defaults to the normal
-application database unless overridden; CRUD is not read-only. Its no-database-test
-flag does not bypass the backend startup index requirement. Always use isolated data.
+`script/run.ps1` compiles Python, checks Git whitespace, and runs Flutter tests. A failed
+check exits nonzero. `script/api_test.ps1` uses an isolated test database by default,
+starts a loopback server, verifies its generated test owner's token, and tests HTTP and
+WebSocket behavior. It checks MongoDB connectivity before launching the server.
+`-NoDatabaseTest` skips CRUD and task-list checks while the backend still requires
+MongoDB at startup.
 
-script/web_run.ps1 can enable Flutter web, install packages, start a web-server or build
-and serve build/web using Python. It has options that open a browser or stop a port
-owner; inspect them before use. script/activate.ps1 stops processes, clears caches and runs
-flutter create .; script/clean_up.ps1 also deletes artifacts. Neither is a harmless test.
+`script/web_run.ps1` can start a Flutter development server or serve a static build.
+`script/activate.ps1` runs tests before the default Windows launch.
+See the [cleanup modes](../README.md#clean-local-project-files) before removing local files.
 
 Proposed/unverified future Python test command after files/dependencies exist:
 `python -m unittest discover -s backend/tests`. Backend integration tests require

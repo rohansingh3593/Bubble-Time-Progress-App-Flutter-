@@ -13,11 +13,17 @@ function Clear-AndroidBuildOutputs {
     .EXAMPLE
     Clear-AndroidBuildOutputs -ProjectRoot (Get-Location).Path
     #>
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess)]
     param([Parameter(Mandatory)] [string]$ProjectRoot)
 
-    $root = (Resolve-Path -LiteralPath $ProjectRoot -ErrorAction Stop).ProviderPath
-    $prefix = $root.TrimEnd('\') + '\'
+    $rootItem = Get-Item -LiteralPath $ProjectRoot -Force -ErrorAction Stop
+    if (-not $rootItem.PSIsContainer -or
+        ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        -not (Test-Path -LiteralPath (Join-Path $rootItem.FullName 'pubspec.yaml') -PathType Leaf)) {
+        throw 'Build cleanup requires a Flutter project directory.'
+    }
+    $root = $rootItem.FullName
+    $prefix = $root.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
 
     foreach ($relativePath in @('build', '.dart_tool', 'android', 'android\app')) {
         $directory = Join-Path $root $relativePath
@@ -61,11 +67,25 @@ function Clear-AndroidBuildOutputs {
         $resolved
     }
 
+    # Windows PowerShell can follow nested junctions during recursive removal.
     foreach ($target in $resolvedTargets) {
-        Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop
+        $pending = [System.Collections.Generic.Stack[string]]::new()
+        if (Test-Path -LiteralPath $target -PathType Container) { $pending.Push($target) }
+        while ($pending.Count -gt 0) {
+            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) {
+                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw "Cannot clean through a linked build output: $($child.FullName)"
+                }
+                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+            }
+        }
     }
 
-    Write-Host '[OK] Cleared Android and Flutter build outputs.' -ForegroundColor Green
+    foreach ($target in $resolvedTargets) {
+        if ($PSCmdlet.ShouldProcess($target, 'Remove generated Flutter build output')) {
+            Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop
+        }
+    }
 }
 
 Export-ModuleMember -Function Clear-AndroidBuildOutputs

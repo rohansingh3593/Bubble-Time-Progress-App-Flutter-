@@ -9,6 +9,7 @@ $script:package = 'com.example.momentum.dev'
 $script:transport = 4
 $script:releasePresent = $true
 $script:launched = 0
+$script:replaceApkAfterInventory = $false
 
 function Invoke-QaTestAapt {
     $global:LASTEXITCODE = 0
@@ -28,6 +29,10 @@ function Invoke-QaTestAdb {
         '-s emulator-5554 shell dumpsys package com.example.momentum' {
             'versionCode=1'
             'lastUpdateTime=2026-12-14 09:00:00'
+            if ($script:replaceApkAfterInventory) {
+                Add-Content -LiteralPath $apk -Value 'different build'
+                $script:replaceApkAfterInventory = $false
+            }
         }
         default { throw "Unexpected ADB operation: $args" }
     }
@@ -74,6 +79,11 @@ $script:transport = 4
 $result = Invoke-VerifiedVoiceAndroidOperation @options
 if ($result.Exit -ne 0 -or $script:launched -ne 1) { throw 'Verified invocation was not run.' }
 Write-Output 'PASS verified APK and cleanup disabled'
+
+$script:replaceApkAfterInventory = $true
+Assert-Rejected { Invoke-VerifiedVoiceAndroidOperation @options } 'APK changed before launch'
+if ($script:launched -ne 1) { throw 'Changed APK reached Flutter.' }
+Write-Output 'PASS changed APK rejected before launch'
 
 $options.InvokeLogged = { throw 'Injected interruption' }
 Assert-Rejected { Invoke-VerifiedVoiceAndroidOperation @options } 'Injected interruption'

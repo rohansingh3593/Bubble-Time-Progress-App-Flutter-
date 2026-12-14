@@ -8,13 +8,16 @@ Flutter host suite and native voice decoder, Android integration and APK verific
 the reference screenshot test matrix, and the iOS and macOS XCTest targets.
 
 Existing runners perform the actual tests. Android device checks require an
-authorized physical device. Follow the live speech prompts and complete any
+explicit disposable emulator. Use -LiveSpeech to enable operator prompts and complete any
 standalone APK observations requested by the voice runner. Apple tests require
 Xcode. Results and individual suite logs are written under build/test-runs/.
 
 .PARAMETER DeviceId
-ADB serial of the physical Android device. With one eligible device connected,
-the voice runner selects it automatically.
+Explicit ADB serial of a disposable emulator, such as emulator-5554.
+
+.PARAMETER LiveSpeech
+Enables Android microphone and live speech cases. Requires a selected emulator
+and an operator.
 
 .PARAMETER NonInteractive
 Runs without asking for Android deployment approval. Deployments need
@@ -33,8 +36,8 @@ Dedicated test database for task CRUD. Defaults to momentum_all_tests.
 Loopback port for the temporary API smoke-test server. Defaults to 18000.
 
 .PARAMETER FontDirectory
-Cached TTF directory for screenshot tests. On Windows, the default is
-%APPDATA%\com.example\Momentum when APPDATA is available.
+TTF directory for screenshot tests. The default uses the Momentum font cache or
+the Windows Fonts folder.
 
 .PARAMETER IosDestination
 Xcode iOS test destination, for example platform=iOS Simulator,id=YOUR_SIMULATOR_UDID.
@@ -64,6 +67,7 @@ Exit 2 means at least one prerequisite blocked a suite and no suite failed.
 [CmdletBinding()]
 param(
     [string]$DeviceId,
+    [switch]$LiveSpeech,
     [switch]$NonInteractive,
     [switch]$ApproveDeviceInstall,
     [string]$MongoUrl = 'mongodb://127.0.0.1:27017',
@@ -74,6 +78,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($LiveSpeech -and -not $DeviceId) { throw '-LiveSpeech requires an explicit emulator -DeviceId.' }
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $runDirectory = Join-Path $projectRoot ('build/test-runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $runDirectory -Force | Out-Null
@@ -165,6 +170,22 @@ try {
         Invoke-TestSuite 'backend-api' $powerShell $arguments
     }
 
+    if ($isWindowsHost) {
+        $arguments = $launcherArguments + @((Join-Path $projectRoot 'test/android_qa_guard_test.ps1'))
+        Invoke-TestSuite 'android-package-guard' $powerShell $arguments
+        $arguments = $launcherArguments + @((Join-Path $projectRoot 'test/script_cleanup_test.ps1'))
+        Invoke-TestSuite 'build-cleanup-guard' $powerShell $arguments
+    }
+
+    $backendPython = if ($isWindowsHost) { '.venv_backend/Scripts/python.exe' }
+        else { '/tmp/momentum_backend_venv/bin/python' }
+    if (Test-Path -LiteralPath $backendPython -PathType Leaf) {
+        Invoke-TestSuite 'backend-sync' (Resolve-Path -LiteralPath $backendPython).Path @('-m', 'unittest', 'discover', '-s', 'backend', '-v')
+    }
+    else {
+        Record-Suite 'backend-sync' 'BLOCKED' 'Run script/run.ps1 to prepare the backend environment.'
+    }
+
     if (-not $flutter) {
         Record-Suite 'flutter-and-android' 'BLOCKED' 'Flutter must be on PATH.'
     } else {
@@ -182,8 +203,9 @@ try {
         }
 
         if ($isWindowsHost) {
-            $arguments = $launcherArguments + @((Join-Path $PSScriptRoot 'run_voice_assistant_tests.ps1'), '-LiveSpeech', '-InstallApks')
-            if ($DeviceId) { $arguments += @('-DeviceId', $DeviceId) }
+            $arguments = $launcherArguments + @((Join-Path $PSScriptRoot 'run_voice_assistant_tests.ps1'))
+            if ($DeviceId) { $arguments += @('-DeviceId', $DeviceId, '-InstallApks') }
+            if ($LiveSpeech) { $arguments += '-LiveSpeech' }
             if ($NonInteractive) { $arguments += '-NonInteractive' }
             if ($ApproveDeviceInstall) { $arguments += '-ApproveDeviceInstall' }
 
@@ -203,22 +225,15 @@ try {
         }
     }
 
-    if (-not $FontDirectory -and $env:APPDATA) {
-        $FontDirectory = Join-Path $env:APPDATA 'com.example/Momentum'
-    }
-    $cachedFonts = @(
-        if ($FontDirectory -and (Test-Path -LiteralPath $FontDirectory -PathType Container)) {
-            Get-ChildItem -LiteralPath $FontDirectory -File -Filter '*.ttf'
-        }
-    )
-    if (-not $flutter -or -not (Get-Command python -ErrorAction SilentlyContinue) -or $cachedFonts.Count -eq 0) {
-        Record-Suite 'screenshot-reference' 'BLOCKED' 'Flutter, Python, and a cached TTF directory are required. Supply -FontDirectory.'
+    if (-not $flutter -or -not (Get-Command python -ErrorAction SilentlyContinue)) {
+        Record-Suite 'screenshot-reference' 'BLOCKED' 'Flutter and Python are required.'
     }
     else {
         $arguments = $launcherArguments + @((Join-Path $PSScriptRoot 'capture_screenshots.ps1'),
-            '-Palette', 'all', '-Theme', 'both', '-FontDirectory', $FontDirectory,
+            '-Palette', 'all', '-Theme', 'both',
             '-OutputDirectory', (Join-Path $runDirectory 'screenshots'))
-        Invoke-TestSuite 'screenshot-reference' $powerShell $arguments
+        if ($PSBoundParameters.ContainsKey('FontDirectory')) { $arguments += @('-FontDirectory', $FontDirectory) }
+        Invoke-TestSuite 'screenshot-reference' $powerShell $arguments -BlockedExitCodes @(2)
     }
 
     $xcode = Get-Command xcodebuild -ErrorAction SilentlyContinue

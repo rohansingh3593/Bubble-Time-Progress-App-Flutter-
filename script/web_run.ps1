@@ -18,8 +18,7 @@ Preferred web port. Defaults to 8080.
 Skips enabling Flutter web support in the user's Flutter configuration.
 
 .PARAMETER SkipPubGet
-Skips the explicit flutter pub get before launch. Flutter still manages dependencies
-as needed during its run or build command.
+Uses existing dependencies without running pub get.
 
 .PARAMETER StaticBuild
 Serves the compiled Flutter web app using Python's HTTP server.
@@ -58,7 +57,7 @@ Python 3. The Chrome debug launcher in activate.ps1 opens a separate terminal.
 [CmdletBinding()]
 param(
     [string]$HostAddress = "127.0.0.1",
-    [int]$Port = 8080,
+    [ValidateRange(1, 65535)][int]$Port = 8080,
     [switch]$SkipConfig,
     [switch]$SkipPubGet,
     [switch]$StaticBuild,
@@ -69,6 +68,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($SkipBuild -and -not $StaticBuild) { throw '-SkipBuild requires -StaticBuild.' }
+if ($HostAddress -ieq 'localhost') { $HostAddress = '127.0.0.1' }
+$bindAddress = [Net.IPAddress]::Parse($HostAddress)
+$browseAddress = if ($bindAddress.Equals([Net.IPAddress]::Any)) { [Net.IPAddress]::Loopback }
+    elseif ($bindAddress.Equals([Net.IPAddress]::IPv6Any)) { [Net.IPAddress]::IPv6Loopback }
+    else { $bindAddress }
 
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -112,10 +117,14 @@ function Get-PortOwners {
         [Parameter(Mandatory = $true)] [int]$PortNumber
     )
 
-    $connections = Get-NetTCPConnection -LocalPort $PortNumber -ErrorAction SilentlyContinue |
+    $requested = [Net.IPAddress]::Parse($Address)
+    $connections = Get-NetTCPConnection -LocalPort $PortNumber -State Listen -ErrorAction SilentlyContinue |
         Where-Object {
-            $_.State -eq "Listen" -and
-            ($_.LocalAddress -eq $Address -or $_.LocalAddress -eq "0.0.0.0" -or $_.LocalAddress -eq "::")
+            $local = [Net.IPAddress]::Parse($_.LocalAddress)
+            $local.Equals($requested) -or $local.Equals([Net.IPAddress]::IPv6Any) -or
+                $requested.Equals([Net.IPAddress]::IPv6Any) -or
+                ($local.AddressFamily -eq $requested.AddressFamily -and
+                    ($requested.Equals([Net.IPAddress]::Any) -or $local.Equals([Net.IPAddress]::Any)))
         }
 
     return $connections | Select-Object -ExpandProperty OwningProcess -Unique
@@ -165,14 +174,15 @@ function Resolve-WebPort {
         throw "Port $RequestedPort is already in use. Stop the existing server or run without -StrictPort."
     }
 
-    for ($candidate = $RequestedPort + 1; $candidate -le ($RequestedPort + 50); $candidate++) {
+    $lastPort = [Math]::Min(65535, $RequestedPort + 50)
+    for ($candidate = $RequestedPort + 1; $candidate -le $lastPort; $candidate++) {
         if (-not (Test-PortInUse -Address $Address -PortNumber $candidate)) {
             Write-Host "[warn] port $RequestedPort is busy; using port $candidate instead"
             return $candidate
         }
     }
 
-    throw "No free web port found between $RequestedPort and $($RequestedPort + 50)."
+    throw "No free web port found between $RequestedPort and $lastPort."
 }
 
 Push-Location $root
@@ -194,12 +204,12 @@ try {
     }
 
     $resolvedPort = Resolve-WebPort -Address $HostAddress -RequestedPort $Port
-    $url = "http://$HostAddress`:$resolvedPort"
+    $url = [UriBuilder]::new('http', $browseAddress.ToString(), $resolvedPort).Uri.AbsoluteUri
 
     if ($StaticBuild) {
         if (-not $SkipBuild) {
             Write-Host "[run] building Flutter web"
-            Invoke-Native -FilePath flutter -Arguments @("build", "web")
+            Invoke-Native -FilePath flutter -Arguments @("build", "web", "--no-pub")
         }
         else {
             Write-Host "[warn] skipped flutter build web"
@@ -242,6 +252,7 @@ try {
 
     Invoke-Native -FilePath flutter -Arguments @(
         "run",
+        "--no-pub",
         "-d",
         "web-server",
         "--web-hostname",

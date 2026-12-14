@@ -251,7 +251,22 @@ To test the app in Chrome, run `.\script\activate.ps1 -Chrome`. Flutter runs in 
 
 ### Android Kotlin daemon `Could not close incremental caches`?
 - This is usually a stale Gradle/Kotlin daemon or corrupted generated cache, often under `build\image_picker_android\kotlin`.
-- Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`. The script stops the related daemons and clears generated build caches before rebuilding. It runs the Windows app and skips Android when no emulator is available.
+- Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`. The script restores dependencies, runs the Flutter tests, and opens the Windows app. After the Windows session closes, it tries to start a configured Android emulator.
+
+### Clean local project files
+
+Preview either mode before running it:
+
+```powershell
+.\script\clean_up.ps1 -Mode Half -WhatIf
+.\script\clean_up.ps1 -Mode Full -WhatIf
+```
+
+**Half**, the default, removes ignored build outputs, selected caches, and loose logs. It keeps `.env` and `.env.*`, virtual environments, Android SDK and signing settings, local databases, test reports and dependencies, screenshots, voice assets, and editor settings.
+
+**Full** removes Git-ignored content within this checkout, including items kept by Half. This can include credentials, virtual environments, downloaded models, local data, and reports. It leaves tracked files and nested Git checkouts in place. Remove `-WhatIf` to apply the selected mode.
+
+Git-visible untracked files stay in both modes unless named explicitly with `-AdditionalPath`. For example, preview removal of one scratch file with `.\script\clean_up.ps1 -AdditionalPath 'scratch.txt' -WhatIf`.
 
 ### Test mobile/laptop API sync locally
 
@@ -260,6 +275,10 @@ Start the API:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\script\server_run.ps1
 ```
+
+Start a local MongoDB instance on port 27017, or supply a development connection via
+`-MongoUrl` or `MONGO_URL`. The launcher also reads `MONGO_URL` and `MONGO_DATABASE`
+from the backend's `.env`, with explicit command-line values taking precedence.
 
 Run the Flutter app with cloud sync pointed at your laptop LAN IP:
 

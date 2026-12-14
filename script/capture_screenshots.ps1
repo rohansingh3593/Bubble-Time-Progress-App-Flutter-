@@ -4,7 +4,7 @@ Captures Momentum reference screens and generates a local HTML gallery.
 
 .DESCRIPTION
 Run the examples from the repository root. Uses Flutter widget tests with synthetic data
-and a cached Inter font, then calls the Python gallery generator. With no options it
+and local fonts, then calls the Python gallery generator. With no options it
 captures every palette in light and dark mode under screenshots/phone/<timestamp>.
 
 .PARAMETER Theme
@@ -19,7 +19,8 @@ Capture or inventory directory. Relative paths resolve from the repository root.
 a new directory for a fresh capture or an existing one with -Resume or -InventoryOnly.
 
 .PARAMETER FontDirectory
-Folder containing cached Inter TTF files. Defaults to %APPDATA%\com.example\Momentum.
+Folder containing TTF files. By default it uses the Momentum font cache when available,
+then the Windows Fonts folder.
 
 .PARAMETER Screen
 A screen ID or a comma-separated list of screen IDs, such as 00-app-shell,01-dashboard.
@@ -61,7 +62,7 @@ param(
     [Alias('ThemeName')]
     [string]$Palette = 'all',
     [string]$OutputDirectory = '',
-    [string]$FontDirectory = (Join-Path $env:APPDATA 'com.example\Momentum'),
+    [string]$FontDirectory,
     [string]$Screen = '',
     [switch]$Resume,
     [switch]$InventoryOnly
@@ -131,9 +132,27 @@ try {
 
     if (!(Get-Command flutter -ErrorAction SilentlyContinue)) { throw 'Flutter must be on PATH.' }
     if (!(Get-Command python -ErrorAction SilentlyContinue)) { throw 'Python 3 must be on PATH for the gallery.' }
-    if (!(Test-Path -LiteralPath $FontDirectory)) {
-        throw 'Font cache missing. Supply -FontDirectory pointing to cached Inter TTF files. See docs/SCREENSHOTS.md.'
+    if ($PSBoundParameters.ContainsKey('FontDirectory')) {
+        if ([string]::IsNullOrWhiteSpace($FontDirectory) -or
+            -not (Test-Path -LiteralPath $FontDirectory -PathType Container) -or
+            -not (Get-ChildItem -LiteralPath $FontDirectory -Filter '*.ttf' -File | Select-Object -First 1)) {
+            throw "No TTF fonts found in the supplied -FontDirectory '$FontDirectory'."
+        }
+    } else {
+        $fontDirectories = @(
+            if ($env:APPDATA) { Join-Path $env:APPDATA 'com.example\Momentum' }
+            if ($env:windir) { Join-Path $env:windir 'Fonts' }
+        )
+        $FontDirectory = $fontDirectories | Where-Object {
+            (Test-Path -LiteralPath $_ -PathType Container) -and
+                (Get-ChildItem -LiteralPath $_ -Filter '*.ttf' -File | Select-Object -First 1)
+        } | Select-Object -First 1
+        if (-not $FontDirectory) {
+            Write-Warning 'No local TTF fonts found. Supply -FontDirectory pointing to a folder containing .ttf files.'
+            exit 2
+        }
     }
+    $FontDirectory = (Get-Item -LiteralPath $FontDirectory).FullName
 
     # Never clear an existing folder or overwrite a completed capture variant.
     if (Test-Path -LiteralPath $OutputDirectory) {
@@ -151,7 +170,12 @@ try {
         $paletteOutput = Join-Path $OutputDirectory $capturePalette
         foreach ($captureVariant in $captureThemes) {
             $variantOutput = Join-Path $paletteOutput $captureVariant
-            if ($Resume -and (Test-Path -LiteralPath (Join-Path $variantOutput 'manifest.json'))) {
+            $manifestPath = Join-Path $variantOutput 'manifest.json'
+            if ($Resume -and (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+                $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+                if (-not $manifest.captures) {
+                    throw "No completed captures in $manifestPath. Select a new output directory to retry."
+                }
                 Write-Host "Skipping completed capture: $capturePalette / $captureVariant"
                 continue
             }
@@ -167,6 +191,10 @@ try {
             & flutter @arguments
             if ($LASTEXITCODE -ne 0) {
                 throw "Capture failed for palette $capturePalette / $captureVariant. Partial output: $OutputDirectory"
+            }
+            $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+            if (-not $manifest.captures) {
+                throw "No screens were captured for $capturePalette / $captureVariant. Check -Screen and $manifestPath."
             }
         }
     }

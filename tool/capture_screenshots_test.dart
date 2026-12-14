@@ -215,7 +215,7 @@ void main() {
     final output = Directory('$outputPath/$captureTheme')
       ..createSync(recursive: true);
     final temp = Directory.systemTemp.createTempSync('momentum_capture_');
-    final hive = HiveService.instance;
+    late final HiveService hive;
     final boundaryKey = GlobalKey();
     final captures = <Map<String, Object?>>[];
     final issues = <Map<String, String>>[];
@@ -233,24 +233,24 @@ void main() {
     // remain in the existing system/cache directories, never in the repository.
     await tester.runAsync(() async {
       stdout.writeln('Capture setup: loading fonts');
-      final cachedFonts = Directory(fontPath)
+      final localFonts = Directory(fontPath)
           .listSync()
           .whereType<File>()
           .where((file) => file.path.toLowerCase().endsWith('.ttf'))
-          .toList();
-      File? regular;
-      for (final file in cachedFonts) {
-        if (file.uri.pathSegments.last.startsWith('Inter_regular_')) {
-          regular = file;
-          break;
-        }
-      }
-      regular ??= cachedFonts.isEmpty ? null : cachedFonts.first;
-      if (regular == null) {
+          .toList()
+        ..sort((left, right) => left.path.compareTo(right.path));
+      if (localFonts.isEmpty) {
         throw StateError(
-            'No cached TTF font found in $fontPath. Run the app once to cache a font or supply -FontDirectory.');
+            'No TTF font found in $fontPath. Supply -FontDirectory.');
       }
-      if (!regular.uri.pathSegments.last.startsWith('Inter_regular_')) {
+      String fontName(File file) => file.uri.pathSegments.last.toLowerCase();
+      final inter = localFonts.where((file) =>
+          fontName(file).startsWith('inter_regular_') ||
+          fontName(file) == 'inter-regular.ttf');
+      final regular = inter.firstOrNull ??
+          localFonts.where((file) => fontName(file) == 'arial.ttf').firstOrNull ??
+          localFonts.first;
+      if (inter.isEmpty) {
         stdout.writeln(
             'Capture warning: Inter is not cached; using ${regular.uri.pathSegments.last} for this reference render.');
       }
@@ -285,6 +285,8 @@ void main() {
       }
       stdout.writeln('Capture setup: opening isolated storage');
       Hive.init(temp.path);
+      // Hive's task-write queue must be created in the zone that seeds it.
+      hive = HiveService.instance;
       await hive.init();
       stdout.writeln('Capture setup: adding sample data');
       await seed(hive);

@@ -6,8 +6,8 @@ Builds, verifies, installs, and launches Momentum's safe debug APK on an Android
 .DESCRIPTION
 Run the examples from the repository root. Resolves the Flutter project and Android SDK,
 selects Java 17 or 21, and waits for the requested Android virtual device (AVD) to boot.
-Creates a missing AVD with an Android 35 Google APIs x86_64 image and backs up orphaned
-AVD files before recovery. Every run clears the Android and Flutter build outputs, fetches
+Creates a missing AVD using an installed system image for the host architecture and backs up
+orphaned AVD files before recovery. Every run clears the Android and Flutter build outputs, fetches
 dependencies, runs tests unless skipped, and builds a fresh APK. Test run reports and
 local test dependencies are kept.
 
@@ -18,6 +18,10 @@ Use activate.ps1 -AndroidEmulator for an interactive run with hot reload.
 
 .PARAMETER EmulatorId
 Name of the AVD. Defaults to ANDROID_EMULATOR_ID when set, otherwise BubbleTimeAndroid.
+
+.PARAMETER SystemImage
+Android SDK package ID to use when creating a missing AVD. Defaults to an installed
+image for this machine, or the Android 35 Google APIs image if none is installed.
 
 .PARAMETER EntryPoint
 Dart entry point relative to the project root. Defaults to FLUTTER_ENTRYPOINT when set,
@@ -50,6 +54,8 @@ The build log is flutter_android_build.log in the repository root.
 [CmdletBinding()]
 param(
     [string]$EmulatorId = $env:ANDROID_EMULATOR_ID,
+    [ValidatePattern('^system-images;android-[a-zA-Z0-9_.-]+;[a-zA-Z0-9_-]+;[a-zA-Z0-9_-]+$')]
+    [string]$SystemImage,
     [string]$EntryPoint = $(if ($env:FLUTTER_ENTRYPOINT) { $env:FLUTTER_ENTRYPOINT } else { 'lib/main.dart' }),
     [switch]$SkipFlutterTests = ($env:SKIP_FLUTTER_TESTS -eq '1'),
     [switch]$SkipFlutterClean = ($env:SKIP_FLUTTER_CLEAN -eq '1')
@@ -58,6 +64,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Import-Module -Name (Join-Path $PSScriptRoot 'AndroidBuild.psm1') -ErrorAction Stop
+Import-Module -Name (Join-Path $PSScriptRoot 'VoiceAndroidQa.psm1') -ErrorAction Stop
 
 # ---------------- CONFIGURATION ----------------
 
@@ -70,8 +77,6 @@ $desiredAvd = if ($EmulatorId) {
 $flutterFlavor = 'safe'
 
 $skipTests = $SkipFlutterTests
-
-$systemImage = 'system-images;android-35;google_apis;x86_64'
 
 # ---------------- GENERAL HELPERS ----------------
 
@@ -226,17 +231,11 @@ $env:FLUTTER_JDK_DIR = "C:\path\to\jdk-21"
     & flutter config "--jdk-dir=$jdk"
     Check-Exit 'Configuring Flutter Java'
 
-    # Make Gradle use the same JDK in this process.
-    $env:ORG_GRADLE_JAVA_HOME = $jdk
-
     $gradlew = Join-Path $projectRoot 'android\gradlew.bat'
 
     if (-not (Test-Path -LiteralPath $gradlew -PathType Leaf)) {
         throw "Gradle wrapper not found: $gradlew"
     }
-
-    & $gradlew --stop
-    Check-Exit 'Stopping Gradle daemons'
 
     & $gradlew --version
     Check-Exit 'Checking Gradle version'
@@ -327,6 +326,18 @@ function Repair-OrphanAvd {
         return
     }
 
+    $avdRoot = Get-Item -LiteralPath $avdHomePath -Force -ErrorAction Stop
+    if ($avdRoot.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'AVD recovery requires an AVD directory without redirection.'
+    }
+    foreach ($path in $leftovers) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if ($item.PSParentPath -ne $avdRoot.PSPath -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Cannot back up a redirected AVD path: $path"
+        }
+    }
+
     Section 'Recover Incomplete Android Emulator'
 
     Write-Host '[WARN] Orphaned AVD files detected.' -ForegroundColor Yellow
@@ -387,8 +398,6 @@ function Ensure-AndroidAvd {
         return
     }
 
-    Repair-OrphanAvd $EmulatorExe $AvdName
-
     $sdkmanager = Join-Path $SdkRoot `
         'cmdline-tools\latest\bin\sdkmanager.bat'
 
@@ -401,21 +410,35 @@ function Ensure-AndroidAvd {
         }
     }
 
-    $imageFile = Join-Path $SdkRoot `
-        'system-images\android-35\google_apis\x86_64\system.img'
+    $image = $SystemImage
+    if (-not $image) {
+        $abi = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64-v8a' } else { 'x86_64' }
+        $installed = Get-ChildItem -LiteralPath (Join-Path $SdkRoot 'system-images') -Filter system.img `
+            -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Directory.Name -eq $abi } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        $image = if ($installed) {
+            @('system-images', $installed.Directory.Parent.Parent.Name, $installed.Directory.Parent.Name, $abi) -join ';'
+        } else {
+            "system-images;android-35;google_apis;$abi"
+        }
+    }
+    $imageFile = Join-Path $SdkRoot (($image -replace ';', '\') + '\system.img')
 
     if (-not (Test-Path -LiteralPath $imageFile)) {
         Write-Host '[RUN] Installing Android system image'
 
-        & $sdkmanager --install $systemImage | Out-Host
+        & $sdkmanager --install $image | Out-Host
         Check-Exit 'Installing Android image'
     }
 
-    Write-Host "[RUN] Creating AVD $AvdName"
+    Repair-OrphanAvd $EmulatorExe $AvdName
+    Write-Host "[RUN] Creating AVD $AvdName using $image"
 
     'no' | & $avdmanager create avd `
         --name $AvdName `
-        --package $systemImage `
+        --package $image `
         --device pixel | Out-Host
 
     Check-Exit 'Creating Android AVD'
@@ -618,6 +641,7 @@ try {
             $process = Start-Process `
                 -FilePath $emulatorExe `
                 -ArgumentList @('-avd', $desiredAvd, '-no-snapshot-load') `
+                -WindowStyle Normal `
                 -PassThru
 
             Start-Sleep -Seconds 3
@@ -801,28 +825,32 @@ try {
         throw 'Android emulator is no longer fully booted.'
     }
 
-    & $adb -s $currentDevice shell am force-stop $packageName
-    Check-Exit 'Stopping old application'
-
-    # Replace installed APK while preserving user data.
-    & $adb -s $currentDevice install -r $apkPath
-    Check-Exit 'Installing APK'
-
-    $installedPaths = @(
-        & $adb -s $currentDevice shell pm path $packageName
-    )
-
-    Check-Exit 'Verifying installed application'
-
-    if (-not ($installedPaths -match 'package:')) {
-        throw 'Android package not found after installation.'
+    $device = Get-VoiceEmulatorIdentity $adb $currentDevice
+    if ($device.Name -cne $desiredAvd) { throw 'The selected emulator changed before installation.' }
+    $inventoryDirectory = Join-Path $projectRoot 'build/test-runs'
+    New-Item -ItemType Directory -Path $inventoryDirectory -Force | Out-Null
+    $operation = @{
+        Adb = $adb; Aapt = $aapt.FullName; Device = $device; Apk = $apkPath
+        InventoryPrefix = Join-Path $inventoryDirectory ('android-activation-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        InvokeLogged = {
+            param($exe, $nativeArgs)
+            $ErrorActionPreference = 'Continue'
+            & $exe @nativeArgs | Out-Host
+            [pscustomobject]@{ Exit = $LASTEXITCODE }
+        }
     }
+    $installation = Invoke-VerifiedVoiceAndroidOperation @operation
+    if ($installation.Exit -ne 0) { throw "Installing the development APK failed (exit $($installation.Exit))." }
 
     Write-Host '[OK] Updated APK installed.' -ForegroundColor Green
 
     # -------- STEP 11 --------
 
     Section '11. Launch Updated Flutter App'
+    $currentIdentity = Get-VoiceEmulatorIdentity $adb $currentDevice
+    if ($currentIdentity.Name -cne $device.Name -or $currentIdentity.Transport -cne $device.Transport) {
+        throw 'The selected emulator changed before app launch.'
+    }
 
     # Monkey writes its normal argument trace to stderr on Android.
     $previousPreference = $ErrorActionPreference

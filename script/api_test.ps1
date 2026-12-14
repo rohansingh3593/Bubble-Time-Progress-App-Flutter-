@@ -6,14 +6,15 @@ Starts the Momentum FastAPI backend and runs HTTP, WebSocket, and task CRUD chec
 Run the examples from the repository root. The script finds backend/ and requirements.txt
 relative to its own location, prepares a Windows Python virtual environment, and starts
 Uvicorn as a child process. The default checks include API readiness, a WebSocket handshake,
-and creating, updating, and deleting a uniquely named test task as dev-user. A reachable
+and creating, updating, and deleting a uniquely named test task as api-test. A reachable
 MongoDB is required at backend startup. Use a development database for these checks.
+The script pings MongoDB before starting Uvicorn.
 
 .PARAMETER VenvName
 Repository-relative virtual environment directory. Defaults to test1.
 
 .PARAMETER HostAddress
-Address Uvicorn binds to. Defaults to 0.0.0.0. The local readiness check uses 127.0.0.1.
+Address Uvicorn binds to. Defaults to 127.0.0.1. Use 0.0.0.0 to test on the LAN.
 
 .PARAMETER Port
 HTTP and WebSocket port. Defaults to 8000.
@@ -22,7 +23,7 @@ HTTP and WebSocket port. Defaults to 8000.
 MongoDB connection URI. Defaults to mongodb://localhost:27017.
 
 .PARAMETER MongoDatabase
-Database used by the backend and task checks. Defaults to momentum_task_app.
+Database used by the backend and task checks. Defaults to momentum_api_test.
 
 .PARAMETER TimeoutSeconds
 Seconds to wait for the API health response. Defaults to 30.
@@ -31,8 +32,7 @@ Seconds to wait for the API health response. Defaults to 30.
 Uses the virtual environment's existing dependencies, including websockets when needed.
 
 .PARAMETER NoDatabaseTest
-Skips the local CRUD and task list checks. MongoDB is still required at startup, and the
-script can still probe the LAN task-list endpoint.
+Skips the CRUD and task list checks. MongoDB is still required at startup.
 
 .PARAMETER NoWebSocketTest
 Skips the Python WebSocket handshake check.
@@ -59,11 +59,11 @@ when the checks end due to an error.
 [CmdletBinding()]
 param(
     [string]$VenvName = "test1",
-    [string]$HostAddress = "0.0.0.0",
-    [int]$Port = 8000,
+    [string]$HostAddress = "127.0.0.1",
+    [ValidateRange(1, 65535)][int]$Port = 8000,
     [string]$MongoUrl = "mongodb://localhost:27017",
-    [string]$MongoDatabase = "momentum_task_app",
-    [int]$TimeoutSeconds = 30,
+    [string]$MongoDatabase = "momentum_api_test",
+    [ValidateRange(1, 600)][int]$TimeoutSeconds = 30,
     [switch]$SkipInstall,
     [switch]$NoDatabaseTest,
     [switch]$NoWebSocketTest,
@@ -71,6 +71,15 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($MongoDatabase -ieq 'momentum_task_app') {
+    throw 'Use a dedicated smoke-test database instead of the application database momentum_task_app.'
+}
+if ($HostAddress -ieq 'localhost') { $HostAddress = '127.0.0.1' }
+$listenAddress = [Net.IPAddress]::Parse($HostAddress)
+$probeAddress = if ($listenAddress.Equals([Net.IPAddress]::Any)) { [Net.IPAddress]::Loopback }
+    elseif ($listenAddress.Equals([Net.IPAddress]::IPv6Any)) { [Net.IPAddress]::IPv6Loopback }
+    else { $listenAddress }
+$apiTestOwner = 'api-test'
 
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -78,8 +87,8 @@ $backendPath = Join-Path $root "backend"
 $requirementsPath = Join-Path $backendPath "requirements.txt"
 $venvPath = Join-Path $root $VenvName
 $venvPython = Join-Path $venvPath "Scripts\python.exe"
-$apiUrl = "http://127.0.0.1:$Port"
-$wsUrl = "ws://127.0.0.1:$Port/ws"
+$apiUrl = [UriBuilder]::new('http', $probeAddress.ToString(), $Port).Uri.GetLeftPart([UriPartial]::Authority)
+$wsUrl = [UriBuilder]::new('ws', $probeAddress.ToString(), $Port, '/ws').Uri.AbsoluteUri
 $tokenBytes = New-Object byte[] 32
 $tokenRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 $tokenRng.GetBytes($tokenBytes)
@@ -137,30 +146,6 @@ function Invoke-SystemPython {
 
     $python = Get-PythonCommand
     Invoke-Native -FilePath $python.FilePath -Arguments @($python.Prefix + $Arguments)
-}
-
-function Test-HttpJson {
-    param(
-        [Parameter(Mandatory = $true)] [string]$Url,
-        [Parameter(Mandatory = $true)] [string]$Name,
-        [switch]$WarningOnly
-    )
-
-    Write-Host "[run] $Name"
-    try {
-        $response = Invoke-RestMethod -Uri $Url -Method Get -TimeoutSec 5
-        Write-Host "[ok] $Name"
-        return $response
-    }
-    catch {
-        if ($WarningOnly) {
-            Write-Host "[warn] $Name"
-            Write-Host "   $($_.Exception.Message)"
-            return $null
-        }
-
-        throw
-    }
 }
 
 function Test-HttpJsonWithHeaders {
@@ -234,21 +219,24 @@ function Test-TaskRestCrud {
     } | ConvertTo-Json
 
     $created = Invoke-RestMethod -Uri "$apiUrl/tasks" -Method Post -Headers $headers -Body $body -ContentType "application/json" -TimeoutSec 5
-    if ($created.task.task_id -ne $taskId -or $created.task.user_id -ne "dev-user") {
-        throw "POST /tasks did not return the expected owned task."
-    }
+    try {
+        if ($created.task.task_id -ne $taskId -or $created.task.user_id -cne $apiTestOwner) {
+            throw "POST /tasks did not return the expected owned task."
+        }
 
-    $updateBody = @{
-        title = "API Test Task"
-        status = "completed"
-        done = $true
-    } | ConvertTo-Json
-    $updated = Invoke-RestMethod -Uri "$apiUrl/tasks/$taskId" -Method Put -Headers $headers -Body $updateBody -ContentType "application/json" -TimeoutSec 5
-    if ($updated.task.status -ne "completed" -or -not $updated.task.done) {
-        throw "PUT /tasks/$taskId did not update completion state."
+        $updateBody = @{
+            title = "API Test Task"
+            status = "completed"
+            done = $true
+        } | ConvertTo-Json
+        $updated = Invoke-RestMethod -Uri "$apiUrl/tasks/$taskId" -Method Put -Headers $headers -Body $updateBody -ContentType "application/json" -TimeoutSec 5
+        if ($updated.task.status -ne "completed" -or -not $updated.task.done) {
+            throw "PUT /tasks/$taskId did not update completion state."
+        }
     }
-
-    Invoke-RestMethod -Uri "$apiUrl/tasks/$taskId" -Method Delete -Headers $headers -TimeoutSec 5 | Out-Null
+    finally {
+        Invoke-RestMethod -Uri "$apiUrl/tasks/$taskId" -Method Delete -Headers $headers -TimeoutSec 5 | Out-Null
+    }
 
     Write-Host "[ok] REST task CRUD with bearer authentication"
 }
@@ -299,7 +287,11 @@ try {
         Write-Host "   Skipped by -SkipInstall."
     }
 
-    Write-Host "[run] starting API server"
+    # Establish that an existing listener cannot serve requests meant for this test.
+    $listener = [Net.Sockets.TcpListener]::new($listenAddress, $Port)
+    try { $listener.Start() }
+    catch { throw "Cannot bind the API smoke-test server to $HostAddress on port $Port. $($_.Exception.Message)" }
+    finally { $listener.Stop() }
     $previousMongoUrl = $env:MONGO_URL
     $previousMongoDatabase = $env:MONGO_DATABASE
     $previousPythonPath = $env:PYTHONPATH
@@ -310,7 +302,13 @@ try {
         $env:MONGO_URL = $MongoUrl
         $env:MONGO_DATABASE = $MongoDatabase
         $env:PYTHONPATH = $backendPath
-        $env:MOMENTUM_SYNC_TOKEN_DIGESTS = @{ 'api-test' = $tokenDigest } | ConvertTo-Json -Compress
+        Write-Host '[run] checking MongoDB connectivity'
+        $mongoError = & $venvPython (Join-Path $backendPath 'check_mongo.py')
+        if ($LASTEXITCODE -ne 0) { throw "$mongoError The API server was not started." }
+        Write-Host '[ok] MongoDB responded'
+
+        Write-Host "[run] starting API server"
+        $env:MOMENTUM_SYNC_TOKEN_DIGESTS = @{ $apiTestOwner = $tokenDigest } | ConvertTo-Json -Compress
         $env:MOMENTUM_LEGACY_TASK_OWNER = ' '
 
         $serverProcess = Start-Process `
@@ -337,7 +335,8 @@ try {
     do {
         Start-Sleep -Milliseconds 500
         try {
-            $health = Invoke-RestMethod -Uri $apiUrl -Method Get -TimeoutSec 2
+            $session = Invoke-RestMethod -Uri "$apiUrl/sync/session" -Headers $apiTestHeaders -Method Get -TimeoutSec 2
+            if ($session.user_id -ceq $apiTestOwner -and -not $serverProcess.HasExited) { $health = $session }
         }
         catch {
             if ($serverProcess.HasExited) {
@@ -347,11 +346,10 @@ try {
     } while ($null -eq $health -and (Get-Date) -lt $deadline)
 
     if ($null -eq $health) {
-        throw "API did not become ready within $TimeoutSeconds seconds. Check $errorLogPath."
+        throw "MongoDB responded, but the API did not become ready within $TimeoutSeconds seconds. Check startup and index creation in $errorLogPath."
     }
 
-    Write-Host "[ok] health check $apiUrl"
-    Write-Host "   status: $($health.status)"
+    Write-Host "[ok] authenticated readiness check $apiUrl"
 
     if (-not $NoWebSocketTest) {
         Test-WebSocket
@@ -379,7 +377,7 @@ try {
     Write-Host "   $apiUrl"
     Write-Host "   $wsUrl"
 
-    $lanAddresses = Get-LanAddresses
+    $lanAddresses = if ($listenAddress.Equals([Net.IPAddress]::Any)) { Get-LanAddresses }
     if ($lanAddresses) {
         Write-Host ""
         Write-Host "Use one of these from your mobile app when the phone is on the same network:"
@@ -390,12 +388,11 @@ try {
             Write-Host "   $lanWsUrl"
 
             $lanTasks = Test-HttpJsonWithHeaders `
-                -Url "$lanApiUrl/tasks" `
-                -Name "LAN GET /tasks at $lanApiUrl" `
-                -Headers $apiTestHeaders `
+                -Url $lanApiUrl `
+                -Name "LAN health check at $lanApiUrl" `
                 -WarningOnly
             if ($null -ne $lanTasks) {
-                Write-Host "   LAN tasks returned: $($lanTasks.Count)"
+                Write-Host "   status: $($lanTasks.status)"
             }
         }
     }
@@ -418,7 +415,12 @@ try {
 }
 finally {
     if ($null -ne $serverProcess -and -not $serverProcess.HasExited) {
-        Stop-Process -Id $serverProcess.Id -Force
-        Write-Host "[ok] stopped API server"
+        # The Windows venv launcher can have a separate Uvicorn child process.
+        & taskkill.exe /PID $serverProcess.Id /T /F | Out-Null
+        if ($LASTEXITCODE -eq 0 -or $serverProcess.HasExited) {
+            Write-Host '[ok] stopped API server'
+        } else {
+            Write-Warning "Could not stop the API server process tree (PID $($serverProcess.Id))."
+        }
     }
 }

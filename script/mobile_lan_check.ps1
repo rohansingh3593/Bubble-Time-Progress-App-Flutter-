@@ -3,7 +3,7 @@
 Checks a development backend port and prints LAN URLs for phone testing.
 
 .DESCRIPTION
-Run the examples from the repository root. Uses Windows netstat and network interfaces
+Run the examples from the repository root. Uses Windows TCP and network interfaces
 to find the requested port and non-loopback IPv4 addresses. The script sends an HTTP GET
 to each candidate address from the computer and prints URLs to try on the phone.
 Phone reachability requires checking one of those URLs on the phone itself.
@@ -18,13 +18,13 @@ Port to inspect and probe. Defaults to 8000. Use the port from server_run.ps1 or
 .\script\mobile_lan_check.ps1 -Port 8001
 
 .NOTES
-Start the backend first. The script exits with 1 if it finds no matching netstat entry
-or no candidate LAN address. It prints a firewall command for troubleshooting.
+Start the backend first. The script exits with 1 if it finds no listener or if none
+of the candidate LAN addresses respond. It prints a firewall command for troubleshooting.
 #>
 
 [CmdletBinding()]
 param(
-    [int]$Port = 8000
+    [ValidateRange(1, 65535)][int]$Port = 8000
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,7 +62,7 @@ function Get-LanAddresses {
 Write-Host "Momentum mobile LAN check"
 Write-Host ""
 
-$listeners = @(netstat -ano | Select-String ":$Port\s")
+$listeners = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 if ($listeners.Count -eq 0) {
     Write-Host "[fail] Nothing is listening on port $Port."
     Write-Host "Start the backend first:"
@@ -71,7 +71,7 @@ if ($listeners.Count -eq 0) {
 }
 
 Write-Host "[ok] Port $Port is listening:"
-$listeners | ForEach-Object { Write-Host "  $($_.Line.Trim())" }
+$listeners | ForEach-Object { Write-Host "  $($_.LocalAddress) PID $($_.OwningProcess)" }
 
 $lanAddresses = @(Get-LanAddresses)
 if ($lanAddresses.Count -eq 0) {
@@ -81,11 +81,13 @@ if ($lanAddresses.Count -eq 0) {
 
 Write-Host ""
 Write-Host "Try these URLs on the PHONE browser:"
+$reachable = $false
 foreach ($address in $lanAddresses) {
     $url = "http://$address`:$Port"
     try {
         Invoke-RestMethod -Uri $url -Method Get -TimeoutSec 3 | Out-Null
         Write-Host "  [ok from laptop] $url"
+        $reachable = $true
     }
     catch {
         Write-Host "  [fail from laptop] $url"
@@ -100,3 +102,4 @@ Write-Host "  3. Allow inbound TCP $Port in Windows Firewall."
 Write-Host ""
 Write-Host "Admin firewall command:"
 Write-Host "  New-NetFirewallRule -DisplayName `"Momentum FastAPI Dev Server $Port`" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -Profile Any"
+if (-not $reachable) { exit 1 }

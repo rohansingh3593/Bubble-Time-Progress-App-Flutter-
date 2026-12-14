@@ -6,8 +6,7 @@ Runs the Momentum repository's backend and Flutter development checks.
 Run the examples from the repository root. The script resolves the root from its path.
 It compiles the backend Python source for syntax validation and runs git diff --check.
 By default it also installs backend dependencies into a Python virtual environment and
-runs flutter test. Dependency installation and Flutter test failures are reported as
-warnings. Backend compilation and Git whitespace failures cause a nonzero exit.
+runs flutter test. Any selected check failure causes a nonzero exit.
 
 .PARAMETER SkipDependencyInstall
 Skips virtual environment creation and pip installation.
@@ -86,8 +85,7 @@ function Invoke-Python {
 function Invoke-Check {
     param(
         [Parameter(Mandatory = $true)] [string]$Label,
-        [Parameter(Mandatory = $true)] [scriptblock]$Command,
-        [switch]$WarningOnly
+        [Parameter(Mandatory = $true)] [scriptblock]$Command
     )
 
     Write-Host "`n[run] $Label"
@@ -97,15 +95,9 @@ function Invoke-Check {
         Write-Host "[ok] $Label"
     }
     catch {
-        if ($WarningOnly) {
-            Write-Host "[warn] $Label"
-            Write-Host "   $($_.Exception.Message)"
-        }
-        else {
-            Write-Host "[fail] $Label"
-            Write-Host "   $($_.Exception.Message)"
-            $script:failed = $true
-        }
+        Write-Host "[fail] $Label"
+        Write-Host "   $($_.Exception.Message)"
+        $script:failed = $true
     }
 }
 
@@ -122,7 +114,7 @@ try {
         Write-Host "   Skipped by -SkipDependencyInstall."
     }
     else {
-        Invoke-Check -Label "python -m venv <backend venv> && pip install -r backend/requirements.txt" -WarningOnly -Command {
+        Invoke-Check -Label "python -m venv <backend venv> && pip install -r backend/requirements.txt" -Command {
             if ($isWindowsHost) {
                 Invoke-Python -Arguments @("-m", "venv", ".venv_backend")
                 Invoke-Native -FilePath .\.venv_backend\Scripts\python.exe -Arguments @("-m", "pip", "install", "-r", "backend/requirements.txt")
@@ -139,7 +131,7 @@ try {
         Write-Host "   Skipped by -SkipFlutterTest."
     }
     else {
-        Invoke-Check -Label "flutter test" -WarningOnly -Command { Invoke-Native -FilePath flutter -Arguments @("test") }
+        Invoke-Check -Label "flutter test" -Command { Invoke-Native -FilePath flutter -Arguments @("test") }
     }
 }
 finally {

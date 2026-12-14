@@ -20,7 +20,7 @@ LAN IPv4 address. Use 10.0.2.2 for a standard Android emulator reaching the host
 Backend HTTP and WebSocket port. Defaults to 8000.
 
 .PARAMETER SkipPubGet
-Skips the preliminary flutter pub get. Flutter run can still resolve dependencies.
+Uses existing dependencies without running pub get.
 
 .PARAMETER Flavor
 Product flavor to pass to Flutter. Set it to safe when targeting this project's Android app.
@@ -46,7 +46,7 @@ mobile_lan_check.ps1 can help locate a host URL when testing on a phone.
 param(
     [string]$DeviceId = "",
     [string]$ApiHost = "",
-    [int]$Port = 8000,
+    [ValidateRange(1, 65535)][int]$Port = 8000,
     [switch]$SkipPubGet,
     [string]$Flavor = ""
 )
@@ -103,8 +103,11 @@ if ([string]::IsNullOrWhiteSpace($resolvedHost)) {
     throw "Could not find a LAN IPv4 address. Pass -ApiHost manually, for example -ApiHost 192.168.1.8."
 }
 
-$apiBaseUrl = "http://$resolvedHost`:$Port"
-$wsUrl = "ws://$resolvedHost`:$Port/ws"
+if ([Uri]::CheckHostName($resolvedHost) -eq [UriHostNameType]::Unknown) {
+    throw '-ApiHost must be a hostname or IP address without a scheme or port.'
+}
+$apiBaseUrl = [UriBuilder]::new('http', $resolvedHost, $Port).Uri.GetLeftPart([UriPartial]::Authority)
+$wsUrl = [UriBuilder]::new('ws', $resolvedHost, $Port, '/ws').Uri.AbsoluteUri
 
 Push-Location $root
 try {
@@ -121,14 +124,14 @@ try {
     Write-Host ""
 
     $arguments = @(
-        "run",
+        "run", "--no-pub",
         "--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=true",
         "--dart-define=MOMENTUM_API_BASE_URL=$apiBaseUrl",
         "--dart-define=MOMENTUM_WS_URL=$wsUrl"
     )
 
     if (-not [string]::IsNullOrWhiteSpace($DeviceId)) {
-        $arguments = @("run", "-d", $DeviceId) + $arguments[1..($arguments.Count - 1)]
+        $arguments += @("-d", $DeviceId)
     }
     if (-not [string]::IsNullOrWhiteSpace($Flavor)) {
         $arguments += @("--flavor", $Flavor)
