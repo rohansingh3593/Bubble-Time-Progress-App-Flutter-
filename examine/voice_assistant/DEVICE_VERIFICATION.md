@@ -1,4 +1,21 @@
-# Physical Android verification on Windows
+# Android verification on Windows
+
+## Automated verification on a disposable emulator
+
+Create or select an Android Virtual Device with synthetic data, then identify its exact serial with `adb devices -l`. Run Android integration tests through the guarded runner. It verifies the emulator and the built APK's `com.example.momentum.dev` application ID, runs Flutter's integration driver against that exact APK with automatic teardown disabled, and records both package inventories. The release package `com.example.momentum` can coexist and its installed identity is checked after each run, including driver failures.
+
+```powershell
+python tool/prepare_voice_model.py
+flutter pub get
+flutter analyze
+flutter test
+flutter test --dart-define=RUN_NATIVE_VOICE_TEST=true test/offline_voice_native_test.dart
+$emulator = 'emulator-5554'
+.\script\run_voice_assistant_tests.ps1 -DeviceId $emulator -LiveSpeech -InstallApks
+adb -s $emulator logcat -v threadtime 'flutter:V' 'AndroidRuntime:E' 'AudioRecord:W' '*:S'
+```
+
+Use `-LiveSpeech` with the emulator's host microphone enabled. When Android requests permission, select **While using the app**. Follow each `VA_OPERATOR` instruction during its 8-second window. Record failures with their case ID and last completed attempt.
 
 ## Connect and authorize the handset
 
@@ -23,50 +40,20 @@ adb -s $phone shell getprop ro.product.cpu.abilist
 
 [Android USB setup](https://developer.android.com/studio/run/device.html) · [ADB reference](https://developer.android.com/tools/adb)
 
-## Prepare and run
-
-```powershell
-python tool/prepare_voice_model.py
-flutter pub get
-flutter analyze
-flutter test
-flutter test --dart-define=RUN_NATIVE_VOICE_TEST=true test/offline_voice_native_test.dart
-flutter test integration_test/voice_assistant/voice_assistant_integration_test.dart -d $phone --flavor safe
-flutter test integration_test/voice_assistant/voice_assistant_lifecycle_test.dart -d $phone --flavor safe
-flutter test integration_test/voice_assistant/voice_assistant_device_test.dart -d $phone --flavor safe
-```
-
-The integration commands install a debug test build as `com.example.momentum.dev`. Authorize deployment to a dedicated phone before executing them. The test harness uses a temporary Hive directory. When the test requests Android microphone permission, select **While using the app**. The harness checks the permission before timing recorder startup. For the live suite, follow each `VA_OPERATOR` instruction. Read the synthetic phrase once during its 8-second window and leave the phone alone while the test transcribes and saves. Stay quiet for the timeout case. If an attempt fails, record the case ID and last completed attempt. Correct the environment or file a defect before retesting, and keep both results.
-
-To run builds, suites and reports with one command, use the runner below. Keep a second terminal open for app logs if test output is buffered.
-
-```powershell
-.\script\run_voice_assistant_tests.ps1 -DeviceId $phone -LiveSpeech -InstallApks
-adb -s $phone logcat -v threadtime 'flutter:V' 'AndroidRuntime:E' 'AudioRecord:W' '*:S'
-```
-
 ## Standalone debug and release
 
-Build and install on the authorized device. Debug and release can coexist. The release APK uses `com.example.momentum`, the published package ID, and can update an existing installation when signed with the installed certificate. Configure the release signing variables before running the release build.
+Use the guarded runner's `-InstallApks` switch for standalone development installation. Build the release APK separately using the configured release signing variables. Perform upgrade and downgrade tests on a disposable emulator with synthetic data and APKs signed by a disposable test key.
 
 ```powershell
 flutter build apk --flavor safe --debug
 flutter build apk --flavor safe --release
-$debugApk = 'build/app/outputs/flutter-apk/app-safe-debug.apk'
 $releaseApk = 'build/app/outputs/flutter-apk/app-safe-release.apk'
-Get-FileHash -Algorithm SHA256 $debugApk, $releaseApk
-
-adb -s $phone install -r $debugApk
-adb -s $phone shell dumpsys package com.example.momentum.dev |
+Get-FileHash -Algorithm SHA256 $releaseApk
+adb -s $emulator shell dumpsys package com.example.momentum.dev |
   Select-String 'RECORD_AUDIO|versionName|versionCode'
-# Launch Momentum and complete the debug checklist before proceeding.
-adb -s $phone install -r $releaseApk
-adb -s $phone shell dumpsys package com.example.momentum |
-  Select-String 'RECORD_AUDIO|versionName|versionCode'
-# Launch Momentum and repeat the checks on the release APK.
 ```
 
-For an upgrade, install an older APK built with the same application ID and signing key, save a synthetic task, and update to a higher version code with `install -r`. Confirm task data and permissions, then record again. Use `pro.ps1` with the installed APK as the release reference for distribution verification.
+On the disposable emulator, verify both APKs have the same application ID and test certificate, install the older APK, and save a synthetic task. Update to a higher version code and confirm task data and permissions. Use the `pro.ps1` release reference checks and the repository's data recovery procedure when validating a distribution rollback.
 
 ## Manual checklist for each APK
 
@@ -75,7 +62,7 @@ For an upgrade, install an older APK built with the same application ID and sign
 - **Microphone privacy and speech quality.** With Android 12+ Mic access off, verify there is no actionable result, then re-enable it and repeat. Test silence, short/long commands, controlled background sound, unclear audio, Hindi, English and Auto. Record whether the meter responds before the final transcript. For a no-speech or wrong draft, cancel and record actual behavior.
 - **Connectivity.** Compare stable, throttled and offline conditions. Disconnect WAN during a recording using the router or another device so the app stays in front. Reconnect and repeat. Optional backend error tests require an authorized staging build with cloud sync enabled.
 - **Lifecycle and resources.** Press Home, lock the screen, and trigger an incoming call or controlled audio interruption on separate trials. Verify the microphone is released, no cancelled command is saved, and a new session works after returning. Force-stop and reopen the app to verify persistence. Compare memory and native logs before and after the 20-command run.
-- **Upgrade and failure builds.** Use the dedicated-phone procedure for fresh install and upgrade. Build the intentional missing-model variant only in an isolated project copy. Confirm recovery by returning to the verified complete APK.
+- **Upgrade and failure builds.** Exercise fresh installs and upgrades on a disposable emulator. Build the intentional missing-model variant in an isolated project copy. Confirm recovery by returning to the verified complete APK.
 
 ## Capture evidence
 

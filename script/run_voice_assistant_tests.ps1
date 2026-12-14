@@ -5,13 +5,12 @@ Runs the Momentum Voice Assistant verification suite and writes case results.
 .DESCRIPTION
 Run the examples from the repository root. Checks Flutter and ADB, runs analysis and
 the host Flutter tests, verifies the model files, and builds and inspects safe debug and
-release APKs when prerequisites are present. With an authorized physical Android device
-and installation approval, it runs Android integration checks. Live recording cases
+release APKs when prerequisites are present. Android integration checks require an
+explicit disposable emulator and installation approval. Live recording cases
 require an operator. Reports and logs go under examine/voice_assistant/runs/<timestamp>.
 
 .PARAMETER DeviceId
-ADB serial of an authorized physical Android device. The runner selects the only eligible
-device automatically when one is available. Emulators do not satisfy the device checks.
+Explicit ADB serial of a disposable Android emulator.
 
 .PARAMETER LiveSpeech
 Runs the native recording, lifecycle, silence, and repeated-command tests. Wait for the
@@ -22,8 +21,7 @@ Runs tool/prepare_voice_model.py to download and verify the offline speech model
 prepare the public sample used by the native decoder check.
 
 .PARAMETER InstallApks
-Offers to install the verified standalone debug and release APKs for manual verification.
-The release APK can replace an existing com.example.momentum installation.
+Offers to install the verified standalone debug APK on the selected emulator.
 
 .PARAMETER ApproveDeviceInstall
 Gives explicit advance approval for integration and requested standalone APK installations
@@ -44,7 +42,7 @@ Skips install prompts and manual pauses. Installation is blocked unless
 
 .EXAMPLE
 .\script\run_voice_assistant_tests.ps1 -DeviceId 'YOUR_ADB_SERIAL' -NonInteractive -ApproveDeviceInstall
-Replace YOUR_ADB_SERIAL with the physical device serial from adb devices -l.
+Use the serial of a disposable emulator from adb devices -l.
 
 .NOTES
 Requires Flutter. Android checks use the SDK and ADB. Model preparation requires
@@ -65,6 +63,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'VoiceAndroidQa.psm1') -Force
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $qa = Join-Path $project 'examine/voice_assistant'
 $run = Join-Path $qa ('runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -74,7 +73,7 @@ $byId = @{}
 foreach ($case in $cases) { $byId[$case.Id] = $case }
 $script:failed = $false
 $script:blocked = $false
-$script:deviceLabel = 'No physical device selected'
+$script:deviceLabel = 'No disposable emulator selected'
 $debugPackageId = 'com.example.momentum.dev'
 $releasePackageId = 'com.example.momentum'
 $androidIds = @('VA_COMMAND_001', 'VA_COMMAND_002', 'VA_COMMAND_003', 'VA_COMMAND_004',
@@ -142,11 +141,8 @@ function Read-FlutterResults($Result) {
 }
 
 function Run-FlutterTests($Name, [string[]]$Arguments, $GroupId, [string[]]$ExpectedIds = @(), $Device = 'Windows host') {
-    $testArguments = @('test', '--machine')
-    if ($Arguments -notcontains '-d') {
-        $testArguments += '--no-pub'
-    }
-    # Device tests regenerate debug plugin registration after a release build.
+    if ($Arguments -contains '-d') { throw 'Device suites must use the verified APK driver.' }
+    $testArguments = @('test', '--machine', '--no-pub')
     $result = Invoke-Logged $Name $flutter ($testArguments + $Arguments)
     $completed = @(Read-FlutterResults $result)
     $counts = @($completed | Group-Object Result | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', '
@@ -174,6 +170,36 @@ function Run-FlutterTests($Name, [string[]]$Arguments, $GroupId, [string[]]$Expe
     if ($result.Exit -ne 0) { $script:failed = $true }
 }
 
+function Run-VoiceDeviceTests($Name, $Target, [string[]]$ExpectedIds) {
+    $build = Invoke-Logged "$Name-build" $flutter @('build', 'apk', '--debug', '--flavor', 'safe', '--no-pub', '--target', $Target)
+    $apk = Join-Path $project 'build/app/outputs/flutter-apk/app-safe-debug.apk'
+    if ($build.Exit -ne 0 -or (Get-VoiceApkPackage $aapt $apk) -cne $debugPackageId) {
+        throw "Could not verify the development APK for $Name."
+    }
+    $testApk = Join-Path $run "$Name.apk"
+    Copy-Item -LiteralPath $apk -Destination $testApk
+    $operation = @{
+        Adb = $adb; Aapt = $aapt; Device = $device; Apk = $testApk
+        Flutter = $flutter; Target = $Target
+        Driver = Join-Path $project 'integration_test/voice_assistant/driver.dart'
+        InventoryPrefix = Join-Path $run "$Name-packages"
+        InvokeLogged = { param($exe, $nativeArgs) Invoke-Logged $Name $exe $nativeArgs }
+    }
+    $result = Invoke-VerifiedVoiceAndroidOperation @operation
+    $passed = $result.Exit -eq 0 -and
+        (Select-String -LiteralPath $result.Log -SimpleMatch 'All tests passed.' -Quiet)
+    foreach ($id in $ExpectedIds) {
+        if ($passed) {
+            Set-Result $id 'PASS' 'The Android integration suite passed.' $result.Log $result.Time $script:deviceLabel
+        } elseif (Select-String -LiteralPath $result.Log -Pattern ("Failure in method:.*\b" + [regex]::Escape($id) + "\b") -Quiet) {
+            Set-Result $id 'FAIL' 'A named test failed. See driver output.' $result.Log $result.Time $script:deviceLabel
+        } else {
+            Set-Result $id 'BLOCKED' 'The failing suite did not confirm this case passed.' $result.Log $result.Time $script:deviceLabel
+        }
+    }
+    if (-not $passed) { $script:failed = $true }
+}
+
 function Confirm-Deployment($Message) {
     Write-Host $Message
     if ($ApproveDeviceInstall) { return $true }
@@ -181,7 +207,7 @@ function Confirm-Deployment($Message) {
     (Read-Host 'Type YES to authorize installation on this device') -ceq 'YES'
 }
 
-function Verify-Apk($Id, $Apk, $Build) {
+function Verify-Apk($Id, $Apk, $Build, $ExpectedPackage) {
     if ($Build.Exit -ne 0 -or -not (Test-Path -LiteralPath $Apk -PathType Leaf)) {
         Set-Result $Id 'FAIL' 'Build failed or did not produce the expected safe-flavor APK.' $Build.Log $Build.Time 'Windows host' "Build exit $($Build.Exit)"
         return $false
@@ -204,6 +230,9 @@ function Verify-Apk($Id, $Apk, $Build) {
         if (-not $aapt) {
             Set-Result $Id 'BLOCKED' 'APK built, but AAPT is unavailable to verify the manifest.' $Build.Log $Build.Time
             return $false
+        }
+        if ((Get-VoiceApkPackage $aapt $Apk) -cne $ExpectedPackage) {
+            throw "APK application ID did not match $ExpectedPackage."
         }
         $metadata = Invoke-Logged "$Id-permissions" $aapt @('dump', 'permissions', $Apk)
         if ($metadata.Exit -ne 0 -or -not (Select-String -LiteralPath $metadata.Log -SimpleMatch 'android.permission.RECORD_AUDIO' -Quiet)) {
@@ -237,37 +266,18 @@ try {
     if (-not $flutter) { throw 'Flutter is missing from PATH.' }
     $null = Invoke-Logged 'flutter-doctor' $flutter @('doctor', '-v')
     $null = Invoke-Logged 'flutter-devices' $flutter @('devices')
-    $serial = $null
+    $device = $null
     $adbLog = ''
     if ($adb) {
-        $devices = Invoke-Logged 'adb-devices' $adb @('devices', '-l')
-        $adbLog = $devices.Log
-        if ($devices.Exit -eq 0) {
-            $physical = @()
-            foreach ($line in Get-Content -LiteralPath $devices.Log -Encoding UTF8) {
-                if ($line -notmatch '^(\S+)\s+device(?:\s|$)') { continue }
-                $candidate = $Matches[1]
-                if ($candidate -like 'emulator-*') { continue }
-                $qemu = & $adb -s $candidate shell getprop ro.kernel.qemu
-                $bootQemu = & $adb -s $candidate shell getprop ro.boot.qemu
-                $hardware = & $adb -s $candidate shell getprop ro.hardware
-                $model = & $adb -s $candidate shell getprop ro.product.model
-                if ($LASTEXITCODE -ne 0 -or $qemu -eq '1' -or $bootQemu -eq '1' -or
-                    $hardware -match 'goldfish|ranchu|vbox|cutf' -or $model -match 'SDK built for|Android SDK|Emulator') { continue }
-                $physical += $candidate
-            }
-            if ($DeviceId -and $physical -contains $DeviceId) { $serial = $DeviceId }
-            if (-not $DeviceId -and $physical.Count -eq 1) { $serial = $physical[0] }
-        }
+        $adbLog = (Invoke-Logged 'adb-devices' $adb @('devices', '-l')).Log
     }
-    if ($serial) {
-        $model = (& $adb -s $serial shell getprop ro.product.model).Trim()
-        $api = (& $adb -s $serial shell getprop ro.build.version.sdk).Trim()
-        $script:deviceLabel = "$model (Android API $api)"
+    if ($DeviceId) {
+        if (-not $adb -or -not $aapt) { throw 'Android QA requires ADB and AAPT.' }
+        $device = Get-VoiceEmulatorIdentity $adb $DeviceId
+        $script:deviceLabel = "$($device.Name) ($($device.Serial))"
     } else {
-        Write-Host 'No authorized physical Android device selected. Device checks are blocked.'
         foreach ($id in $androidIds + $installIds) {
-            Set-Result $id 'BLOCKED' 'Select one authorized physical Android device. See ADB discovery log.' $adbLog '' $script:deviceLabel
+            Set-Result $id 'BLOCKED' 'Select an explicit disposable emulator for device checks.' $adbLog '' $script:deviceLabel
         }
     }
 
@@ -313,65 +323,60 @@ try {
             Set-Result $id 'BLOCKED' 'Android SDK could not be located.'
             continue
         }
+        if ($buildMode -eq 'release' -and
+            (-not $env:MOMENTUM_KEYSTORE_PATH -or -not $env:MOMENTUM_KEYSTORE_PASSWORD -or
+                -not $env:MOMENTUM_KEY_ALIAS -or -not $env:MOMENTUM_KEY_PASSWORD)) {
+            Set-Result $id 'BLOCKED' 'Release signing is unavailable. Use the signed release workflow with an authorized key.'
+            continue
+        }
         # Flutter filters dev plugins when generating the release registrant.
         $build = Invoke-Logged "apk-$buildMode" $flutter @('build', 'apk', '--flavor', 'safe', "--$buildMode")
         $apk = Join-Path $project "build/app/outputs/flutter-apk/app-safe-$buildMode.apk"
-        if (Verify-Apk $id $apk $build) { $verifiedApks[$buildMode] = $apk }
+        $expectedPackage = if ($buildMode -eq 'debug') { $debugPackageId } else { $releasePackageId }
+        if ((Verify-Apk $id $apk $build $expectedPackage) -and $buildMode -eq 'debug') {
+            $verifiedApks.debug = Join-Path $run 'standalone-safe-debug.apk'
+            Copy-Item -LiteralPath $apk -Destination $verifiedApks.debug
+        }
     }
 
-    if ($serial -and $missingModel.Count -gt 0) {
+    if ($device -and $missingModel.Count -gt 0) {
         foreach ($id in $androidIds) {
             Set-Result $id 'BLOCKED' 'Prepare the verified offline model before running integration tests.' '' '' $script:deviceLabel
         }
-    } elseif ($serial) {
-        $message = "Flutter integration tests install a debug test APK for $debugPackageId on $($script:deviceLabel). Use a dedicated test phone."
-        if (Confirm-Deployment $message) {
-            $deviceArgs = @('-d', $serial, '--flavor', 'safe')
-            Run-FlutterTests 'android-task-flows' ($deviceArgs + 'integration_test/voice_assistant/voice_assistant_integration_test.dart') $null $androidIds[0..3] $script:deviceLabel
+    } elseif ($device) {
+        if (Confirm-Deployment "Run the verified development APK on $($script:deviceLabel)?") {
+            Run-VoiceDeviceTests 'android-task-flows' 'integration_test/voice_assistant/voice_assistant_integration_test.dart' $androidIds[0..3]
             if ($LiveSpeech) {
-                Write-Host 'Unlock the phone, allow the microphone prompt, and follow each VA_OPERATOR cue.'
-                Run-FlutterTests 'android-lifecycle' ($deviceArgs + 'integration_test/voice_assistant/voice_assistant_lifecycle_test.dart') $null @('VA_LIFECYCLE_001') $script:deviceLabel
-                Run-FlutterTests 'android-live-speech' ($deviceArgs + 'integration_test/voice_assistant/voice_assistant_device_test.dart') $null @('VA_SPEECH_001', 'VA_SPEECH_002', 'VA_PERFORMANCE_001') $script:deviceLabel
+                Write-Host 'Allow the microphone prompt and follow each VA_OPERATOR cue.'
+                Run-VoiceDeviceTests 'android-lifecycle' 'integration_test/voice_assistant/voice_assistant_lifecycle_test.dart' @('VA_LIFECYCLE_001')
+                Run-VoiceDeviceTests 'android-live-speech' 'integration_test/voice_assistant/voice_assistant_device_test.dart' @('VA_SPEECH_001', 'VA_SPEECH_002', 'VA_PERFORMANCE_001')
             } else {
                 foreach ($id in $androidIds[4..7]) {
                     Set-Result $id 'MANUAL VERIFICATION REQUIRED' 'Run with -LiveSpeech and a present operator.' '' '' $script:deviceLabel
                 }
             }
-            $null = Invoke-Logged 'android-test-logcat' $adb @('-s', $serial, 'logcat', '-d', '-t', '1200', '-v', 'threadtime',
-                'flutter:V', 'AndroidRuntime:E', 'AudioRecord:W', '*:S')
         } else {
             foreach ($id in $androidIds) {
                 Set-Result $id 'BLOCKED' 'Permission to install the integration APK was not provided.' '' '' $script:deviceLabel
             }
         }
     }
-    if ($serial -and $InstallApks) {
-        foreach ($buildMode in @('debug', 'release')) {
-            $id = if ($buildMode -eq 'debug') { 'VA_RELEASE_003' } else { 'VA_RELEASE_004' }
-            $packageId = if ($buildMode -eq 'debug') { $debugPackageId } else { $releasePackageId }
-            if (-not $verifiedApks.ContainsKey($buildMode)) {
-                Set-Result $id 'BLOCKED' "No verified $buildMode APK to install." '' '' $script:deviceLabel
-                continue
+    if ($device -and $InstallApks) {
+        Set-Result 'VA_RELEASE_004' 'MANUAL VERIFICATION REQUIRED' 'Verify release installs using the separate signed release workflow.' '' '' $script:deviceLabel
+        if ($verifiedApks.ContainsKey('debug') -and (Confirm-Deployment "Install the verified standalone debug APK on $($script:deviceLabel)?")) {
+            $operation = @{
+                Adb = $adb; Aapt = $aapt; Device = $device; Apk = $verifiedApks.debug
+                InventoryPrefix = Join-Path $run 'standalone-debug-packages'
+                InvokeLogged = { param($exe, $nativeArgs) Invoke-Logged 'install-standalone-debug' $exe $nativeArgs }
             }
-            if (-not (Confirm-Deployment "Install the standalone $buildMode APK on $($script:deviceLabel)?")) {
-                Set-Result $id 'BLOCKED' 'Installation authorization was not provided.' '' '' $script:deviceLabel
-                continue
-            }
-            $install = Invoke-Logged "install-$buildMode" $adb @('-s', $serial, 'install', '-r', $verifiedApks[$buildMode])
-            if ($install.Exit -ne 0) {
-                Record-Process $id $install '' "$buildMode APK installation failed." $script:deviceLabel
-                continue
-            }
-            $package = Invoke-Logged "installed-$buildMode-permissions" $adb @('-s', $serial, 'shell', 'dumpsys', 'package', $packageId)
-            if ($package.Exit -eq 0 -and (Select-String -LiteralPath $package.Log -SimpleMatch 'android.permission.RECORD_AUDIO' -Quiet)) {
-                Set-Result $id 'MANUAL VERIFICATION REQUIRED' 'APK installed and reports RECORD_AUDIO. Launch Momentum and complete the standalone checklist before continuing.' $package.Log $install.Time $script:deviceLabel
-                Write-Host "Check the $buildMode APK now using DEVICE_VERIFICATION.md."
-                if (-not $NonInteractive) { $null = Read-Host 'Press Enter after recording the manual observations' }
-                $null = Invoke-Logged "standalone-$buildMode-logcat" $adb @('-s', $serial, 'logcat', '-d', '-t', '1200',
-                    '-v', 'threadtime', 'flutter:V', 'AndroidRuntime:E', 'AudioRecord:W', '*:S')
+            $install = Invoke-VerifiedVoiceAndroidOperation @operation
+            if ($install.Exit -eq 0) {
+                Set-Result 'VA_RELEASE_003' 'MANUAL VERIFICATION REQUIRED' 'Verified debug APK installed. Complete the standalone checklist.' $install.Log $install.Time $script:deviceLabel
             } else {
-                Set-Result $id 'FAIL' 'The installed package did not report RECORD_AUDIO.' $package.Log $install.Time $script:deviceLabel
+                Record-Process 'VA_RELEASE_003' $install '' 'Debug APK installation failed.' $script:deviceLabel
             }
+        } else {
+            Set-Result 'VA_RELEASE_003' 'BLOCKED' 'A verified debug APK and installation approval are required.' '' '' $script:deviceLabel
         }
     }
 } catch {

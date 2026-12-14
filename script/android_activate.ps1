@@ -781,6 +781,9 @@ try {
     }
 
     $packageName = $Matches[1]
+    if ($packageName -cne 'com.example.momentum.dev') {
+        throw "Expected the Momentum development APK, found '$packageName'."
+    }
 
     Write-Host "[OK] Package: $packageName" -ForegroundColor Green
 

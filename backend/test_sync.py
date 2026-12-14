@@ -213,6 +213,75 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                     await request(headers, "PUT", "/tasks/legacy", {"done": True})
             broadcast.assert_not_awaited()
 
+    async def test_complete_snapshot_is_opt_in_and_owner_scoped(self):
+        alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        bob = [(b"authorization", f"Bearer {BOB_TOKEN}".encode())]
+        collection = TaskCollection()
+        collection.rows.append({
+            "_id": "undated-fixture", "task_id": "undated", "user_id": "alice",
+            "title": "Legacy schedule",
+            "start_time": "08:15", "end_time": "08:30",
+        })
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+        ):
+            status, rows = await request(alice)
+            self.assertEqual(status, 200)
+            self.assertEqual([row["task_id"] for row in rows], ["undated"])
+            self.assertNotIn("due_date", rows[0])
+            self.assertEqual(await request(alice, query=b"snapshot=true"), (
+                200, {"user_id": "alice", "complete": True, "tasks": rows},
+            ))
+            status, snapshot = await request(bob, query=b"snapshot=true")
+            self.assertEqual((status, snapshot["user_id"]), (200, "bob"))
+            self.assertEqual([row["task_id"] for row in snapshot["tasks"]], ["existing"])
+
+    async def test_schedule_updates_persist_before_broadcast_and_preserve_metadata(self):
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        task = {
+            "task_id": "schedule", "entity_id": "stable", "title": "Schedule",
+            "description": "Keep notes", "category": "Work",
+            "due_date": "2026-12-13T09:00:00+05:30", "estimated_minutes": 75,
+        }
+        with (
+            patch.object(main, "tasks_collection", TaskCollection()),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            self.assertEqual((await request(headers, "POST", body=task))[0], 200)
+            cases = (
+                ({"start_time": "14:30"}, "2026-12-13T14:30:00+05:30", "14:30", "15:45"),
+                ({"due_date": "2026-12-14"}, "2026-12-14T14:30:00+05:30", "14:30", "15:45"),
+                ({"due_date": "2026-12-15T23:30:00-04:00", "start_time": "23:30"},
+                 "2026-12-15T23:30:00-04:00", "23:30", "00:45"),
+                ({"estimated_minutes": 0}, "2026-12-15T23:30:00-04:00", "23:30", None),
+                ({"end_time": "00:05"}, "2026-12-15T23:30:00-04:00", "23:30", "00:05"),
+            )
+            for changes, due, start, end in cases:
+                status, result = await request(headers, "PUT", "/tasks/schedule", changes)
+                self.assertEqual(status, 200)
+                saved = result["task"]
+                self.assertEqual((saved["due_date"], saved["start_time"], saved["end_time"]),
+                                 (due, start, end))
+                for field in ("entity_id", "title", "description", "category"):
+                    self.assertEqual(saved[field], task[field])
+                owner, event = broadcast.await_args.args
+                self.assertEqual((owner, event["data"]), ("alice", saved))
+                self.assertEqual(event["event"], "schedule_changed")
+                self.assertEqual(await request(headers), (200, [saved]))
+            self.assertEqual(saved["estimated_minutes"], 35)
+
+            broadcast.reset_mock()
+            for changes in (
+                {"due_date": "2026-02-30"},
+                {"due_date": "2026-12-15T12:30:00Z", "start_time": "11:30"},
+                {"end_time": "00:05", "estimated_minutes": 15},
+            ):
+                self.assertEqual((await request(headers, "PUT", "/tasks/schedule", changes))[0], 422)
+            broadcast.assert_not_awaited()
+            self.assertEqual(await request(headers), (200, [saved]))
+
 
 if __name__ == "__main__":
     unittest.main()

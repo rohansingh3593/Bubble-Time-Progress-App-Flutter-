@@ -51,6 +51,11 @@ app.add_middleware(
 )
 
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+DATE_PATTERN = re.compile(
+    r"^\d{4}-\d{2}-\d{2}(?:[T ](?:[01]\d|2[0-3]):[0-5]\d"
+    r"(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$"
+)
+SCHEDULE_FIELDS = {"due_date", "start_time", "end_time", "estimated_minutes"}
 
 
 @app.on_event("startup")
@@ -121,13 +126,12 @@ def validate_schedule(task_data: dict) -> None:
                 detail=f"{field_name} must use HH:MM 24-hour format.",
             )
     if "due_date" in task_data:
-        due_date = task_data["due_date"]
-        try:
-            if not isinstance(due_date, str):
-                raise ValueError
-            datetime.fromisoformat(due_date)
-        except ValueError:
-            raise HTTPException(status_code=422, detail="Invalid task due date.") from None
+        if parse_task_date(task_data["due_date"]) is None:
+            raise HTTPException(status_code=422, detail="Invalid task due date.")
+    if "estimated_minutes" in task_data:
+        duration = task_data["estimated_minutes"]
+        if type(duration) is not int or duration < 0:
+            raise HTTPException(status_code=422, detail="Invalid task duration.")
     if "title" in task_data and not (task_data["title"] or "").strip():
         raise HTTPException(status_code=422, detail="A task title is required.")
     if "entity_id" in task_data:
@@ -147,6 +151,80 @@ def validate_schedule(task_data: dict) -> None:
             raise HTTPException(status_code=422, detail="Invalid task steps.")
 
 
+def parse_task_date(value: object) -> datetime | None:
+    if not isinstance(value, str) or not DATE_PATTERN.fullmatch(value):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def minutes_between(start: str, end: str) -> int:
+    start_hour, start_minute = map(int, start.split(":"))
+    end_hour, end_minute = map(int, end.split(":"))
+    return (60 * (end_hour - start_hour) + end_minute - start_minute) % 1440
+
+
+def schedule_end(due: datetime, duration: int) -> str | None:
+    if duration == 0:
+        return None
+    end = (due.hour * 60 + due.minute + duration) % 1440
+    return f"{end // 60:02}:{end % 60:02}"
+
+
+def normalize_schedule(changes: dict, current: dict | None) -> dict:
+    """Use due_date as the canonical timestamp and preserve its wall-clock offset."""
+    current = current or {}
+    raw = changes.get("due_date", current.get("due_date"))
+    due = parse_task_date(raw)
+    if due is None:
+        # Older API records can have times without a verified calendar day.
+        return changes
+
+    old_due = parse_task_date(current.get("due_date"))
+    start = changes.get("start_time")
+    supplied_timestamp = "due_date" in changes and len(raw) > 10
+    if supplied_timestamp and start is not None and start != due.strftime("%H:%M"):
+        raise HTTPException(status_code=422, detail="Start time conflicts with task due date.")
+    if not supplied_timestamp:
+        if start is None and len(raw) == 10:
+            previous = current.get("start_time")
+            if isinstance(previous, str) and TIME_PATTERN.fullmatch(previous):
+                start = previous
+            elif old_due is not None:
+                start = old_due.strftime("%H:%M")
+        if start is not None:
+            hour, minute = map(int, start.split(":"))
+            due = due.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if len(raw) == 10 and old_due is not None:
+            due = due.replace(tzinfo=old_due.tzinfo)
+
+    normalized = {**changes, "due_date": due.isoformat(), "start_time": due.strftime("%H:%M")}
+    if "end_time" in changes:
+        end = changes["end_time"]
+        if "estimated_minutes" in changes:
+            if end != schedule_end(due, changes["estimated_minutes"]):
+                raise HTTPException(status_code=422, detail="End time conflicts with task duration.")
+        elif end is not None:
+            normalized["estimated_minutes"] = minutes_between(normalized["start_time"], end)
+        elif "estimated_minutes" in current:
+            normalized["estimated_minutes"] = 0
+    else:
+        old_start = old_due.strftime("%H:%M") if old_due else current.get("start_time")
+        start_changed = old_start != normalized["start_time"]
+        if start_changed or "estimated_minutes" in changes:
+            duration = changes.get("estimated_minutes", current.get("estimated_minutes"))
+            if duration is None:
+                old_end = current.get("end_time")
+                if (isinstance(old_start, str) and TIME_PATTERN.fullmatch(old_start)
+                        and isinstance(old_end, str) and TIME_PATTERN.fullmatch(old_end)):
+                    duration = minutes_between(old_start, old_end)
+            if type(duration) is int and duration >= 0:
+                normalized["end_time"] = schedule_end(due, duration)
+    return normalized
+
+
 def task_identity_filter(user_id: str, task_id: str, entity_id: str | None) -> dict:
     query = {"user_id": user_id, "task_id": task_id}
     if entity_id is not None:
@@ -161,7 +239,7 @@ def task_identity_conflict() -> HTTPException:
 def task_event_name(task_data: dict, default: str) -> str:
     if task_data.get("done") is True or str(task_data.get("status", "")).lower() == "completed":
         return "task_completed"
-    if "start_time" in task_data or "end_time" in task_data:
+    if not SCHEDULE_FIELDS.isdisjoint(task_data):
         return "schedule_changed"
     return default
 
@@ -182,10 +260,12 @@ async def sync_session(user_id: SyncOwner):
 
 
 @app.get("/tasks")
-async def get_tasks(user_id: SyncOwner):
+async def get_tasks(user_id: SyncOwner, snapshot: bool = False):
     tasks = []
     async for task in tasks_collection.find({"user_id": user_id}):
         tasks.append(public_task(task))
+    if snapshot:
+        return {"user_id": user_id, "complete": True, "tasks": tasks}
     return tasks
 
 
@@ -203,14 +283,25 @@ async def create_task(
 
     task_id = task_data["task_id"]
     query = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
-    try:
-        result = await tasks_collection.update_one(query, {"$set": task_data}, upsert=True)
-    except DuplicateKeyError:
-        # A simultaneous insert may have claimed this same entity. Apply the
-        # update only if the identity still matches.
-        result = await tasks_collection.update_one(query, {"$set": task_data})
-        if result.matched_count == 0:
-            raise task_identity_conflict() from None
+    schedule_changed = not SCHEDULE_FIELDS.isdisjoint(task_data)
+    for _ in range(3):
+        current = await tasks_collection.find_one(query) if schedule_changed else None
+        changes = normalize_schedule(task_data, current) if schedule_changed else task_data
+        write_query = {**query, "updated_at": current.get("updated_at") if current else None}
+        if not schedule_changed:
+            write_query = query
+        try:
+            result = await tasks_collection.update_one(
+                write_query, {"$set": changes}, upsert=current is None
+            )
+        except DuplicateKeyError:
+            if await tasks_collection.find_one(query) is None:
+                raise task_identity_conflict() from None
+            continue
+        if result.matched_count or result.upserted_id is not None:
+            break
+    else:
+        raise HTTPException(status_code=409, detail="The task changed during the update. Retry.")
 
     persisted = await tasks_collection.find_one(query)
     if persisted is None:
@@ -238,11 +329,26 @@ async def update_task(
     task_data["updated_at"] = utc_now_iso()
 
     query = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
-    persisted = await tasks_collection.find_one_and_update(
-        query,
-        {"$set": task_data},
-        return_document=ReturnDocument.AFTER,
-    )
+    if SCHEDULE_FIELDS.isdisjoint(task_data):
+        persisted = await tasks_collection.find_one_and_update(
+            query, {"$set": task_data}, return_document=ReturnDocument.AFTER
+        )
+    else:
+        persisted = None
+        for _ in range(3):
+            current = await tasks_collection.find_one(query)
+            if current is None:
+                break
+            changes = normalize_schedule(task_data, current)
+            # The existing calendar day or duration could change concurrently.
+            persisted = await tasks_collection.find_one_and_update(
+                {**query, "updated_at": current.get("updated_at")},
+                {"$set": changes}, return_document=ReturnDocument.AFTER,
+            )
+            if persisted is not None:
+                break
+        else:
+            raise HTTPException(status_code=409, detail="The task changed during the update. Retry.")
     if persisted is None:
         if "entity_id" in task_data and await tasks_collection.find_one(
             {"user_id": user_id, "task_id": task_id}, {"_id": 1}

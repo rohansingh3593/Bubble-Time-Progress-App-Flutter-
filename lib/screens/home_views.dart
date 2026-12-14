@@ -1127,22 +1127,29 @@ class SettingsView extends StatelessWidget {
                                   'Synchronizing…',
                                 CloudSyncState.connected =>
                                   'Connected and synchronized',
+                                CloudSyncState.connectedWithIssues =>
+                                  'Connected. Some remote records or pending changes need review.',
                                 CloudSyncState.failed => service
                                         .cloudSyncError ??
                                     'Synchronization failed. Retry available.',
                               };
                               final retry = state == CloudSyncState.failed;
+                              final review =
+                                  state == CloudSyncState.connectedWithIssues;
                               final canConnect =
                                   retry || state == CloudSyncState.disconnected;
                               return ListTile(
                                 contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                    retry ? 'Retry cloud sync' : 'Cloud sync'),
+                                title: Text(retry || review
+                                    ? 'Retry cloud sync'
+                                    : 'Cloud sync'),
                                 subtitle: Text(status),
                                 trailing: const Icon(Icons.cloud_outlined),
-                                onTap: canConnect
-                                    ? () => _connectSync(context)
-                                    : null,
+                                onTap: review
+                                    ? service.pullCloudTasks
+                                    : canConnect
+                                        ? () => _connectSync(context)
+                                        : null,
                               );
                             },
                           ),

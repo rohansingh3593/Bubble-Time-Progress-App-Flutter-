@@ -269,6 +269,10 @@ powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId <
 
 When enabled, task add/edit/complete/delete changes save to Hive first, then sync to FastAPI/MongoDB. Other clients pull `/tasks` and refresh when FastAPI broadcasts task WebSocket events.
 
+Current clients request `/tasks?snapshot=true` to reconcile deletions. They remove a previously synchronized task only after receiving a complete snapshot for the authenticated owner with every record validated. Pending local edits stay on the device and appear as unresolved if their server task was deleted. Older servers can still supply updates through the original list response.
+
+Sparse legacy records preserve fields omitted from the response. An explicit empty string clears notes, an empty list clears steps, and null clears nullable fields. A legacy time-only record can reuse a date from an existing task with the same verified identity. Unresolved records stay on the server and appear in the sync status, while valid records still download. For scheduled records, `due_date` carries the calendar date, time and any supplied UTC offset. The app displays that instant in its local time zone. Offset-free legacy timestamps keep their local wall-clock time.
+
 ### Build an Android update
 
 Use the APK that is already distributed as the signing and version reference.

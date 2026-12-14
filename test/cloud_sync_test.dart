@@ -216,6 +216,293 @@ void main() {
     expect(_saved(first).single.done, isFalse);
   });
 
+  test(
+      'R02 keeps absent metadata and applies explicit empty, null and false values',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = Task(
+      id: 'local-mapped',
+      legacyCloudId: 'legacy-key',
+      task: 'Mapped task',
+      description: 'My notes',
+      category: 'Work',
+      priority: 'High',
+      delegatedTo: 'Test delegate',
+      estimatedMinutes: 35,
+      repeatTask: true,
+      repeatFrequency: 'Weekly',
+      dueDate: _day,
+      steps: [TaskStep(id: 'kept-step', name: 'Keep', minutes: 7)],
+    );
+    await first.addTask(_day, task);
+    cloud.rows['legacy-key'] = {
+      'task_id': 'legacy-key',
+      'title': 'Mapped task',
+      'due_date': _day.toIso8601String(),
+      'done': true,
+    };
+    await first.connectCloudSync(_token);
+    var saved = _saved(first).single;
+    expect(saved.id, 'local-mapped');
+    expect(saved.description, 'My notes');
+    expect(saved.category, 'Work');
+    expect(saved.priority, 'High');
+    expect(saved.estimatedMinutes, 35);
+    expect(saved.repeatFrequency, 'Weekly');
+    expect(saved.steps!.single.id, 'kept-step');
+    expect(saved.done, isTrue);
+
+    cloud.rows['legacy-key']!.addAll({
+      'description': '',
+      'category': 'Personal',
+      'priority': 'Medium',
+      'estimated_minutes': 0,
+      'done': false,
+      'delegated_to': null,
+      'steps': <Object>[],
+    });
+    await first.pullCloudTasks();
+    await first.pullCloudTasks();
+    saved = _saved(first).single;
+    expect(saved.description, isEmpty);
+    expect(saved.category, 'Personal');
+    expect(saved.priority, 'Medium');
+    expect(saved.estimatedMinutes, 0);
+    expect(saved.done, isFalse);
+    expect(saved.delegatedTo, isNull);
+    expect(saved.steps, isEmpty);
+    expect(saved.repeatFrequency, 'Weekly');
+  });
+
+  test(
+      'R05 applies valid records alongside unresolved records and retries corrected rows',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final matched = Task(
+        id: 'known-local',
+        legacyCloudId: 'legacy-date',
+        task: 'Known day',
+        description: 'Keep local',
+        dueDate: _day);
+    await first.addTask(_day, matched);
+    cloud.rows['legacy-date'] = {
+      'task_id': 'legacy-date',
+      'title': 'Known day',
+      'start_time': '14:30',
+    };
+    cloud.rows['bad-date'] = {
+      'task_id': 'bad-date',
+      'title': 'Missing day',
+      'start_time': '09:00',
+    };
+    final valid = Task(id: 'valid-row', task: 'Valid row', dueDate: _day);
+    cloud.rows[valid.id] = ApiClient.taskToPayload(valid);
+    await first.connectCloudSync(_token);
+    expect(first.cloudSyncState.value, CloudSyncState.connectedWithIssues);
+    expect(first.cloudSyncIssueCount, 1);
+    expect(_saved(first).map((task) => task.id).toSet(),
+        {'known-local', 'valid-row'});
+    final recovered =
+        _saved(first).singleWhere((task) => task.id == 'known-local');
+    expect(
+        recovered.dueDate, DateTime(_day.year, _day.month, _day.day, 14, 30));
+    expect(recovered.description, 'Keep local');
+    expect(cloud.rows['bad-date'], isNotNull);
+
+    cloud.rows['bad-date']!['due_date'] = _day.toIso8601String();
+    await first.pullCloudTasks();
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(_saved(first).map((task) => task.id).toSet(),
+        {'known-local', 'valid-row', 'bad-date'});
+  });
+
+  test(
+      'R03 reconciles a remote delete after outage and restart only on a complete owner snapshot',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task =
+        Task(id: 'remote-deletion', task: 'Delete remotely', dueDate: _day);
+    cloud.rows[task.id] = ApiClient.taskToPayload(task);
+    final local =
+        Task(id: 'never-uploaded', task: 'Keep local only', dueDate: _day);
+    await second.addTask(_day, local);
+    await first.connectCloudSync(_token);
+    await second.connectCloudSync(_token);
+    final api = ApiClient(baseUrl: cloud.api, accessToken: _token);
+    addTearDown(api.close);
+
+    cloud.unavailable = true;
+    // A separate authorized client deletes while this client's reads fail.
+    await api.deleteTask(task);
+    cloud.notify('task_deleted', {'task_id': task.id});
+    cloud.notify('task_deleted', {'task_id': task.id});
+    await _until(() => second.cloudSyncState.value == CloudSyncState.failed);
+    await second.disconnectCloudSync();
+    await Hive.box<List>('client_b').close();
+    await second.init();
+
+    cloud.unavailable = false;
+    cloud.completeSnapshot = false;
+    await second.connectCloudSync(_token);
+    expect(_saved(second).map((task) => task.id).toSet(), {local.id, task.id});
+    cloud.completeSnapshot = true;
+    cloud.snapshotStatus = 206;
+    await second.pullCloudTasks();
+    expect(_saved(second).map((task) => task.id).toSet(), {local.id, task.id});
+    cloud.snapshotStatus = 200;
+    cloud.snapshotOwner = 'another-owner';
+    await second.pullCloudTasks();
+    expect(second.cloudSyncState.value, CloudSyncState.failed);
+    expect(_saved(second).map((task) => task.id).toSet(), {local.id, task.id});
+    cloud.snapshotOwner = 'fixture-owner';
+    // An undated record makes the snapshot unsafe for deletion inference.
+    cloud.rows['malformed'] = {'task_id': 'malformed', 'title': 'Unknown date'};
+    cloud.rows['known-good'] = ApiClient.taskToPayload(
+        Task(id: 'known-good', task: 'Valid row', dueDate: _day));
+    await second.connectCloudSync(_token);
+    expect(second.cloudSyncState.value, CloudSyncState.connectedWithIssues);
+    expect(_saved(second).map((task) => task.id), contains(task.id));
+    cloud.rows.remove('malformed');
+    await second.pullCloudTasks();
+    expect(_saved(second).map((task) => task.id).toSet(),
+        {local.id, 'known-good'});
+
+    cloud.rows[task.id] = ApiClient.taskToPayload(task);
+    cloud.notify('task_deleted', {'task_id': task.id});
+    await second.pullCloudTasks();
+    expect(_saved(second).where((entry) => entry.id == task.id), hasLength(1));
+  });
+
+  test(
+      'R03 retains a pending local edit without resurrecting a remotely deleted task',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task =
+        Task(id: 'stale-edit', task: 'Previously synced', dueDate: _day);
+    cloud.rows[task.id] = ApiClient.taskToPayload(task);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final original = _saved(first).single;
+    await first.saveTaskChanges(
+        original, original.copyWith(description: 'Keep my edit'));
+    cloud.deleteBeforePut.add(task.id);
+    // Delete after GET gives an out-of-order update race. The conditional
+    // PUT returns 404, and another reconnect must not try POST.
+    await first.connectCloudSync(_token);
+    expect(cloud.rows.containsKey(task.id), isFalse);
+    expect(first.cloudSyncState.value, CloudSyncState.connectedWithIssues);
+    expect(_saved(first).single.description, 'Keep my edit');
+    await first.disconnectCloudSync();
+    await Hive.box<List>('client_a').close();
+    await first.init();
+    await first.connectCloudSync(_token);
+    expect(cloud.rows.containsKey(task.id), isFalse);
+    expect(_saved(first).single.description, 'Keep my edit');
+    expect(first.cloudSyncState.value, CloudSyncState.connectedWithIssues);
+  });
+
+  test(
+      'R04 persists every recurring occurrence and retries only the failed upload',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final one = Task(
+        id: 'series-a',
+        task: 'Old series',
+        dueDate: _day,
+        repeatTask: true,
+        repeatFrequency: 'Daily',
+        done: true,
+        status: 'Completed');
+    final two = one.copyWith(
+        id: 'series-b',
+        dueDate: _day.add(const Duration(days: 1)),
+        done: false,
+        status: 'Not Started');
+    for (final task in [one, two]) {
+      cloud.rows[task.id] = ApiClient.taskToPayload(task);
+    }
+    await first.connectCloudSync(_token);
+    await second.connectCloudSync(_token);
+    final original = _saved(first).singleWhere((task) => task.id == one.id);
+    cloud.unavailableWrites.add(two.id);
+    await first.saveTaskChanges(
+        original, original.copyWith(task: 'Renamed series'));
+    await first.pullCloudTasks();
+    expect(first.cloudSyncState.value, CloudSyncState.failed);
+    expect(cloud.rows[one.id]!['title'], 'Renamed series');
+    expect(cloud.rows[two.id]!['title'], 'Old series');
+    expect(_saved(first).singleWhere((task) => task.id == two.id).task,
+        'Renamed series');
+
+    await Hive.box<List>('client_a').close();
+    await first.init();
+    cloud.unavailableWrites.clear();
+    await first.connectCloudSync(_token);
+    await second.pullCloudTasks();
+    for (final id in [one.id, two.id]) {
+      final received = _saved(second).singleWhere((task) => task.id == id);
+      expect(received.task, 'Renamed series');
+      expect(received.done, id == one.id);
+    }
+    expect(cloud.successfulWrites.where((id) => id == one.id), hasLength(1));
+    expect(cloud.successfulWrites.where((id) => id == two.id), hasLength(1));
+    await second.setTaskOccurrenceCompleted(
+        _saved(second).singleWhere((task) => task.id == two.id),
+        two.dueDate,
+        true);
+    await second.pullCloudTasks();
+    await first.pullCloudTasks();
+    expect(_saved(first).singleWhere((task) => task.id == one.id).dueDate,
+        one.dueDate);
+    expect(_saved(first).singleWhere((task) => task.id == two.id).done, isTrue);
+  });
+
+  test(
+      'R06 receives the canonical schedule date and time through retries and restart',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = Task(
+        id: 'schedule',
+        task: 'Scheduled',
+        description: 'Retain',
+        dueDate: _day,
+        estimatedMinutes: 30);
+    cloud.rows[task.id] = ApiClient.taskToPayload(task);
+    await second.connectCloudSync(_token);
+    final api = ApiClient(baseUrl: cloud.api, accessToken: _token);
+    addTearDown(api.close);
+    final updated = await api.updateTaskTime(
+        taskId: task.id,
+        title: task.task,
+        startTime: '14:30',
+        endTime: '15:00');
+    expect((updated['task'] as Map)['due_date'],
+        DateTime(_day.year, _day.month, _day.day, 14, 30).toIso8601String());
+    await second.pullCloudTasks();
+    expect(_saved(second).single.dueDate.hour, 14);
+    expect(_saved(second).single.dueDate.minute, 30);
+    cloud.rows[task.id]!['due_date'] = '2026-12-11T00:15:00+05:30';
+    cloud.notify('schedule_changed', {'task_id': task.id});
+    await second.pullCloudTasks();
+    await second.disconnectCloudSync();
+    await Hive.box<List>('client_b').close();
+    await second.init();
+    final saved = _saved(second).single;
+    final instant = DateTime.parse('2026-12-10T18:45:00Z');
+    expect(saved.dueDate, instant.toLocal());
+    expect(
+        DateTime.parse(ApiClient.taskToPayload(saved)['due_date'] as String)
+            .isAtSameMomentAs(instant),
+        isTrue);
+    expect(saved.description, 'Retain');
+  });
+
   test('an unacknowledged WebSocket times out and can be retried', () async {
     await initialize();
     addTearDown(cleanUp);
@@ -294,6 +581,12 @@ class _ControlledCloud {
   final sockets = <WebSocket>{};
   final rows = <String, Map<String, dynamic>>{};
   bool unavailable = false;
+  bool completeSnapshot = true;
+  int snapshotStatus = 200;
+  String snapshotOwner = 'fixture-owner';
+  final unavailableWrites = <String>{};
+  final deleteBeforePut = <String>{};
+  final successfulWrites = <String>[];
   bool withholdAuthentication = false;
   int getRequests = 0;
   int maxSockets = 0;
@@ -342,26 +635,57 @@ class _ControlledCloud {
       response.statusCode = 401;
     } else if (request.uri.path == '/sync/session') {
       data = {'user_id': 'fixture-owner'};
+    } else if (request.method == 'DELETE') {
+      final id = request.uri.pathSegments.last;
+      if (rows.remove(id) == null) response.statusCode = 404;
+      notify('task_deleted', {'task_id': id});
+      data = {'task_id': id};
     } else if (unavailable) {
       if (request.method == 'GET') getRequests++;
       response.statusCode = 503;
       data = {'detail': 'Fixture outage'};
     } else if (request.method == 'GET') {
       getRequests++;
-      data = rows.values.toList();
+      response.statusCode = snapshotStatus;
+      data = request.uri.queryParameters['snapshot'] == 'true'
+          ? {
+              'user_id': snapshotOwner,
+              'complete': completeSnapshot,
+              'tasks': rows.values.toList()
+            }
+          : rows.values.toList();
     } else {
       final body = (jsonDecode(await utf8.decoder.bind(request).join()) as Map)
           .cast<String, dynamic>();
       final id = request.method == 'POST'
           ? body['task_id'] as String
           : request.uri.pathSegments.last;
+      if (request.method == 'PUT' && deleteBeforePut.remove(id)) {
+        rows.remove(id);
+        notify('task_deleted', {'task_id': id});
+      }
       final existing = rows[id];
-      if (existing?['entity_id'] != null &&
+      if (unavailableWrites.contains(id)) {
+        response.statusCode = 503;
+      } else if (request.method == 'PUT' && existing == null) {
+        response.statusCode = 404;
+      } else if (existing?['entity_id'] != null &&
           body['entity_id'] != null &&
           existing!['entity_id'] != body['entity_id']) {
         response.statusCode = 409;
       } else {
-        rows[id] = {...?existing, ...body};
+        final merged = {...?existing, ...body};
+        // Model the canonical schedule patch supplied by the real API.
+        if (body['due_date'] == null &&
+            body['start_time'] is String &&
+            existing?['due_date'] is String) {
+          final day = (existing!['due_date'] as String).split('T').first;
+          merged['due_date'] =
+              DateTime.parse("$day" "T${body['start_time']}:00")
+                  .toIso8601String();
+        }
+        rows[id] = merged;
+        successfulWrites.add(id);
         // Older servers can send only changed fields. The client refreshes
         // canonical data through GET instead of decoding this patch as a Task.
         notify(request.method == 'PUT' ? 'task_completed' : 'task_updated',
