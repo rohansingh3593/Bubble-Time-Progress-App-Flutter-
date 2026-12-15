@@ -173,8 +173,8 @@ try {
             $manifestPath = Join-Path $variantOutput 'manifest.json'
             if ($Resume -and (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
                 $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-                if (-not $manifest.captures) {
-                    throw "No completed captures in $manifestPath. Select a new output directory to retry."
+                if (-not $manifest.captures -or @($manifest.issues | Where-Object { $_ -and $_.severity -ne 'warning' }).Count -gt 0) {
+                    throw "Incomplete capture in $manifestPath. Select a new output directory to retry."
                 }
                 Write-Host "Skipping completed capture: $capturePalette / $captureVariant"
                 continue
@@ -193,8 +193,8 @@ try {
                 throw "Capture failed for palette $capturePalette / $captureVariant. Partial output: $OutputDirectory"
             }
             $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-            if (-not $manifest.captures) {
-                throw "No screens were captured for $capturePalette / $captureVariant. Check -Screen and $manifestPath."
+            if (-not $manifest.captures -or @($manifest.issues | Where-Object { $_ -and $_.severity -ne 'warning' }).Count -gt 0) {
+                throw "Incomplete capture for $capturePalette / $captureVariant. Check -Screen and $manifestPath."
             }
         }
     }

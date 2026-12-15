@@ -32,7 +32,7 @@ Phone reference gallery: [light and dark navigation screenshots](../screenshots/
 Regenerate with:
 
 ```powershell
-.\capture_screenshots.ps1 -Theme both -Screen 00-app-shell
+.\script\capture_screenshots.ps1 -Theme both -Screen 00-app-shell
 ```
 
 A perfect usability score is not established by these checks. Android/iOS back gestures, screen-reader traversal, and feature-finding with users remain device/usability review items. This pass does not re-rate unrelated visual, persistence or reward behavior.

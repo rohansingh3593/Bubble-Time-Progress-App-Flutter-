@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import unittest
@@ -99,6 +100,43 @@ async def request(headers, method="GET", path="/tasks", body=None, query=b""):
 
 
 class SyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_task_metadata_and_revision_are_checked(self):
+        collection = TaskCollection()
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        task = {"task_id": "revision", "title": "Original", "category": "Work"}
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+        ):
+            self.assertEqual((await request(headers, "POST", body={**task, "category": 42}))[0], 422)
+            status, created = await request(headers, "POST", body=task)
+            self.assertEqual(status, 200)
+            from urllib.parse import urlencode
+            query = urlencode({"expected_updated_at": created["task"]["updated_at"]}).encode()
+            self.assertEqual((await request(headers, "PUT", "/tasks/revision", {"title": "New"}, query))[0], 200)
+            self.assertEqual((await request(headers, "PUT", "/tasks/revision", {"title": "Stale"}, query))[0], 409)
+            self.assertEqual((await collection.find_one({"task_id": "revision"}))["title"], "New")
+
+    async def test_disconnect_during_broadcast_keeps_next_peer(self):
+        manager = main.WebSocketManager()
+        first_send = asyncio.Event()
+        proceed = asyncio.Event()
+
+        async def send(_message):
+            first_send.set()
+            await proceed.wait()
+
+        first = SimpleNamespace(send_text=AsyncMock(side_effect=send))
+        second = SimpleNamespace(send_text=AsyncMock())
+        manager.connect("alice", first)
+        manager.connect("alice", second)
+        broadcast = asyncio.create_task(manager.broadcast("alice", {"event": "task_updated"}))
+        await asyncio.wait_for(first_send.wait(), 2)
+        manager.disconnect("alice", first)
+        proceed.set()
+        await asyncio.wait_for(broadcast, 2)
+        second.send_text.assert_awaited_once()
+
     async def test_owner_backfill_is_idempotent_and_preserves_existing_owners(self):
         collection = TaskCollection()
         with (

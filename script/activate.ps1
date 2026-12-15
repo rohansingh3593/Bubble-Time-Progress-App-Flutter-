@@ -346,7 +346,10 @@ try {
     flutter test --no-pub
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    flutter run -d windows
+    # flutter run -d windows
+    # if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    flutter run -d chrome
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     try {

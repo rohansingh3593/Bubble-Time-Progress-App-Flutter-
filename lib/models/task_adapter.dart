@@ -35,13 +35,15 @@ class TaskAdapter extends TypeAdapter<Task> {
         return TaskStep.fromMap((step as Map).cast<String, dynamic>());
       }).toList(),
       legacyCloudId: fields[18] as String?,
+      recurringSeriesId: fields[19] as String?,
+      preserveLegacySeries: true,
     );
   }
 
   @override
   void write(BinaryWriter writer, Task obj) {
     writer
-      ..writeByte(19)
+      ..writeByte(20)
       ..writeByte(0)
       ..write(obj.task)
       ..writeByte(1)
@@ -79,7 +81,9 @@ class TaskAdapter extends TypeAdapter<Task> {
       ..writeByte(17)
       ..write(obj.steps?.map((step) => step.toMap()).toList())
       ..writeByte(18)
-      ..write(obj.legacyCloudId);
+      ..write(obj.legacyCloudId)
+      ..writeByte(19)
+      ..write(obj.recurringSeriesId);
   }
 
   @override

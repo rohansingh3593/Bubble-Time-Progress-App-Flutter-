@@ -34,19 +34,6 @@ class ApiClient {
     return owner;
   }
 
-  Future<List<Map<String, dynamic>>> fetchTasks() async {
-    final response = await _httpClient.get(
-      Uri.parse('$baseUrl/tasks'),
-      headers: _headers,
-    );
-    _ensureSuccess(response);
-    final decoded = jsonDecode(response.body) as List<dynamic>;
-    return decoded
-        .cast<Map>()
-        .map((item) => item.cast<String, dynamic>())
-        .toList();
-  }
-
   /// Legacy servers return a plain list. Only an explicitly complete,
   /// owner-verified response can be used to reconcile missing cloud tasks.
   Future<({List<dynamic> records, bool authoritative})> fetchTaskSnapshot(
@@ -84,19 +71,16 @@ class ApiClient {
     return (jsonDecode(response.body) as Map).cast<String, dynamic>();
   }
 
-  Future<Map<String, dynamic>> updateTask(Task task) async {
-    final taskId = taskCloudId(task);
+  Future<Map<String, dynamic>> updateTask(
+    Task task,
+    Map<String, dynamic> changes, {
+    required String? expectedUpdatedAt,
+  }) async {
     final response = await _httpClient.put(
-      _taskUri(taskId),
+      _taskUri(taskCloudId(task)).replace(
+          queryParameters: {'expected_updated_at': expectedUpdatedAt ?? ''}),
       headers: _headers,
-      body: jsonEncode(taskToPayload(task)
-        ..remove('task_id')
-        ..addAll({
-          'delegated_to': task.delegatedTo,
-          'repeat_frequency': task.repeatFrequency,
-          'hour_slot': task.hourSlot,
-          if (task.estimatedMinutes == 0) 'end_time': null,
-        })),
+      body: jsonEncode({...changes, 'entity_id': task.id}),
     );
     _ensureSuccess(response);
     return (jsonDecode(response.body) as Map).cast<String, dynamic>();
@@ -182,6 +166,7 @@ class ApiClient {
       'delegated_to': task.delegatedTo,
       'repeat_task': task.repeatTask,
       'repeat_frequency': task.repeatFrequency,
+      'recurring_series_id': task.recurringSeriesId,
       'urgent': task.urgent,
       'important': task.important,
       'estimated_minutes': task.estimatedMinutes,
@@ -194,6 +179,19 @@ class ApiClient {
       if (endTime != null) 'end_time': endTime,
     }..removeWhere((_, value) => value == null);
   }
+
+  static Map<String, dynamic> taskUpdateFields(Task task) =>
+      taskToPayload(task)
+        ..remove('task_id')
+        ..remove('entity_id')
+        ..remove('legacy_cloud_id')
+        ..addAll({
+          'delegated_to': task.delegatedTo,
+          'repeat_frequency': task.repeatFrequency,
+          'recurring_series_id': task.recurringSeriesId,
+          'hour_slot': task.hourSlot,
+          if (task.estimatedMinutes == 0) 'end_time': null,
+        });
 
   static String requiredTaskId(Map<String, dynamic> payload) {
     final id = payload['task_id'];
@@ -255,6 +253,8 @@ class ApiClient {
       delegatedTo: field('delegated_to', existing?.delegatedTo),
       repeatTask: field('repeat_task', existing?.repeatTask ?? false),
       repeatFrequency: field('repeat_frequency', existing?.repeatFrequency),
+      recurringSeriesId: field('recurring_series_id', existing?.recurringSeriesId),
+      preserveLegacySeries: true,
       urgent: field('urgent', existing?.urgent ?? false),
       important: field('important', existing?.important ?? false),
       estimatedMinutes: duration,

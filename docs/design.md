@@ -291,7 +291,7 @@ test/task_foundation_test.dart and test/task_form_test.dart.
 | test/task_flow_test.dart, test/period_views_test.dart | New | User behavior, date selection, errors and layouts | F1/F2/F5 |
 | test/fixtures/task_v1.bin | New test fixture | Synthetic pre-ID Hive record, no user data | F3 |
 | test/widget_test.dart | Existing | Retain shell test; test startup/retry as needed | F5 |
-| run.ps1 | Existing | Make test failures fail validation; preserve explicit skip behavior | F5; deliberate failing-test exit-code check |
+| script/run.ps1 | Existing | Make test failures fail validation; preserve explicit skip behavior | F5; deliberate failing-test exit-code check |
 | README.md, QUICK_START.md | Existing | Correct setup/platform/sync claims and backup/rollback instructions | F5; review against observed runs |
 | .gitignore | Existing | Ignore local envs/test1/.env while allowing a future .env.example | F5; verify secrets/venvs not staged |
 | lib/services/api_client.dart, lib/services/sync_service.dart | Existing | S1 stable-ID codec, canonical responses, timeout/reconnect/dispose | S1; proposed test/api_client_test.dart, test/sync_service_test.dart |

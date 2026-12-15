@@ -393,8 +393,11 @@ Future<Task?> showTaskFormDialog(
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
                             title: const Text('Repeat task'),
+                            subtitle: initialTask?.repeatTask == true
+                                ? const Text('Use Enable in Streak to pause this routine.')
+                                : null,
                             value: repeatTask,
-                            onChanged: (value) {
+                             onChanged: initialTask?.repeatTask == true ? null : (value) {
                               setDialogState(() {
                                 repeatTask = value;
                                 if (!repeatTask) repeatFrequency = 'Daily';
@@ -1279,6 +1282,8 @@ Future<Task?> showTaskFormDialog(
                             final result = Task(
                               id: taskId,
                               legacyCloudId: initialTask?.legacyCloudId,
+                              recurringSeriesId: initialTask?.recurringSeriesId,
+                              preserveLegacySeries: initialTask?.repeatTask == true,
                               steps: _ProjectPhaseDraft.toSteps(projectPhases),
                               task: name,
                               description: mergedDescription,

@@ -7,13 +7,13 @@ Generate reference images from the production Flutter widgets without editing ap
 From the repository root in PowerShell:
 
 ~~~powershell
-.\capture_screenshots.ps1
+.\script\capture_screenshots.ps1
 ~~~
 
 If script execution is restricted for this invocation:
 
 ~~~powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\capture_screenshots.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\script\capture_screenshots.ps1
 ~~~
 
 By default this captures all **12 color palettes** in both light and dark modes at **390 × 844 logical pixels**, writing **780 × 1688 PNGs** for each. Each run gets a new folder:
@@ -46,35 +46,35 @@ Options:
 
 ~~~powershell
 # Capture one palette by its display name or storage ID
-.\capture_screenshots.ps1 'Forest Glow'
-.\capture_screenshots.ps1 forestGlow
+.\script\capture_screenshots.ps1 'Forest Glow'
+.\script\capture_screenshots.ps1 forestGlow
 
 # The named form is also available explicitly
-.\capture_screenshots.ps1 -ThemeName 'Royal Focus'
+.\script\capture_screenshots.ps1 -ThemeName 'Royal Focus'
 
 # One theme
-.\capture_screenshots.ps1 -Theme light
+.\script\capture_screenshots.ps1 -Theme light
 
 # One palette in both light and dark modes
-.\capture_screenshots.ps1 -Palette forestGlow
+.\script\capture_screenshots.ps1 -Palette forestGlow
 
 # All screens in a chosen palette
-.\capture_screenshots.ps1 -Palette roseBlush
+.\script\capture_screenshots.ps1 -Palette roseBlush
 
 # Selected screens across every palette in light mode
-.\capture_screenshots.ps1 -Palette all -Theme light -Screen 17-today,06-tasks
+.\script\capture_screenshots.ps1 -Palette all -Theme light -Screen 17-today,06-tasks
 
 # Continue an interrupted all-palette run without recapturing completed variants
-.\capture_screenshots.ps1 -Palette all -Resume -OutputDirectory screenshots\phone\palette-matrix
+.\script\capture_screenshots.ps1 -Palette all -Resume -OutputDirectory screenshots\phone\palette-matrix
 
 # A single screen, including its associated representative forms
-.\capture_screenshots.ps1 -Theme light -Screen 06-tasks
+.\script\capture_screenshots.ps1 -Theme light -Screen 06-tasks
 
 # A chosen NEW destination; existing folders are rejected to protect prior runs
-.\capture_screenshots.ps1 -OutputDirectory screenshots\phone\my-review
+.\script\capture_screenshots.ps1 -OutputDirectory screenshots\phone\my-review
 
 # Classify/register existing generated or imported screenshots without recapturing
-.\capture_screenshots.ps1 -InventoryOnly -OutputDirectory screenshots\phone\my-review
+.\script\capture_screenshots.ps1 -InventoryOnly -OutputDirectory screenshots\phone\my-review
 ~~~
 
 The positional theme name selects a palette and captures it in both light and
@@ -141,7 +141,7 @@ flutter run -d DEVICE_ID
 
 ## Implementation
 
-- capture_screenshots.ps1: repeatable entry point, fresh output folders, explicit theme/screen options.
+- script/capture_screenshots.ps1: repeatable entry point, fresh output folders, explicit theme/screen options.
 - tool/capture_screenshots_test.dart: isolated fixtures and PNG capture through RenderRepaintBoundary.toImage.
 - tool/build_screenshot_gallery.py: standard-library-only local gallery/report builder.
 

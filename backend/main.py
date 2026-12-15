@@ -274,7 +274,7 @@ async def create_task(
     task: TaskPayload,
     user_id: SyncOwner,
 ):
-    task_data = task.model_dump(exclude_none=True)
+    task_data = task.model_dump(exclude_unset=True, exclude_none=True)
     task_data.pop("user_id", None)
     task_data.pop("_id", None)
     validate_schedule(task_data)
@@ -319,6 +319,7 @@ async def update_task(
     task_id: str,
     task: TaskUpdatePayload,
     user_id: SyncOwner,
+    expected_updated_at: str | None = None,
 ):
     task_data = task.model_dump(exclude_unset=True)
     task_data.pop("user_id", None)
@@ -328,7 +329,11 @@ async def update_task(
     task_data["user_id"] = user_id
     task_data["updated_at"] = utc_now_iso()
 
-    query = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
+    identity = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
+    query = identity
+    if expected_updated_at is not None:
+        # An empty expectation represents a legacy row without a timestamp.
+        query = {**identity, "updated_at": expected_updated_at or None}
     if SCHEDULE_FIELDS.isdisjoint(task_data):
         persisted = await tasks_collection.find_one_and_update(
             query, {"$set": task_data}, return_document=ReturnDocument.AFTER
@@ -350,6 +355,8 @@ async def update_task(
         else:
             raise HTTPException(status_code=409, detail="The task changed during the update. Retry.")
     if persisted is None:
+        if expected_updated_at is not None and await tasks_collection.find_one(identity, {"_id": 1}):
+            raise HTTPException(status_code=409, detail="The task has changed since it was read.")
         if "entity_id" in task_data and await tasks_collection.find_one(
             {"user_id": user_id, "task_id": task_id}, {"_id": 1}
         ):

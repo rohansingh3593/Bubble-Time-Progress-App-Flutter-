@@ -294,8 +294,11 @@ void main() {
     });
     FlutterError.onError = (details) {
       // Preserve defects in the image and report; this is not a passing-layout assertion.
-      issues
-          .add({'screen': activeScreen, 'error': details.exceptionAsString()});
+      issues.add({
+        'screen': activeScreen,
+        'severity': 'warning',
+        'error': details.exceptionAsString(),
+      });
     };
     Future<void> pump() async {
       await tester.pump();
@@ -359,8 +362,11 @@ void main() {
             note: 'Continuation of main vertical scroll');
         if (position.pixels >= position.maxScrollExtent - 1) break;
         if (page == 18) {
-          issues.add(
-              {'screen': name, 'error': 'Scroll capture capped at 18 pages.'});
+          issues.add({
+            'screen': name,
+            'severity': 'warning',
+            'error': 'Scroll capture capped at 18 pages.',
+          });
         }
       }
       position.jumpTo(0);
@@ -465,15 +471,18 @@ void main() {
             }
           }
           final labels = <String, String>{
-            '08-instructions': 'Add Instruction',
             '09-goals': 'Add Goal',
             '10-money': 'Record spending',
-            '11-motivation': 'Add Motivation Motto',
             '15-journey': 'Log journey'
           };
-          final label = labels[entry.key];
-          if (label != null) {
-            final button = find.text(label).last;
+          final button = switch (entry.key) {
+            '08-instructions' => find.byKey(const ValueKey('add-instruction')),
+            '11-motivation' => find.byKey(const ValueKey('add-motivation-motto')),
+            final screen when labels[screen] != null => find.text(labels[screen]!),
+            _ => null,
+          };
+          if (button != null) {
+            expect(button, findsOneWidget);
             await tester.ensureVisible(button);
             await tester.tap(button);
             await pump();
@@ -510,7 +519,11 @@ void main() {
             await pump();
           }
         } catch (error, stack) {
-          issues.add({'screen': entry.key, 'error': '$error\n$stack'});
+          issues.add({
+            'screen': entry.key,
+            'severity': 'error',
+            'error': '$error\n$stack',
+          });
           navigator.popUntil((route) => route.isFirst);
           await pump();
           continue;
@@ -557,6 +570,8 @@ void main() {
       }));
       stdout.writeln(
           'CAPTURE RESULT: ${captures.length} images; ${issues.length} recorded issues; ${output.path}');
+      expect(issues.where((issue) => issue['severity'] == 'error'), isEmpty,
+          reason: 'A required capture failed. Review the manifest.');
     }
   }, timeout: const Timeout(Duration(minutes: 12)));
 }

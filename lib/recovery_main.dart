@@ -96,6 +96,16 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                           if (confirmed != true || !mounted) return;
                           setState(() => busy = true);
                           await service.importReviewed(input);
+                          try {
+                            await HiveService.instance
+                                .refreshProductivitySnapshotsFromTasks(onlyMissing: true);
+                          } catch (_) {
+                            if (mounted) {
+                              setState(() => result =
+                                  'Import saved. Restart Momentum to refresh productivity totals.');
+                            }
+                            return;
+                          }
                           if (mounted) {
                             setState(() => result =
                                 'Imported into recovery app. Verify against original.');

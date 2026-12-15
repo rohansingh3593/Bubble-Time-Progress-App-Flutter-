@@ -142,14 +142,14 @@ failed row. Risks: static/widget tests miss native media/filesystem failures.
 Objective: a reversible, trustworthy private release. Prerequisites: Phase 3,
 distribution decision, and tested backup/restore on selected devices.
 
-1. Make run.ps1 return failure when mandatory Flutter tests fail; test this with an
+1. Make script/run.ps1 return failure when mandatory Flutter tests fail; test this with an
    isolated deliberately failing test, then remove that temporary failure.
 2. Update .gitignore for local environments/secrets and correct setup/status docs.
 3. Build and smoke test Windows/Android with task cloud sync disabled.
 4. Rehearse close/backup/upgrade/restore on disposable data; record rollback steps.
 5. Provide pilot instructions, collect 14-day feedback and decide whether S1 is useful.
 
-Exact files: run.ps1, .gitignore, README.md, QUICK_START.md, pubspec.yaml only for an
+Exact files: script/run.ps1, .gitignore, README.md, QUICK_START.md, pubspec.yaml only for an
 intentional build-version change; details.md, phases.md, PRD.md. If Android public
 distribution is chosen, android/app/build.gradle.kts signing requires a separate
 configuration task; no keys belong in the repository. Dependencies: SDK/native
@@ -179,7 +179,7 @@ backend/main.py, backend/models.py, backend/database.py, backend/websocket_manag
 backend/requirements.txt; new backend/requirements-dev.txt and backend/.env.example;
 new backend/tests/test_tasks.py, backend/tests/test_websocket.py,
 test/api_client_test.dart, test/sync_service_test.dart, test/task_sync_store_test.dart;
-android/app/src/main/AndroidManifest.xml; api_test.ps1 for isolated database/default
+android/app/src/main/AndroidManifest.xml; script/api_test.ps1 for isolated database/default
 safety improvements; six planning documents as scope changes.
 Dependencies: MongoDB test instance, WS runtime support, D6 contract decisions.
 Tests: idempotency, conflicts, partial update regression, tombstones, invalid data,

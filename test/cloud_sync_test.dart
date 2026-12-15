@@ -40,6 +40,57 @@ void main() {
     await directory.delete(recursive: true);
   }
 
+  test('restart replays a local date move to the linked cloud account', () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final original = Task(id: 'restart-move', task: 'Move me', dueDate: _day);
+    cloud.rows[original.id] = ApiClient.taskToPayload(original);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final old = _saved(first).single;
+    final next = _day.add(const Duration(days: 1));
+    final oldKey = _day.toIso8601String().split('T').first;
+    final newKey = next.toIso8601String().split('T').first;
+    final box = Hive.box<List>('client_a');
+    await box.put('__pending_task_move__',
+        [oldKey, newKey, old.copyWith(dueDate: next), [oldKey], old]);
+    await box.close();
+
+    await first.init();
+    await first.connectCloudSync(_token);
+    expect(_saved(first).single.dueDate, next);
+    expect(ApiClient.taskFromPayload(cloud.rows[old.id]!).dueDate, next);
+    expect(cloud.successfulWrites, [old.id]);
+  });
+
+  for (final sameField in [false, true]) {
+    test('offline edit preserves a remote edit, same field = $sameField', () async {
+      await initialize();
+      addTearDown(cleanUp);
+      final task = Task(id: 'parallel-edits', task: 'Original title',
+          description: 'Original notes', dueDate: _day);
+      cloud.rows[task.id] = ApiClient.taskToPayload(task);
+      await first.connectCloudSync(_token);
+      await second.connectCloudSync(_token);
+      await first.disconnectCloudSync();
+
+      final off = _saved(first).single;
+      await first.saveTaskChanges(off, sameField
+          ? off.copyWith(task: 'Offline title')
+          : off.copyWith(description: 'Offline notes'));
+      final online = _saved(second).single;
+      await second.saveTaskChanges(online, online.copyWith(task: 'Remote title'));
+      await second.pullCloudTasks();
+
+      await first.connectCloudSync(_token);
+      expect(cloud.rows[task.id]!['title'], 'Remote title');
+      expect(cloud.rows[task.id]!['description'],
+          sameField ? 'Original notes' : 'Offline notes');
+      expect(first.cloudSyncIssueCount, sameField ? 1 : 0);
+      expect(_saved(first).single.task, sameField ? 'Offline title' : 'Remote title');
+    });
+  }
+
   test('two clients replay date moves and partial completion notifications',
       () async {
     await initialize();

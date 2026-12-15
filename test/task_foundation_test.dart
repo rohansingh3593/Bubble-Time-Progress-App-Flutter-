@@ -4,6 +4,8 @@ import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:momentum/models/productivity_snapshot.dart';
+import 'package:momentum/models/reward_money.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/services/api_client.dart';
@@ -184,7 +186,7 @@ void main() {
       expect(tasks.last.estimatedMinutes, 10);
       expect(tasks.last.steps, isEmpty);
       expect(migrated.legacyCloudId, ApiClient.legacyTaskCloudId(original));
-      expect(migratedBox.get('__meta_schema_version__'), [4]);
+      expect(migratedBox.get('__meta_schema_version__'), [5]);
       expect(migratedBox.get('__meta_username__'), ['Existing user']);
       expect(migratedBox.get('__unrelated_metadata__'), ['untouched', 42]);
       final taskIds = tasks.map((task) => task.id).toList();
@@ -236,7 +238,7 @@ void main() {
               .single
               .toMap(),
           step.toMap());
-      expect(Hive.box<List>('tasksBox').get('__meta_schema_version__'), [4]);
+      expect(Hive.box<List>('tasksBox').get('__meta_schema_version__'), [5]);
       await Hive.close();
       expect(await _readInIndependentIsolate(directory.path),
           ['original-task', 'original-step']);
@@ -411,6 +413,99 @@ void main() {
           projection.id);
       expect(service.getMasterTaskOccurrencesForDate(tomorrow).single.task,
           'Renamed Routine');
+    });
+
+    test('same-name routines remain distinct after save and restart', () async {
+      await service.init();
+      final morning = Task(
+          task: 'Medication', dueDate: day, repeatTask: true, hourSlot: 8);
+      final evening = Task(
+          task: 'Medication', dueDate: day, repeatTask: true, hourSlot: 20);
+      await service.addTask(day, morning);
+      await service.addTask(day, evening);
+      await Hive.close();
+      await service.init();
+      await service.saveTaskChanges(morning, morning.copyWith(task: 'Morning Medication'));
+      final records = service.getMasterTaskOccurrencesForDate(day);
+      expect(records.map((item) => item.id), containsAll([morning.id, evening.id]));
+      expect(records.singleWhere((item) => item.id == evening.id).task, 'Medication');
+    });
+
+    test('backdating a completion preserves the next completed occurrence', () async {
+      await service.init();
+      final first = Task(task: 'Daily work', dueDate: day, repeatTask: true);
+      final tomorrow = DateTime(day.year, day.month, day.day + 1);
+      await service.addTask(day, first);
+      final second = service.getMasterTaskOccurrencesForDate(tomorrow).single;
+      await service.setTaskOccurrenceCompleted(second, tomorrow, true);
+      await service.setTaskOccurrenceCompleted(first, day, true);
+      expect(service.getMasterTaskOccurrencesForDate(tomorrow).single.done, isTrue);
+    });
+
+    test('monthly routines skip months without the selected day', () async {
+      await service.init();
+      final january = DateTime(2026, 1, 31);
+      final routine = Task(task: 'Monthly closing', dueDate: january,
+          repeatTask: true, repeatFrequency: 'Monthly');
+      await service.addTask(january, routine);
+      await service.setTaskOccurrenceCompleted(routine, january, true);
+      final box = Hive.box<List>('tasksBox');
+      expect(box.get('2026-03-03'), isNull);
+      expect(box.get('2026-03-31')!.cast<Task>().single.recurringSeriesId,
+          routine.recurringSeriesId);
+    });
+
+    test('completion of a deleted task fails without restoring it', () async {
+      await service.init();
+      final task = Task(task: 'Deleted task', dueDate: day);
+      await service.addTask(day, task);
+      expect(await service.deleteTaskByReference(task), isTrue);
+      await expectLater(service.setTaskOccurrenceCompleted(task, day, true),
+          throwsStateError);
+      expect(service.getMasterTaskOccurrencesForDate(day), isEmpty);
+    });
+
+    test('stale goal references cannot lose funds or overdraw the ledger', () async {
+      await service.init();
+      final snapshot = ProductivitySnapshot(
+          date: day, bothHours: 0, importantHours: 0, urgentHours: 0,
+          neitherHours: 0, totalHours: 0, totalPoints: 300, basePoints: 300,
+          streakBonusPoints: 0, productivityScore: 100, rating: 'Excellent',
+          completedTasks: 1, routineCompletions: 0, projectPhasesCompleted: 0,
+          completedTaskNames: const [], pointEvents: const []);
+      await Hive.box<List>('tasksBox').put(
+          '__productivity_snapshot__$dateKey', snapshot.toStorageList());
+      final goal = RewardGoal(id: 'reward-test', name: 'Reward',
+          targetAmountRupees: 50, createdAt: day);
+      await service.saveRewardGoal(goal);
+      await Future.wait([
+        service.fundRewardGoal(goal: goal, amountRupees: 10),
+        service.fundRewardGoal(goal: goal, amountRupees: 10),
+      ]);
+      var summary = service.getRewardMoneySummary();
+      expect(summary.goalFundedRupees, 20);
+      expect(summary.goals.single.savedAmountRupees, 20);
+      await expectLater(service.fundRewardGoal(goal: goal, amountRupees: 20),
+          throwsArgumentError);
+      final box = Hive.box<List>('tasksBox');
+      final fundedGoal = summary.goals.single.copyWith(savedAmountRupees: 25);
+      final entry = RewardLedgerEntry(
+          id: 'interrupted', date: day, type: RewardLedgerEntry.typeGoalFunding,
+          amountRupees: 5, reason: 'Test funding', goalId: goal.id);
+      final goalKey = '__reward_goal__${goal.id}';
+      await box.put('__meta_pending_reward_funding__', [
+        goalKey, fundedGoal.toStorageList(),
+        '__reward_ledger__interrupted', entry.toStorageList(),
+      ]);
+      await box.put(goalKey, fundedGoal.toStorageList());
+      await Hive.close();
+      await service.init();
+      summary = service.getRewardMoneySummary();
+      expect(summary.goals.single.savedAmountRupees, 25);
+      expect(summary.goalFundedRupees, 25);
+      expect(summary.ledger, hasLength(3));
+      expect(Hive.box<List>('tasksBox').containsKey('__meta_pending_reward_funding__'),
+          isFalse);
     });
   });
 }

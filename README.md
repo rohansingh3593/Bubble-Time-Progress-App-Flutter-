@@ -253,7 +253,7 @@ To test the app in Chrome, run `.\script\activate.ps1 -Chrome`. Flutter runs in 
 - This is usually a stale Gradle/Kotlin daemon or corrupted generated cache, often under `build\image_picker_android\kotlin`.
 - Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`. The script restores dependencies, runs the Flutter tests, and opens the Windows app. After the Windows session closes, it tries to start a configured Android emulator.
 
-The root-level PowerShell commands forward to the maintained scripts in `script/`.
+The root-level `activate.ps1` forwards to `script/activate.ps1`.
 
 ### Clean local project files
 
