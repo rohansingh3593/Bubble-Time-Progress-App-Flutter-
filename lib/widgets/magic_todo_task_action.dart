@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/task_model.dart';
+import '../models/task_step.dart';
 import '../screens/magic_todo/magic_todo_checklist.dart';
+import '../screens/magic_todo/magic_saved_focus.dart';
 import '../screens/magic_todo/magic_todo_screen.dart';
 import '../services/hive_service.dart';
 import '../utils/task_time_utils.dart';
@@ -32,7 +35,7 @@ class MagicTodoTaskAction extends StatelessWidget {
       );
 
   Future<void> _suggest(BuildContext context, Task source,
-      {bool openChecklistAfter = false}) async {
+      {bool openChecklistAfter = false, TaskStep? breakdownTarget}) async {
     final navigator = Navigator.of(context, rootNavigator: true);
     final messenger = ScaffoldMessenger.of(context);
     final notes = taskDescriptionForEditing(source)
@@ -48,8 +51,13 @@ class MagicTodoTaskAction extends StatelessWidget {
       notes: notes,
       savedSteps: source.repeatTask ? const [] : taskSteps(source),
       minutes: taskPlannedMinutes(source),
+      savedEstimate: source.magicEstimate,
+      breakdownTarget: breakdownTarget,
       allowBreakdown: !source.repeatTask,
       recurring: source.repeatTask,
+      onFocus: canFocusTask(storage, source)
+          ? () => openSavedMagicFocus(context, storage, source)
+          : null,
       onApply: (change) => storage.mutateTaskByReference(source, (current) {
         if (current.repeatTask != source.repeatTask ||
             (current.task != source.task && current.task != change.title)) {
@@ -57,8 +65,33 @@ class MagicTodoTaskAction extends StatelessWidget {
         }
         final existing = taskSteps(current);
         final existingIds = existing.map((step) => step.id).toSet();
-        final added =
-            change.steps.where((step) => !existingIds.contains(step.id));
+        final added = change.steps
+            .where((step) => !existingIds.contains(step.id))
+            .toList();
+        if (added.isEmpty && change.steps.isNotEmpty) return current;
+        if (added.isNotEmpty &&
+            (existing.length + added.length > 50 ||
+                source.description != current.description ||
+                !listEquals(taskSteps(source).map((step) => step.id).toList(),
+                    existing.map((step) => step.id).toList()))) {
+          throw const MagicApplyConflict();
+        }
+        if (breakdownTarget != null &&
+            !existing.any((step) =>
+                step.id == breakdownTarget.id &&
+                step.name == breakdownTarget.name &&
+                step.description == breakdownTarget.description &&
+                !step.isCompleted &&
+                !step.isCancelled)) {
+          throw const MagicApplyConflict();
+        }
+        if (change.estimate != null &&
+            !mapEquals(current.magicEstimate?.toMap(),
+                source.magicEstimate?.toMap()) &&
+            !mapEquals(
+                current.magicEstimate?.toMap(), change.estimate!.toMap())) {
+          throw const MagicApplyConflict();
+        }
         final steps = [...existing, ...added];
         var description = current.description;
         if (change.note case final note?) {
@@ -75,10 +108,12 @@ class MagicTodoTaskAction extends StatelessWidget {
         return current.copyWith(
           task: change.title,
           description: description,
+          magicEstimate: change.estimate,
           steps: change.steps.isEmpty ? null : steps,
           estimatedMinutes: change.steps.isEmpty
               ? null
-              : steps.fold<int>(0, (sum, step) => sum + step.minutes),
+              : taskLeafSteps(steps)
+                  .fold<int>(0, (sum, step) => sum + step.minutes),
         );
       }),
     );

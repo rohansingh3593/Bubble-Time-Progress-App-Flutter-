@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/task_step.dart';
+import '../models/task_estimate.dart';
 
 enum MagicDetail {
   essentials('Essentials', 2),
@@ -15,7 +16,8 @@ enum MagicDetail {
 }
 
 enum MagicTool {
-  breakdown('Breakdown'),
+  breakdown('Break Down'),
+  estimate('Estimate'),
   rewrite('Rewrite'),
   tone('Tone Check'),
   explain('Explain'),
@@ -26,6 +28,7 @@ enum MagicTool {
 
   String get action => switch (this) {
         breakdown => 'Suggest subtasks',
+        estimate => 'Generate estimate',
         rewrite => 'Suggest a rewrite',
         tone => 'Check tone',
         explain => 'Explain task',
@@ -48,11 +51,13 @@ class MagicTodoChange {
     this.steps = const [],
     this.title,
     this.note,
+    this.estimate,
   });
 
   final List<TaskStep> steps;
   final String? title;
   final String? note;
+  final TaskEstimate? estimate;
 
   String withNote(String existing) => note == null
       ? existing
@@ -76,87 +81,23 @@ List<String> magicOptions(String input) {
 MagicSuggestion _generate(MagicRequest request) {
   final title = request.title.trim();
   final notes = request.notes.trim();
-  final context = request.context.trim();
   if (title.isEmpty) throw ArgumentError('A task name is required.');
-
-  switch (request.tool) {
-    case MagicTool.breakdown:
-      return (steps: _breakdown(title, notes, request.detail), text: '');
-    case MagicTool.rewrite:
-      return (steps: const [], text: _rewrite(title));
-    case MagicTool.tone:
-      final source = context.isEmpty ? _source(title, notes) : context;
-      final direct = RegExp(
-              r'\b(asap|immediately|must|obviously|just do|never)\b',
-              caseSensitive: false)
-          .allMatches(source)
-          .map((match) => match[0]!.toLowerCase())
-          .toSet();
-      final assessment = direct.isEmpty
-          ? 'The wording reads as direct and neutral. If someone else will act on it, make the request and timing clear.'
-          : 'The wording may feel urgent or forceful around “${direct.join('”, “')}”. A specific deadline or reason can make the request clearer.';
-      return (
-        steps: const [],
-        text:
-            '$assessment\n\nSuggested wording\n${_rewrite(source, soften: true)}',
-      );
-    case MagicTool.explain:
-      final start = _noteActions(notes).firstOrNull ??
-          _breakdown(title, notes, MagicDetail.brief).first.description;
-      return (
-        steps: const [],
-        text: [
-          'Goal\n${_rewrite(title)}',
-          'Start here\n$start',
-          'Done when\nThe outcome in the task title is complete and any requirements in your notes have been checked.',
-          if (context.isNotEmpty) 'To clarify\n$context',
-        ].join('\n\n'),
-      );
-    case MagicTool.decide:
-      final options = magicOptions(context);
-      if (options.length < 2) throw ArgumentError('Two options are required.');
-      final first = options[0];
-      final second = options[1];
-      return (
-        steps: const [],
-        text: [
-          'Decision\n$title',
-          [
-            'Compare the options',
-            for (final option in options) '• $option',
-            'Check effort, deadline and what happens if you change course.',
-            if (notes.isNotEmpty)
-              'Use any requirements in your task notes to rule out options.',
-          ].join('\n'),
-          'Next move\nIf $first and $second both meet the requirements, start with the easier one to reverse. If one is ruled out by a deadline or requirement, use that to narrow the choice.',
-        ].join('\n\n'),
-      );
+  if (request.tool != MagicTool.breakdown) {
+    throw ArgumentError('This tool requires local language generation.');
   }
+  return (steps: _breakdown(title, notes, request.detail), text: '');
 }
-
-String _source(String title, String notes) =>
-    [title, if (notes.isNotEmpty) notes].join('. ');
 
 String _cleanLine(String line) =>
     line.replaceFirst(RegExp(r'^\s*(?:[-*•]|\d+[.)])\s+'), '').trim();
 
-String _rewrite(String text, {bool soften = false}) {
+String _rewrite(String text) {
   var result = text.trim().replaceAll(RegExp(r'[ \t]+'), ' ');
   result = result.replaceFirst(
       RegExp(
           r'^(?:i (?:need|have|want) to |remember to |make sure to |to do:\s*)',
           caseSensitive: false),
       '');
-  if (soften) {
-    result = result
-        .replaceAll(
-            RegExp(r'\bASAP\b', caseSensitive: false), 'as soon as feasible')
-        .replaceAll(RegExp(r'\bmust\b', caseSensitive: false), 'should')
-        .replaceAll(RegExp(r'\bobviously\s*', caseSensitive: false), '')
-        .replaceAll(RegExp(r'\bimmediately\b', caseSensitive: false),
-            'as soon as feasible')
-        .replaceAll(RegExp(r'!+'), '.');
-  }
   if (result.trim().isEmpty) return text.trim();
   result = result.trim().replaceFirst(RegExp(r'[.!]+$'), '');
   return result.isEmpty
@@ -358,4 +299,19 @@ List<(String, String, int)> _plan(String subject) {
         ),
       ];
   }
+}
+
+/// An explicit planning heuristic. It leaves scheduled and recorded time alone.
+TaskEstimate estimateMagicDuration(int planned, {required bool hasSteps}) {
+  final likely = planned.clamp(1, TaskEstimate.maxMinutes);
+  return TaskEstimate(
+    low: (likely * .75).round().clamp(1, likely),
+    likely: likely,
+    high: (likely * 1.5).ceil().clamp(likely, TaskEstimate.maxMinutes),
+    assumptions: hasSteps
+        ? 'The likely duration is the sum of planned minutes for actionable steps.'
+        : 'The likely duration starts from the current planned task time.',
+    uncertainty:
+        'Planning heuristic. Interruptions, unfamiliar work and dependencies can widen the range.',
+  );
 }

@@ -26,13 +26,14 @@ class TaskStepAdapter extends TypeAdapter<TaskStep> {
       important: fields[6] == null ? false : fields[6] as bool,
       actualMinutes: fields[7] as int?,
       completedAt: fields[8] as DateTime?,
+      parentId: fields[9] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, TaskStep obj) {
     writer
-      ..writeByte(9)
+      ..writeByte(10)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -50,7 +51,9 @@ class TaskStepAdapter extends TypeAdapter<TaskStep> {
       ..writeByte(7)
       ..write(obj.actualMinutes)
       ..writeByte(8)
-      ..write(obj.completedAt);
+      ..write(obj.completedAt)
+      ..writeByte(9)
+      ..write(obj.parentId);
   }
 
   @override

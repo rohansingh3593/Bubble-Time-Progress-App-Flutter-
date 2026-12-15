@@ -2268,7 +2268,7 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   List<_TaskInsightPhase> _extractInsightPhases(Task task, int groupSize) {
-    final steps = taskSteps(task);
+    final steps = taskLeafSteps(taskSteps(task));
     if (steps.isNotEmpty) {
       return [
         for (var i = 0; i < steps.length; i++)
@@ -3308,7 +3308,7 @@ class _DashboardViewState extends State<DashboardView>
       'Projects / Phases',
       Column(
         children: projects.map((project) {
-          final phases = taskSteps(project);
+          final phases = taskLeafSteps(taskSteps(project));
           final completedPhases =
               phases.where((phase) => phase.isCompleted).length;
           final totalPhases = phases.isEmpty ? 1 : phases.length;

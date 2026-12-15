@@ -2,7 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/task_step.dart';
+import '../../models/task_estimate.dart';
+import '../../utils/task_time_utils.dart';
+import 'magic_estimate_editor.dart';
 import '../../services/magic_todo.dart';
+import '../../services/magic_local_model.dart';
+import '../../services/magic_model_tools.dart';
+import 'magic_dictation_dialog.dart';
 import 'magic_focus_screen.dart';
 import 'magic_todo_layout.dart';
 
@@ -18,6 +24,10 @@ Future<MagicTodoChange?> showMagicTodo(
   required int minutes,
   bool allowBreakdown = true,
   bool recurring = false,
+  bool standalone = false,
+  TaskEstimate? savedEstimate,
+  TaskStep? breakdownTarget,
+  VoidCallback? onFocus,
   Future<void> Function(MagicTodoChange change)? onApply,
 }) {
   FocusManager.instance.primaryFocus?.unfocus();
@@ -30,6 +40,10 @@ Future<MagicTodoChange?> showMagicTodo(
         minutes: minutes,
         allowBreakdown: allowBreakdown,
         recurring: recurring,
+        standalone: standalone,
+        savedEstimate: savedEstimate,
+        breakdownTarget: breakdownTarget,
+        onFocus: onFocus,
         onApply: onApply,
       ),
       fullscreenDialog: true,
@@ -46,8 +60,12 @@ class MagicTodoScreen extends StatefulWidget {
     required this.minutes,
     this.allowBreakdown = true,
     this.recurring = false,
+    this.standalone = false,
+    this.savedEstimate,
+    this.breakdownTarget,
+    this.onFocus,
     this.onApply,
-    this.generate = generateMagicSuggestion,
+    this.generate,
   });
 
   final String title;
@@ -56,8 +74,12 @@ class MagicTodoScreen extends StatefulWidget {
   final int minutes;
   final bool allowBreakdown;
   final bool recurring;
+  final bool standalone;
+  final TaskEstimate? savedEstimate;
+  final TaskStep? breakdownTarget;
+  final VoidCallback? onFocus;
   final Future<void> Function(MagicTodoChange change)? onApply;
-  final Future<MagicSuggestion> Function(MagicRequest) generate;
+  final Future<MagicSuggestion> Function(MagicRequest)? generate;
 
   @override
   State<MagicTodoScreen> createState() => _MagicTodoScreenState();
@@ -66,15 +88,38 @@ class MagicTodoScreen extends StatefulWidget {
 class _MagicTodoScreenState extends State<MagicTodoScreen> {
   late final _title = TextEditingController(text: widget.title);
   final _context = TextEditingController();
+  final _background = TextEditingController();
   final _result = TextEditingController();
   final _keyboardFocus = FocusNode(debugLabel: 'Magic Todo shortcuts');
   final _taskNameFocus = FocusNode(debugLabel: 'Magic Todo task name');
   final _optionsFocus = FocusNode(debugLabel: 'Magic Todo decision options');
   final _previewAnchor = GlobalKey();
-  late MagicTool _tool =
-      widget.allowBreakdown ? MagicTool.breakdown : MagicTool.rewrite;
+  late MagicTool _tool = widget.standalone
+      ? MagicTool.rewrite
+      : widget.allowBreakdown
+          ? MagicTool.breakdown
+          : MagicTool.estimate;
+  bool _useModel = false;
+  bool _importing = false;
+  bool _includeReply = false;
+  bool _replaceTitle = false;
+  String _tone = 'Professional';
+  int _strength = 2;
+  String _simplicity = 'Beginner';
+  String _original = '';
+  LocalMagicGeneration? _generation;
+
+  MagicToolSettings get _toolSettings => MagicToolSettings(
+        tone: _tone,
+        strength: _strength,
+        includeReply: _includeReply,
+        simplicity: _simplicity,
+        background: _background.text.trim(),
+      );
   MagicDetail _detail = MagicDetail.balanced;
   MagicDetail? _generatedDetail;
+  TaskEstimate? _estimateDraft;
+  bool _estimateEdited = false;
   final List<_StepDraft> _steps = [];
   String? _inputError;
   String? _error;
@@ -86,18 +131,39 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   bool _confirming = false;
 
   bool get _breakdown => _tool == MagicTool.breakdown;
+  bool get _estimating => _tool == MagicTool.estimate;
+  int get _nodeLimit => (50 - widget.savedSteps.length).clamp(0, 50);
+  int get _initialDepth => widget.breakdownTarget == null
+      ? 0
+      : taskStepTree(widget.savedSteps)
+              .firstWhere((node) => node.step.id == widget.breakdownTarget!.id)
+              .depth +
+          1;
+
+  List<TaskStep> _previewSteps() =>
+      taskStepTree(_steps.map((step) => step.toStep()).toList())
+          .map((node) => node.step)
+          .toList();
+
   bool get _validSteps =>
-      _steps.isNotEmpty && _steps.every((step) => step.valid);
+      _steps.isNotEmpty &&
+      _steps.length <= _nodeLimit &&
+      _steps.every((step) => step.valid);
   bool get _canApply =>
       !_loading &&
       !_saving &&
-      _review &&
-      (_breakdown ? _validSteps : _result.text.trim().isNotEmpty);
+      !widget.standalone &&
+      (_estimating
+          ? _estimateDraft != null
+          : _review &&
+              (_breakdown ? _validSteps : _result.text.trim().isNotEmpty));
 
   @override
   void dispose() {
     _title.dispose();
+    _generation?.cancel();
     _context.dispose();
+    _background.dispose();
     _result.dispose();
     _keyboardFocus.dispose();
     _taskNameFocus.dispose();
@@ -130,25 +196,38 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   }
 
   Future<void> _back() async {
-    if (_saving || _confirming) return;
+    if (_saving || _confirming || _importing) return;
     if (_review ||
+        _estimateEdited ||
         _context.text.trim().isNotEmpty ||
+        _background.text.trim().isNotEmpty ||
         _title.text.trim() != widget.title.trim()) {
       if (!await _confirmDiscard()) return;
     }
-    if (mounted) Navigator.pop(context);
+    if (mounted) {
+      _generation?.cancel();
+      _generation = null;
+      _request++;
+      Navigator.pop(context);
+    }
   }
 
   Future<void> _select(MagicTool tool) async {
-    if (_tool == tool || _saving || _confirming) return;
-    if (_review && !await _confirmDiscard()) return;
+    if (_tool == tool || _saving || _confirming || _importing) return;
+    if ((_review || _estimateEdited) && !await _confirmDiscard()) return;
     if (!mounted) return;
+    _generation?.cancel();
+    _generation = null;
     setState(() {
       _request++;
       _loading = false;
       _tool = tool;
       _steps.clear();
-      _context.clear();
+      _estimateDraft = null;
+      _estimateEdited = false;
+      _context.text = tool == MagicTool.rewrite ? widget.title : '';
+      _background.clear();
+      _replaceTitle = false;
       _result.clear();
       _review = false;
       _error = null;
@@ -158,15 +237,30 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   }
 
   Future<void> _generate() async {
-    if (_loading || _saving || _confirming) return;
-    final title = _title.text.trim();
+    if (_loading || _saving || _confirming || _importing) return;
+    final title = widget.breakdownTarget?.name ?? _title.text.trim();
     final extra = _context.text.trim();
-    if (title.isEmpty ||
-        (_tool == MagicTool.decide && magicOptions(extra).length < 2)) {
-      setState(() => _inputError = title.isEmpty
-          ? 'Enter a task name to continue.'
-          : 'Enter at least two different options, one per line.');
-      (title.isEmpty ? _taskNameFocus : _optionsFocus).requestFocus();
+    final settings = _toolSettings;
+    final options = magicOptions(extra);
+    final issue = switch (_tool) {
+      MagicTool.breakdown when title.isEmpty =>
+        'Enter a task name to continue.',
+      MagicTool.decide when options.length < 2 =>
+        'Enter at least two different options, one per line.',
+      MagicTool.decide
+          when options.length > 6 ||
+              options.any((option) => option.length > 180) =>
+        'Use up to six options of 180 characters each.',
+      MagicTool.rewrite ||
+      MagicTool.tone ||
+      MagicTool.explain when extra.isEmpty =>
+        'Enter text to continue.',
+      _ => null,
+    };
+    if (issue != null) {
+      setState(() => _inputError = issue);
+      (title.isEmpty && _breakdown ? _taskNameFocus : _optionsFocus)
+          .requestFocus();
       return;
     }
     if (_review && !await _confirmDiscard()) return;
@@ -181,19 +275,37 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
       _notice = null;
     });
     try {
-      final suggestion = await widget.generate((
+      final input = (
         title: title,
-        notes: widget.notes,
+        notes: widget.breakdownTarget?.description ?? widget.notes,
         context: extra,
         detail: _detail,
         tool: _tool,
-      ));
+      );
+      final MagicSuggestion suggestion;
+      if (widget.generate case final generate?) {
+        suggestion = await generate(input);
+      } else if (_breakdown && !_useModel) {
+        suggestion = await generateMagicSuggestion(input);
+      } else {
+        final generation = MagicLocalModel.instance.start(
+            magicModelPrompt(input, settings),
+            grammar: magicModelGrammar(input, settings));
+        _generation = generation;
+        try {
+          suggestion =
+              readMagicModelResult(await generation.result, input, settings);
+        } finally {
+          if (identical(_generation, generation)) _generation = null;
+        }
+      }
       if (!mounted || request != _request) return;
       setState(() {
         _steps
           ..clear()
-          ..addAll(suggestion.steps.map(_StepDraft.new));
+          ..addAll(suggestion.steps.take(_nodeLimit).map(_StepDraft.new));
         _result.text = suggestion.text;
+        _original = extra;
         _review = true;
         _generatedDetail = _detail;
         _loading = false;
@@ -210,16 +322,20 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
           curve: Curves.easeOutCubic,
         );
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted || request != _request) return;
       setState(() {
         _loading = false;
-        _error = 'Could not create a suggestion. Your input is still here.';
+        _error = error is MagicModelException
+            ? error.message
+            : 'Could not create a suggestion. Your input is still here.';
       });
     }
   }
 
   void _cancelRequest() {
+    _generation?.cancel();
+    _generation = null;
     setState(() {
       _request++;
       _loading = false;
@@ -231,20 +347,31 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
     if (!_canApply || _confirming) return;
     final edit = _result.text.trim();
     final title = _title.text.trim();
-    if (title.isEmpty) {
+    if (title.isEmpty && _breakdown) {
       setState(() => _inputError = 'Enter a task name to continue.');
       _taskNameFocus.requestFocus();
       return;
     }
     final change = MagicTodoChange(
-      title: _tool == MagicTool.rewrite
+      title: _tool == MagicTool.rewrite && _replaceTitle
           ? edit
-          : widget.title.trim().isEmpty
+          : widget.title.trim().isEmpty && title.isNotEmpty
               ? title
               : null,
-      note: _breakdown || _tool == MagicTool.rewrite ? null : edit,
-      steps:
-          _breakdown ? _steps.map((step) => step.toStep()).toList() : const [],
+      note: _breakdown ||
+              _estimating ||
+              (_tool == MagicTool.rewrite && _replaceTitle)
+          ? null
+          : edit,
+      estimate: _estimating ? _estimateDraft : null,
+      steps: _breakdown
+          ? [
+              for (final step in _previewSteps())
+                step.parentId == null && widget.breakdownTarget != null
+                    ? step.copyWith(parentId: widget.breakdownTarget!.id)
+                    : step,
+            ]
+          : const [],
     );
     _keyboardFocus.requestFocus();
     setState(() {
@@ -273,8 +400,13 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
       return;
     }
     final preview = _breakdown && _review && _validSteps;
+    final openFocus = widget.onFocus;
+    if (!preview && openFocus != null) {
+      openFocus();
+      return;
+    }
     final steps = preview
-        ? _steps.map((step) => step.toStep()).toList()
+        ? taskLeafSteps(_previewSteps())
         : widget.savedSteps
             .where((step) => !step.isCompleted && !step.isCancelled)
             .toList();
@@ -285,20 +417,39 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
         steps: steps.isEmpty
             ? [TaskStep(name: title, minutes: widget.minutes)]
             : steps,
-        isPreview: preview,
+        isPreview: true,
       ),
     ));
   }
 
-  void _operate(int index, _StepAction action) {
+  void _operate(_StepDraft step, _StepAction action) {
+    final siblings = _steps
+        .where((item) => item.source.parentId == step.source.parentId)
+        .toList();
+    final index = siblings.indexOf(step);
     setState(() {
       switch (action) {
         case _StepAction.up:
-          _steps.insert(index - 1, _steps.removeAt(index));
         case _StepAction.down:
-          _steps.insert(index + 1, _steps.removeAt(index));
+          final neighbor =
+              siblings[index + (action == _StepAction.up ? -1 : 1)];
+          final from = _steps.indexOf(step);
+          final to = _steps.indexOf(neighbor);
+          _steps[from] = neighbor;
+          _steps[to] = step;
+        case _StepAction.child:
+          _steps.add(_StepDraft(TaskStep(name: '', parentId: step.source.id))
+            ..expanded = true);
         case _StepAction.delete:
-          _steps.removeAt(index);
+          final removed = <String>{step.source.id};
+          // At most three levels. Remove the entire subtree.
+          for (var depth = 0; depth < 3; depth++) {
+            removed.addAll(_steps
+                .where((item) => removed.contains(item.source.parentId))
+                .map((item) => item.source.id)
+                .toList());
+          }
+          _steps.removeWhere((item) => removed.contains(item.source.id));
       }
     });
   }
@@ -327,18 +478,20 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('On-device suggestions', style: text.labelLarge),
+                    Text('Magic Todo', style: text.labelLarge),
                     if (widget.title.trim().isNotEmpty)
                       Semantics(
                         header: true,
-                        child: Text(widget.title, style: text.headlineSmall),
+                        child: Text(
+                            widget.breakdownTarget?.name ?? widget.title,
+                            style: text.headlineSmall),
                       ),
                   ],
                 ),
               ),
             ],
           ),
-          if (widget.title.trim().isEmpty) ...[
+          if (!widget.standalone && widget.title.trim().isEmpty) ...[
             const SizedBox(height: 14),
             TextField(
               controller: _title,
@@ -357,7 +510,10 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
             runSpacing: 4,
             children: [
               for (final tool in MagicTool.values)
-                if (tool != MagicTool.breakdown || widget.allowBreakdown)
+                if ((widget.breakdownTarget == null ||
+                        tool == MagicTool.breakdown) &&
+                    (tool != MagicTool.breakdown || widget.allowBreakdown) &&
+                    (!widget.standalone || tool != MagicTool.estimate))
                   ChoiceChip(
                     label: Text(tool.label),
                     selected: _tool == tool,
@@ -371,13 +527,49 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
     );
   }
 
+  Future<void> _importModel() async {
+    setState(() {
+      _importing = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final imported = await MagicLocalModel.instance.importModel();
+      if (mounted && imported) {
+        setState(() => _notice = 'Local model is ready.');
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = error is MagicModelException
+            ? error.message
+            : 'Could not import the model. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _dictate() async {
+    final result = await showMagicDictation(context);
+    if (!mounted || result == null || result.trim().isEmpty) return;
+    setState(() {
+      _context.text = [_context.text.trim(), result.trim()]
+          .where((part) => part.isNotEmpty)
+          .join(_tool == MagicTool.decide ? '\n' : ' ');
+      _inputError = null;
+    });
+  }
+
   Widget _settings(TextTheme text) {
     final contextLabel = switch (_tool) {
-      MagicTool.tone => 'Wording to check (optional)',
-      MagicTool.explain => 'What needs clarifying? (optional)',
+      MagicTool.rewrite => 'Text to rewrite',
+      MagicTool.tone => 'Message to check',
+      MagicTool.explain => 'Topic to explain',
       MagicTool.decide => 'Options, one per line',
       _ => null,
     };
+    final editEnabled = !_loading && !_saving && !_importing;
+    final usesModel = !_breakdown || _useModel;
     return MagicPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -390,14 +582,27 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
           const SizedBox(height: 6),
           Text(switch (_tool) {
             MagicTool.breakdown => 'Choose how small to make each subtask.',
+            MagicTool.estimate => 'Plan a range for this task.',
             MagicTool.rewrite =>
-              'Turn the current task name into a clear action.',
+              'Choose a tone and how strongly to change the wording.',
             MagicTool.tone => 'See how your wording might come across.',
-            MagicTool.explain => 'Clarify the goal and where to start.',
-            MagicTool.decide => 'Compare your options and draft a next action.',
+            MagicTool.explain =>
+              'Get an explanation, an example and key terms.',
+            MagicTool.decide =>
+              'Compare options against the constraints you provide.',
           }),
           if (_breakdown) ...[
-            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Use local language model'),
+              subtitle: Text(_useModel
+                  ? 'Generate task-specific steps.'
+                  : 'Use rule-based starting points.'),
+              value: _useModel,
+              onChanged: editEnabled
+                  ? (value) => setState(() => _useModel = value)
+                  : null,
+            ),
             Wrap(
               spacing: 8,
               runSpacing: 4,
@@ -407,35 +612,111 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                     label: Text(detail.label),
                     tooltip: '${detail.count} suggested subtasks',
                     selected: _detail == detail,
-                    onSelected: _loading || _saving
-                        ? null
-                        : (_) => setState(() => _detail = detail),
+                    onSelected: editEnabled
+                        ? (_) => setState(() => _detail = detail)
+                        : null,
                   ),
               ],
             ),
             Text('${_detail.count} suggested subtasks', style: text.bodySmall),
+            if (_nodeLimit == 0)
+              const Text('This checklist has room for up to 50 steps.'),
           ],
           if (contextLabel != null) ...[
             const SizedBox(height: 14),
             TextField(
               key: ValueKey(_tool),
               controller: _context,
-              focusNode: _tool == MagicTool.decide ? _optionsFocus : null,
-              enabled: !_loading && !_saving,
+              focusNode: _optionsFocus,
+              enabled: editEnabled,
+              maxLength: 3000,
               minLines: _tool == MagicTool.decide ? 3 : 2,
               maxLines: 5,
               decoration: InputDecoration(
-                labelText: contextLabel,
-                errorText: _tool == MagicTool.decide &&
-                        _inputError != 'Enter a task name to continue.'
-                    ? _inputError
-                    : null,
-              ),
+                  labelText: contextLabel, errorText: _inputError),
               onChanged: (_) {
                 if (_inputError != null) setState(() => _inputError = null);
               },
             ),
+            TextButton.icon(
+              onPressed: editEnabled ? _dictate : null,
+              icon: const Icon(Icons.mic_none),
+              label: const Text('Dictate input'),
+            ),
           ],
+          if (_tool == MagicTool.rewrite) ...[
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              initialValue: _tone,
+              decoration: const InputDecoration(labelText: 'Tone'),
+              items: [
+                for (final tone in [
+                  'Professional',
+                  'Friendly',
+                  'Direct',
+                  'Diplomatic',
+                  'Concise'
+                ])
+                  DropdownMenuItem(value: tone, child: Text(tone)),
+              ],
+              onChanged:
+                  editEnabled ? (tone) => setState(() => _tone = tone!) : null,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: _strength,
+              decoration: const InputDecoration(labelText: 'Rewrite strength'),
+              items: const [
+                DropdownMenuItem(value: 1, child: Text('Light')),
+                DropdownMenuItem(value: 2, child: Text('Medium')),
+                DropdownMenuItem(value: 3, child: Text('Strong')),
+              ],
+              onChanged: editEnabled
+                  ? (value) => setState(() => _strength = value!)
+                  : null,
+            ),
+          ],
+          if (_tool == MagicTool.tone)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Include a draft reply'),
+              value: _includeReply,
+              onChanged: editEnabled
+                  ? (value) => setState(() => _includeReply = value)
+                  : null,
+            ),
+          if (_tool == MagicTool.explain)
+            DropdownButtonFormField<String>(
+              initialValue: _simplicity,
+              decoration: const InputDecoration(labelText: 'Explanation level'),
+              items: [
+                for (final level in ['Very simple', 'Beginner', 'Intermediate'])
+                  DropdownMenuItem(value: level, child: Text(level)),
+              ],
+              onChanged: editEnabled
+                  ? (value) => setState(() => _simplicity = value!)
+                  : null,
+            ),
+          if (_tool == MagicTool.tone ||
+              _tool == MagicTool.explain ||
+              _tool == MagicTool.decide)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: TextField(
+                key: ValueKey('background-$_tool'),
+                controller: _background,
+                enabled: editEnabled,
+                minLines: 2,
+                maxLines: 4,
+                maxLength: 1200,
+                decoration: InputDecoration(
+                    labelText: switch (_tool) {
+                  MagicTool.tone => 'Situation or relationship (optional)',
+                  MagicTool.explain => 'What you already know (optional)',
+                  _ => 'Constraints and priorities',
+                }),
+              ),
+            ),
           const SizedBox(height: 14),
           Wrap(
             spacing: 10,
@@ -447,12 +728,24 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                     child: const Text('Cancel suggestion'))
               else
                 FilledButton.tonalIcon(
-                  onPressed: _saving ? null : _generate,
+                  onPressed: !editEnabled || (_breakdown && _nodeLimit == 0)
+                      ? null
+                      : _generate,
                   icon: Icon(
                       _review ? Icons.refresh : Icons.auto_awesome_outlined),
                   label: Text(_review ? 'Regenerate' : _tool.action),
                 ),
-              if (!_breakdown || !_review)
+              if (usesModel)
+                OutlinedButton.icon(
+                  onPressed: editEnabled ? _importModel : null,
+                  icon: const Icon(Icons.folder_open),
+                  label: Text(
+                      _importing ? 'Verifying model?' : 'Import local model'),
+                ),
+              if (!widget.standalone &&
+                  (widget.onApply == null || widget.onFocus != null) &&
+                  widget.breakdownTarget == null &&
+                  (!_breakdown || !_review))
                 OutlinedButton.icon(
                   onPressed: _saving ? null : _openFocus,
                   icon: const Icon(Icons.timer_outlined),
@@ -504,24 +797,49 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                 header: true,
                 child: Text('Suggestion preview', style: text.titleLarge)),
             const SizedBox(height: 8),
-            Text(
-              _tool == MagicTool.rewrite
-                  ? 'Edit the suggested title before replacing your task name.'
-                  : 'Edit the suggestion before adding it to your task notes.',
-            ),
+            const Text('Review and edit before copying or applying.'),
+            if (_tool == MagicTool.rewrite && _original.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text('Original', style: text.titleSmall),
+              SelectableText(_original),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _result,
               enabled: !_saving,
               minLines: _tool == MagicTool.rewrite ? 1 : 5,
               maxLines: 12,
+              maxLength: 10000,
               decoration: InputDecoration(
                 labelText: _tool == MagicTool.rewrite
-                    ? 'Suggested title'
+                    ? 'Suggested rewrite'
                     : 'Suggested note',
                 alignLabelWithHint: true,
               ),
               onChanged: (_) => setState(() {}),
+            ),
+            if (_tool == MagicTool.rewrite && !widget.standalone)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Replace task name'),
+                value: _replaceTitle,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() => _replaceTitle = value == true),
+              ),
+            TextButton.icon(
+              onPressed: _result.text.trim().isEmpty
+                  ? null
+                  : () async {
+                      await Clipboard.setData(
+                          ClipboardData(text: _result.text.trim()));
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Result copied.')));
+                      }
+                    },
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy result'),
             ),
           ],
         ),
@@ -556,7 +874,8 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
 
   Widget _estimate(TextTheme text, ColorScheme colors) {
     final likely = _validSteps
-        ? _steps.fold<int>(0, (sum, step) => sum + int.parse(step.minutes))
+        ? taskLeafSteps(_previewSteps())
+            .fold<int>(0, (sum, step) => sum + step.minutes)
         : 0;
     return MagicPanel(
       highlight: true,
@@ -621,43 +940,55 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
         ),
       );
 
-  Widget _stepList() => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_steps.isEmpty)
-            _feedback('No subtasks in this preview. Add one or regenerate.'),
-          for (var i = 0; i < _steps.length; i++)
-            Padding(
-              key: ValueKey(_steps[i].source.id),
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _SubtaskCard(
-                step: _steps[i],
-                index: i,
-                count: _steps.length,
-                enabled: !_saving,
-                onEdit: () => setState(() {}),
-                onAction: (action) => _operate(i, action),
-              ),
-            ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Material(
-              color: Theme.of(context).colorScheme.surface,
-              borderRadius: BorderRadius.circular(8),
-              child: OutlinedButton.icon(
-                onPressed: _saving
-                    ? null
-                    : () => setState(() {
-                          _steps.add(
-                              _StepDraft(TaskStep(name: ''))..expanded = true);
-                        }),
-                icon: const Icon(Icons.add),
-                label: const Text('Add subtask'),
-              ),
+  Widget _stepList() {
+    final byId = {for (final draft in _steps) draft.source.id: draft};
+    final tree = taskStepTree(_steps.map((step) => step.source).toList());
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_steps.isEmpty)
+          _feedback('No subtasks in this preview. Add one or regenerate.'),
+        for (final (index, node) in tree.indexed)
+          Padding(
+            key: ValueKey(node.step.id),
+            padding:
+                EdgeInsetsDirectional.only(bottom: 8, start: 14.0 * node.depth),
+            child: _SubtaskCard(
+              step: byId[node.step.id]!,
+              index: index,
+              canMoveUp: tree
+                  .take(index)
+                  .any((item) => item.step.parentId == node.step.parentId),
+              canMoveDown: tree
+                  .skip(index + 1)
+                  .any((item) => item.step.parentId == node.step.parentId),
+              canAddChild:
+                  node.depth + _initialDepth < 2 && _steps.length < _nodeLimit,
+              enabled: !_saving,
+              onEdit: () => setState(() {}),
+              onAction: (action) => _operate(byId[node.step.id]!, action),
             ),
           ),
-        ],
-      );
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Material(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(8),
+            child: OutlinedButton.icon(
+              onPressed: _saving || _steps.length >= _nodeLimit
+                  ? null
+                  : () => setState(() {
+                        _steps.add(
+                            _StepDraft(TaskStep(name: ''))..expanded = true);
+                      }),
+              icon: const Icon(Icons.add),
+              label: const Text('Add subtask'),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _reviewPlan(bool wide, TextTheme text, ColorScheme colors) {
     final estimate = _estimate(text, colors);
@@ -693,9 +1024,11 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
             : 'this task';
     final detail = _breakdown
         ? 'Adds ${_steps.length} ${_steps.length == 1 ? 'subtask' : 'subtasks'} to $target.'
-        : _tool == MagicTool.rewrite
-            ? 'Replaces the title of $target.'
-            : 'Adds a note to $target.';
+        : _estimating
+            ? 'Saves the planning range for $target.'
+            : _tool == MagicTool.rewrite && _replaceTitle
+                ? 'Replaces the title of $target.'
+                : 'Adds a note to $target.';
     return Wrap(
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -737,7 +1070,10 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
           child: MagicTodoScaffold(
             title: 'Magic Todo',
             onBack: _back,
-            footer: _review && !keyboard ? _footer() : null,
+            footer:
+                !widget.standalone && (_review || _estimateEdited) && !keyboard
+                    ? _footer()
+                    : null,
             body: LayoutBuilder(
               builder: (context, constraints) {
                 final wide = constraints.maxWidth >= 800 &&
@@ -755,7 +1091,19 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                             children: [
                               _setup(text, colors),
                               const SizedBox(height: 12),
-                              _settings(text),
+                              if (_estimating)
+                                MagicEstimateEditor(
+                                  minutes: widget.minutes,
+                                  steps: widget.savedSteps,
+                                  saved: widget.savedEstimate,
+                                  enabled: !_saving,
+                                  onChanged: (estimate) => setState(() {
+                                    _estimateEdited = true;
+                                    _estimateDraft = estimate;
+                                  }),
+                                )
+                              else
+                                _settings(text),
                               const SizedBox(height: 12),
                               if (_loading)
                                 _feedback('Creating your suggestion…',
@@ -781,13 +1129,16 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                                     ],
                                   ),
                                 ),
-                              if (!_loading &&
+                              if (!_estimating &&
+                                  !_loading &&
                                   !_review &&
                                   _error == null &&
                                   _notice == null)
                                 _feedback(
                                     'Your suggestion will appear here for review.'),
-                              if (_review && keyboard) ...[
+                              if (!widget.standalone &&
+                                  (_review || _estimateEdited) &&
+                                  keyboard) ...[
                                 const SizedBox(height: 12),
                                 MagicPanel(child: _footer()),
                               ],
@@ -807,7 +1158,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   }
 }
 
-enum _StepAction { up, down, delete }
+enum _StepAction { up, down, child, delete }
 
 class _StepDraft {
   _StepDraft(this.source)
@@ -835,7 +1186,9 @@ class _SubtaskCard extends StatelessWidget {
   const _SubtaskCard({
     required this.step,
     required this.index,
-    required this.count,
+    required this.canMoveUp,
+    required this.canMoveDown,
+    required this.canAddChild,
     required this.enabled,
     required this.onEdit,
     required this.onAction,
@@ -843,7 +1196,9 @@ class _SubtaskCard extends StatelessWidget {
 
   final _StepDraft step;
   final int index;
-  final int count;
+  final bool canMoveUp;
+  final bool canMoveDown;
+  final bool canAddChild;
   final bool enabled;
   final VoidCallback onEdit;
   final ValueChanged<_StepAction> onAction;
@@ -908,14 +1263,19 @@ class _SubtaskCard extends StatelessWidget {
                 itemBuilder: (_) => [
                   PopupMenuItem(
                     value: _StepAction.up,
-                    enabled: index > 0,
+                    enabled: canMoveUp,
                     child: const Text('Move up'),
                   ),
                   PopupMenuItem(
                     value: _StepAction.down,
-                    enabled: index < count - 1,
+                    enabled: canMoveDown,
                     child: const Text('Move down'),
                   ),
+                  if (canAddChild)
+                    const PopupMenuItem(
+                      value: _StepAction.child,
+                      child: Text('Add nested subtask'),
+                    ),
                   const PopupMenuItem(
                       value: _StepAction.delete, child: Text('Delete subtask')),
                 ],

@@ -8,6 +8,7 @@ import 'package:http/http.dart' show ClientException;
 import '../models/instruction.dart';
 import '../models/journal_entry.dart';
 import '../models/journey_entry.dart';
+import '../models/magic_focus_checkpoint.dart';
 import '../models/motivation_motto.dart';
 import '../models/productivity_snapshot.dart';
 import '../models/reward_money.dart';
@@ -104,6 +105,7 @@ class HiveService {
   static const _mottoSettingsKey = '__motivation_motto_settings__';
   static const _autoJourneyPrefix = 'auto_journey_';
   static const _schemaVersionKey = '__meta_schema_version__';
+  static const _magicFocusKey = '__meta_magic_focus__';
   static const _pendingTaskMoveKey = '__pending_task_move__';
   static const _dirtyProductivityPrefix = '__meta_dirty_productivity__';
   static String dirtyProductivityKey(String date) =>
@@ -1781,6 +1783,27 @@ class HiveService {
         throw StateError('The task no longer exists.');
       });
 
+  MagicFocusCheckpoint? get magicFocusCheckpoint {
+    final saved = _box.get(_magicFocusKey)?.firstOrNull;
+    return saved is Map ? MagicFocusCheckpoint.fromMap(saved) : null;
+  }
+
+  /// Compare session identity so a delayed timer write cannot replace a newer session.
+  Future<void> saveMagicFocus(
+    MagicFocusCheckpoint? checkpoint, {
+    required String? expectedSessionId,
+  }) =>
+      _serializeTaskWrites(() async {
+        if (magicFocusCheckpoint?.sessionId != expectedSessionId) {
+          throw StateError('The focus session changed.');
+        }
+        if (checkpoint == null) {
+          await _box.delete(_magicFocusKey);
+        } else {
+          await _box.put(_magicFocusKey, [checkpoint.toMap()]);
+        }
+      });
+
   Future<void> setTaskStepCompleted(
     Task task,
     String stepId,
@@ -1798,7 +1821,9 @@ class HiveService {
         }
         final steps = taskSteps(current).toList();
         final index = steps.indexWhere((step) => step.id == stepId);
-        if (index < 0 || steps[index].isCancelled) {
+        if (index < 0 ||
+            steps[index].isCancelled ||
+            steps.any((step) => step.parentId == stepId)) {
           throw StateError('The subtask is no longer active.');
         }
         final step = steps[index];
@@ -2605,8 +2630,9 @@ class HiveService {
     final pointEvents = <ProductivityPointEvent>[];
 
     for (final task in tasks) {
-      final phases =
-          task.repeatTask ? const <TaskPhaseInfo>[] : taskSteps(task);
+      final phases = task.repeatTask
+          ? const <TaskPhaseInfo>[]
+          : taskLeafSteps(taskSteps(task));
       if (phases.isNotEmpty) {
         final completedPhases =
             phases.where((phase) => phase.isCompleted).toList();
@@ -3057,7 +3083,8 @@ class HiveService {
         lines.add('😞 ${task.task} missed today');
       }
 
-      for (final phase in taskSteps(task).where((phase) => phase.isCompleted)) {
+      for (final phase in
+          taskLeafSteps(taskSteps(task)).where((phase) => phase.isCompleted)) {
         lines.add(
             '🧩 ${task.task} phase completed: ${phase.name} • +${phase.minutes} min');
       }

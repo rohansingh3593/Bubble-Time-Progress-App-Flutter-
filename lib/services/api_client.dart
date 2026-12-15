@@ -240,6 +240,7 @@ class ApiClient {
     return Task(
       id: localId,
       legacyCloudId: taskId == localId ? null : taskId,
+      magicEstimate: existing?.magicEstimate,
       steps: payload.containsKey('steps')
           ? _decodeSteps(field<List>('steps', const []))
           : existing?.steps,

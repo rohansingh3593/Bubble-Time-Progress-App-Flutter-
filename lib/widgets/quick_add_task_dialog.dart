@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/instruction.dart';
 import '../models/task_model.dart';
 import '../models/task_step.dart';
+import '../models/task_estimate.dart';
 import '../screens/magic_todo/magic_todo_screen.dart';
 import '../services/hive_service.dart';
 import '../services/voice_task_service.dart';
@@ -122,6 +123,7 @@ Future<Task?> showTaskFormDialog(
   int selectedRoutineMinutes =
       normalizeTaskDuration(initialTask?.estimatedMinutes);
   final projectPhases = _ProjectPhaseDraft.fromTask(initialTask);
+  TaskEstimate? magicEstimate = initialTask?.magicEstimate;
   final draftInstructions = <InstructionRule>[];
 
   void setTaskTime(TimeOfDay time) {
@@ -198,6 +200,7 @@ Future<Task?> showTaskFormDialog(
           ? selectedRoutineMinutes
           : _ProjectPhaseDraft.totalMinutes(projectPhases),
       allowBreakdown: !repeatTask,
+      savedEstimate: magicEstimate,
     );
     if (result == null || !dialogContext.mounted) return;
     update(() {
@@ -205,6 +208,7 @@ Future<Task?> showTaskFormDialog(
         nameController.text = title;
         nameError = null;
       }
+      magicEstimate = result.estimate ?? magicEstimate;
       if (result.note != null) {
         descriptionController.text =
             result.withNote(descriptionController.text);
@@ -1356,6 +1360,7 @@ Future<Task?> showTaskFormDialog(
                               recurringSeriesId: initialTask?.recurringSeriesId,
                               preserveLegacySeries: initialTask?.repeatTask == true,
                               steps: _ProjectPhaseDraft.toSteps(projectPhases),
+                              magicEstimate: magicEstimate,
                               task: name,
                               description: mergedDescription,
                               dueDate: taskDueDate,
@@ -2156,6 +2161,7 @@ String _formatPhaseCompletedAt(DateTime? completedAt) {
 
 class _ProjectPhaseDraft {
   final String id;
+  final String? parentId;
   String status;
   int durationMinutes;
   bool urgent;
@@ -2167,6 +2173,7 @@ class _ProjectPhaseDraft {
 
   _ProjectPhaseDraft({
     String? id,
+    this.parentId,
     required this.status,
     required this.durationMinutes,
     required this.nameController,
@@ -2193,6 +2200,7 @@ class _ProjectPhaseDraft {
 
   factory _ProjectPhaseDraft.fromStep(TaskStep step) => _ProjectPhaseDraft(
         id: step.id,
+        parentId: step.parentId,
         status: step.status,
         durationMinutes: step.minutes,
         urgent: step.urgent,
@@ -2214,30 +2222,36 @@ class _ProjectPhaseDraft {
     return steps.map(_ProjectPhaseDraft.fromStep).toList();
   }
 
-  static List<TaskStep> toSteps(List<_ProjectPhaseDraft> phases) => phases
-      .where((phase) =>
-          phase.nameController.text.trim().isNotEmpty ||
-          phase.descriptionController.text.trim().isNotEmpty)
-      .map((phase) => TaskStep(
-            id: phase.id,
-            name: phase.nameController.text.trim(),
-            description: phase.descriptionController.text.trim(),
-            status: phase.status,
-            minutes: phase.durationMinutes,
-            urgent: phase.urgent,
-            important: phase.important,
-            actualMinutes: phase.status == 'Completed'
-                ? (phase.actualMinutes ?? phase.durationMinutes)
-                : null,
-            completedAt: phase.status == 'Completed'
-                ? (phase.completedAt ?? DateTime.now())
-                : null,
-          ))
-      .toList();
+  static List<TaskStep> toSteps(List<_ProjectPhaseDraft> phases) {
+    final active = phases
+        .where((phase) =>
+            phase.nameController.text.trim().isNotEmpty ||
+            phase.descriptionController.text.trim().isNotEmpty)
+        .toList();
+    final ids = active.map((phase) => phase.id).toSet();
+    return active
+        .map((phase) => TaskStep(
+              id: phase.id,
+              parentId: ids.contains(phase.parentId) ? phase.parentId : null,
+              name: phase.nameController.text.trim(),
+              description: phase.descriptionController.text.trim(),
+              status: phase.status,
+              minutes: phase.durationMinutes,
+              urgent: phase.urgent,
+              important: phase.important,
+              actualMinutes: phase.status == 'Completed'
+                  ? (phase.actualMinutes ?? phase.durationMinutes)
+                  : null,
+              completedAt: phase.status == 'Completed'
+                  ? (phase.completedAt ?? DateTime.now())
+                  : null,
+            ))
+        .toList();
+  }
 
   static String inferTaskStatus(
       List<_ProjectPhaseDraft> phases, String fallbackStatus) {
-    final active = toSteps(phases);
+    final active = taskLeafSteps(toSteps(phases));
     if (active.isEmpty) return fallbackStatus;
     final statuses =
         active.map((phase) => phase.status.trim().toLowerCase()).toList();
@@ -2257,6 +2271,7 @@ class _ProjectPhaseDraft {
           ? defaultTaskDurationMinutes
           : phases.first.durationMinutes;
     }
-    return active.fold<int>(0, (sum, step) => sum + step.minutes);
+    return taskLeafSteps(active)
+        .fold<int>(0, (sum, step) => sum + step.minutes);
   }
 }

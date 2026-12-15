@@ -36,6 +36,7 @@ class TaskAdapter extends TypeAdapter<Task> {
       }).toList(),
       legacyCloudId: fields[18] as String?,
       recurringSeriesId: fields[19] as String?,
+      magicEstimate: TaskEstimate.fromMap(fields[20]),
       preserveLegacySeries: true,
     );
   }
@@ -43,7 +44,7 @@ class TaskAdapter extends TypeAdapter<Task> {
   @override
   void write(BinaryWriter writer, Task obj) {
     writer
-      ..writeByte(20)
+      ..writeByte(21)
       ..writeByte(0)
       ..write(obj.task)
       ..writeByte(1)
@@ -83,7 +84,9 @@ class TaskAdapter extends TypeAdapter<Task> {
       ..writeByte(18)
       ..write(obj.legacyCloudId)
       ..writeByte(19)
-      ..write(obj.recurringSeriesId);
+      ..write(obj.recurringSeriesId)
+      ..writeByte(20)
+      ..write(obj.magicEstimate?.toMap());
   }
 
   @override

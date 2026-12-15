@@ -26,6 +26,10 @@ class TaskStep {
   @HiveField(8)
   final DateTime? completedAt;
 
+  /// An optional parent in the same task. Existing records are root steps.
+  @HiveField(9)
+  final String? parentId;
+
   TaskStep({
     String? id,
     required this.name,
@@ -36,6 +40,7 @@ class TaskStep {
     this.important = false,
     this.actualMinutes,
     this.completedAt,
+    this.parentId,
   }) : id = id == null || id.isEmpty ? newEntityId() : id {
     if (minutes <= 0) {
       throw ArgumentError.value(minutes, 'minutes', 'Must be positive');
@@ -60,10 +65,13 @@ class TaskStep {
     bool? important,
     int? actualMinutes,
     DateTime? completedAt,
+    String? parentId,
+    bool clearParent = false,
     bool clearCompletion = false,
   }) =>
       TaskStep(
         id: id ?? this.id,
+        parentId: clearParent ? null : parentId ?? this.parentId,
         name: name ?? this.name,
         description: description ?? this.description,
         status: status ?? this.status,
@@ -77,6 +85,7 @@ class TaskStep {
 
   Map<String, dynamic> toMap() => {
         'id': id,
+        if (parentId != null) 'parent_id': parentId,
         'name': name,
         'description': description,
         'status': status,
@@ -89,6 +98,7 @@ class TaskStep {
 
   factory TaskStep.fromMap(Map<String, dynamic> map) => TaskStep(
         id: map['id'] as String?,
+        parentId: map['parent_id'] as String?,
         name: map['name'] as String,
         description: map['description'] as String? ?? '',
         status: map['status'] as String? ?? 'Not Started',

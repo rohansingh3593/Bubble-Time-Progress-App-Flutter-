@@ -25,6 +25,39 @@ List<int> taskDurationChoices(int current) =>
 List<TaskStep> taskSteps(Task task) =>
     task.steps ?? parseTaskPhases(task.description, idPrefix: task.id);
 
+/// Grouping steps describe work. Only leaves contribute time or rewards.
+List<TaskStep> taskLeafSteps(Iterable<TaskStep> steps) {
+  final parents = steps.map((step) => step.parentId).nonNulls.toSet();
+  return steps.where((step) => !parents.contains(step.id)).toList();
+}
+
+/// Display a hierarchy in sibling order even after edits by a flat editor.
+List<({TaskStep step, int depth})> taskStepTree(List<TaskStep> steps) {
+  final ids = steps.map((step) => step.id).toSet();
+  final children = <String?, List<TaskStep>>{};
+  for (final step in steps) {
+    (children[ids.contains(step.parentId) ? step.parentId : null] ??= [])
+        .add(step);
+  }
+  final visited = <String>{};
+  final result = <({TaskStep step, int depth})>[];
+  void append(TaskStep step, int depth) {
+    if (!visited.add(step.id)) return;
+    result.add((step: step, depth: depth));
+    for (final child in children[step.id] ?? const <TaskStep>[]) {
+      append(child, depth + 1);
+    }
+  }
+
+  for (final root in children[null] ?? const <TaskStep>[]) {
+    append(root, 0);
+  }
+  for (final step in steps) {
+    append(step, 0);
+  }
+  return result;
+}
+
 /// Legacy read path only. New/edited phases are stored as TaskStep records.
 List<TaskStep> parseTaskPhases(String description, {String? idPrefix}) {
   final markerIndex = description.indexOf(taskPhaseMarker);
@@ -111,7 +144,7 @@ String serializeTaskPhase({
 
 int taskPlannedMinutes(Task task) {
   if (task.repeatTask) return normalizeTaskDuration(task.estimatedMinutes);
-  final steps = taskSteps(task);
+  final steps = taskLeafSteps(taskSteps(task));
   if (steps.isNotEmpty) {
     return steps.fold<int>(0, (sum, step) => sum + step.minutes);
   }
@@ -120,7 +153,7 @@ int taskPlannedMinutes(Task task) {
 
 int taskRecordedMinutesForDay(Task task) {
   if (!task.repeatTask) {
-    final steps = taskSteps(task);
+    final steps = taskLeafSteps(taskSteps(task));
     if (steps.isNotEmpty) {
       return steps
           .where((step) => step.isCompleted)

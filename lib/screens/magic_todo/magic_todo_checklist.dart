@@ -7,7 +7,7 @@ import '../../services/hive_service.dart';
 import '../../utils/task_time_utils.dart';
 import '../../widgets/quick_add_task_dialog.dart';
 import '../../widgets/task_completion.dart';
-import 'magic_focus_screen.dart';
+import 'magic_saved_focus.dart';
 import 'magic_todo_layout.dart';
 
 class MagicTodoChecklist extends StatefulWidget {
@@ -20,7 +20,8 @@ class MagicTodoChecklist extends StatefulWidget {
 
   final String taskId;
   final HiveService storage;
-  final Future<void> Function(BuildContext context, Task task) openSuggestions;
+  final Future<void> Function(BuildContext context, Task task,
+      {TaskStep? breakdownTarget}) openSuggestions;
 
   @override
   State<MagicTodoChecklist> createState() => _MagicTodoChecklistState();
@@ -54,23 +55,6 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
         inferPhaseStatus: false,
         onSave: (updated) => widget.storage.saveTaskChanges(task, updated),
       );
-
-  void _focus(Task task, List<TaskStep> pending) {
-    Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => MagicFocusScreen(
-        title: task.task,
-        steps: pending,
-        isPreview: false,
-        onFinishStep: (step, actualMinutes) =>
-            widget.storage.setTaskStepCompleted(
-          task,
-          step.id,
-          true,
-          actualMinutes: actualMinutes,
-        ),
-      ),
-    ));
-  }
 
   void _back() {
     if (!_saving) Navigator.of(context).pop();
@@ -121,7 +105,11 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
     final steps = taskSteps(task);
-    final active = steps.where((step) => !step.isCancelled).toList();
+    final tree = taskStepTree(steps);
+    final leaves = taskLeafSteps(steps).map((step) => step.id).toSet();
+    final active = steps
+        .where((step) => leaves.contains(step.id) && !step.isCancelled)
+        .toList();
     final pending = active.where((step) => !step.isCompleted).toList();
     final completed = taskCompleted(task);
     final future = DateUtils.dateOnly(task.dueDate)
@@ -199,11 +187,18 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
                     icon: const Icon(Icons.auto_awesome_outlined),
                     label: const Text('Suggestions'),
                   ),
-                  if (canCheck && pending.isNotEmpty)
+                  if (canFocusTask(widget.storage, task) &&
+                      (steps.isEmpty || pending.isNotEmpty))
                     TextButton.icon(
-                      onPressed: _saving ? null : () => _focus(task, pending),
+                      onPressed: _saving
+                          ? null
+                          : () => openSavedMagicFocus(
+                              context, widget.storage, task),
                       icon: const Icon(Icons.timer_outlined),
-                      label: const Text('Focus'),
+                      label: Text(
+                          widget.storage.magicFocusCheckpoint?.taskId == task.id
+                              ? 'Resume focus'
+                              : 'Focus'),
                     ),
                 ],
               ),
@@ -219,6 +214,21 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
             ],
           ),
         ),
+        if (task.magicEstimate case final estimate?) ...[
+          const SizedBox(height: 12),
+          MagicPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Time estimate', style: text.titleMedium),
+                Text(
+                    '${estimate.low} min low ? ${estimate.likely} min likely ? ${estimate.high} min high'),
+                Text(estimate.assumptions),
+                Text(estimate.uncertainty),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         MagicPanel(
           padding: 0,
@@ -228,28 +238,57 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
                   child: Text('Add subtasks with Edit task or Suggestions.'),
                 )
               : Column(
-                  children: steps.map((step) {
+                  children: tree.map((node) {
+                    final step = node.step;
+                    final leaf = leaves.contains(step.id);
                     final metadata = [
                       if (step.isCancelled) 'Cancelled',
-                      '${step.isCompleted ? step.recordedMinutes : step.minutes} min',
+                      if (leaf)
+                        '${step.isCompleted ? step.recordedMinutes : step.minutes} min',
                       if (step.description.trim().isNotEmpty) step.description,
                     ].join(' · ');
-                    return CheckboxListTile(
-                      key: ValueKey(step.id),
-                      value: step.isCompleted,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      title: Text(step.name),
-                      subtitle: Text(metadata),
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 12),
-                      onChanged: _saving || !canCheck || step.isCancelled
-                          ? null
-                          : (checked) =>
-                              _save(() => widget.storage.setTaskStepCompleted(
-                                    task,
-                                    step.id,
-                                    checked == true,
-                                  )),
+                    if (!leaf) {
+                      return ListTile(
+                        contentPadding: EdgeInsetsDirectional.only(
+                            start: 12 + 16.0 * node.depth, end: 12),
+                        title: Text(step.name, style: text.titleSmall),
+                        subtitle: metadata.isEmpty ? null : Text(metadata),
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(
+                            child: CheckboxListTile(
+                          key: ValueKey(step.id),
+                          value: step.isCompleted,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(step.name),
+                          subtitle: Text(metadata),
+                          contentPadding: EdgeInsetsDirectional.only(
+                              start: 12 + 16.0 * node.depth, end: 12),
+                          onChanged: _saving || !canCheck || step.isCancelled
+                              ? null
+                              : (checked) => _save(
+                                  () => widget.storage.setTaskStepCompleted(
+                                        task,
+                                        step.id,
+                                        checked == true,
+                                      )),
+                        )),
+                        if (!_saving &&
+                            !completed &&
+                            !step.isCompleted &&
+                            !step.isCancelled &&
+                            node.depth < 2 &&
+                            steps.length < 50)
+                          IconButton(
+                            tooltip: 'Break down ${step.name} further',
+                            onPressed: () => widget.openSuggestions(
+                                context, task,
+                                breakdownTarget: step),
+                            icon: const Icon(Icons.account_tree_outlined),
+                          ),
+                      ],
                     );
                   }).toList(),
                 ),

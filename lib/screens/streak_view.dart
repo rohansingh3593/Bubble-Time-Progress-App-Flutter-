@@ -1519,7 +1519,7 @@ class _ProjectProgressItem {
   }
 
   static List<_ProjectPhaseItem> _phasesForTask(Task task) {
-    final steps = taskSteps(task);
+    final steps = taskLeafSteps(taskSteps(task));
     return [
       for (var i = 0; i < steps.length; i++)
         _ProjectPhaseItem(

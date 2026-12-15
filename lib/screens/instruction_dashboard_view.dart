@@ -1056,7 +1056,7 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
       }
     }
     if (option == null || option.isRoutine) return <String>[];
-    return taskSteps(option.task)
+    return taskLeafSteps(taskSteps(option.task))
         .map((phase) => phase.name)
         .where((name) => name.trim().isNotEmpty)
         .toList();

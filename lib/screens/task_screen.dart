@@ -5,6 +5,7 @@ import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/task_row.dart';
 import '../widgets/recoverable_delete.dart';
 import 'voice_tasks_screen.dart';
+import 'magic_todo/magic_todo_screen.dart';
 
 class TaskScreen extends StatefulWidget {
   final DateTime date;
@@ -54,6 +55,19 @@ class _TaskScreenState extends State<TaskScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Tasks'), actions: [
+          IconButton(
+            tooltip: 'Magic Todo language tools',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            onPressed: () => showMagicTodo(
+              context,
+              title: '',
+              notes: '',
+              savedSteps: const [],
+              minutes: 15,
+              allowBreakdown: false,
+              standalone: true,
+            ),
+          ),
           IconButton(
               tooltip: 'Add by voice',
               icon: const Icon(Icons.mic_none_outlined),

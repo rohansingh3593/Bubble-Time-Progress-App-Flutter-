@@ -76,7 +76,7 @@ class _TaskRowState extends State<TaskRow> {
     final showMagicTodo = !isDailyJournalSystemTask(task);
     final steps = task.repeatTask ? const <TaskStep>[] : taskSteps(task);
     final hasChecklist = showMagicTodo && steps.isNotEmpty;
-    final activeSteps = steps.where((step) => !step.isCancelled);
+    final activeSteps = taskLeafSteps(steps).where((step) => !step.isCancelled);
     final stepCount = activeSteps.length;
     final checked = activeSteps.where((step) => step.isCompleted).length;
     final overdueColor = theme.colorScheme.error;

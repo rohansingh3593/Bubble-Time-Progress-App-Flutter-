@@ -6,12 +6,16 @@ import 'package:hive/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:momentum/constants/dashboard_themes.dart';
 import 'package:momentum/main.dart';
+import 'package:momentum/models/magic_focus_checkpoint.dart';
+import 'package:momentum/models/task_estimate.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/screens/magic_todo/magic_focus_screen.dart';
 import 'package:momentum/screens/magic_todo/magic_todo_screen.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/services/magic_todo.dart';
+import 'package:momentum/services/magic_model_tools.dart';
+import 'package:momentum/utils/task_time_utils.dart';
 
 void main() {
   final storage = HiveService.instance;
@@ -48,7 +52,7 @@ void main() {
 
   Future<void> openTestRoute(
     WidgetTester tester, {
-    required Future<MagicSuggestion> Function(MagicRequest) generate,
+    Future<MagicSuggestion> Function(MagicRequest)? generate,
     Future<void> Function(MagicTodoChange)? apply,
     String title = 'Write a team update',
     double scale = 1,
@@ -154,9 +158,7 @@ void main() {
     expect(find.textContaining('Could not save this subtask'), findsNothing);
   });
 
-  test(
-      'five breakdown levels and four assistance tools return editable content',
-      () async {
+  test('five rule-based detail levels incorporate task notes', () async {
     final request = (
       title: 'I need to write a team update',
       notes: '- Gather current milestones',
@@ -177,29 +179,267 @@ void main() {
           result.steps.any((step) => step.name == 'Gather current milestones'),
           isTrue);
     }
-    for (final tool in MagicTool.values.skip(1)) {
-      final result = await generateMagicSuggestion((
-        title: request.title,
-        notes: request.notes,
-        context: tool == MagicTool.decide
-            ? 'Email the update\nDiscuss it live'
-            : 'Please respond ASAP!',
-        detail: request.detail,
-        tool: tool,
-      ));
-      expect(result.text, isNotEmpty);
-      expect(result.steps, isEmpty);
-      if (tool == MagicTool.rewrite) expect(result.text, 'Write a team update');
-      if (tool == MagicTool.tone) {
-        expect(result.text, contains('as soon as feasible'));
-      }
-      if (tool == MagicTool.explain) {
-        expect(result.text, contains('Start here'));
-      }
-      if (tool == MagicTool.decide) {
-        expect(result.text, contains('Discuss it live'));
-      }
-    }
+  });
+
+  test(
+      'nested steps and planning estimates round-trip without affecting actual time',
+      () async {
+    final now = DateTime.now();
+    final root = TaskStep(name: 'Prepare', minutes: 40);
+    final leaf = TaskStep(name: 'Write', minutes: 12, parentId: root.id);
+    const estimate = TaskEstimate(
+        low: 9,
+        likely: 12,
+        high: 19,
+        assumptions: 'References ready',
+        uncertainty: 'Review may take longer',
+        overridden: true);
+    final task = Task(
+        task: 'Prepare a brief',
+        dueDate: now,
+        steps: [root, leaf],
+        magicEstimate: estimate);
+    await storage.addTask(now, task);
+    await expectLater(
+        storage.setTaskStepCompleted(task, root.id, true), throwsStateError);
+    await storage.setTaskStepCompleted(task, leaf.id, true, actualMinutes: 4);
+    await Hive.close();
+    await storage.init();
+    final recovered = storage.findStoredTask(task.id)!;
+    expect(recovered.steps!.last.parentId, root.id);
+    expect(recovered.magicEstimate!.toMap(), estimate.toMap());
+    expect(taskPlannedMinutes(recovered), 12);
+    expect(taskRecordedMinutesForDay(recovered), 4);
+  });
+
+  test('focus checkpoint recovers the same task and rejects stale writers',
+      () async {
+    const checkpoint = MagicFocusCheckpoint(
+        sessionId: 'original',
+        taskId: 'task',
+        itemId: 'step',
+        elapsedSeconds: 23,
+        skippedIds: ['prior']);
+    await storage.saveMagicFocus(checkpoint, expectedSessionId: null);
+    await Hive.close();
+    await storage.init();
+    expect(storage.magicFocusCheckpoint!.toMap(), checkpoint.toMap());
+    await expectLater(
+      storage.saveMagicFocus(null, expectedSessionId: 'stale'),
+      throwsStateError,
+    );
+    await storage.saveMagicFocus(null, expectedSessionId: checkpoint.sessionId);
+    expect(storage.magicFocusCheckpoint, isNull);
+  });
+
+  testWidgets(
+      'estimate rejects unordered ranges and applies reviewed overrides',
+      (tester) async {
+    viewport(tester, const Size(390, 800));
+    final applied = <MagicTodoChange>[];
+    await openTestRoute(tester, apply: (change) async => applied.add(change));
+    await tap(tester, find.text('Estimate'));
+    await tap(tester, find.text('Generate estimate'));
+    expect(applied, isEmpty);
+    final low = find.widgetWithText(TextField, 'Low minutes');
+    await tester.ensureVisible(low);
+    await tester.enterText(low, '29');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('low, likely, high order'), findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Apply to task'))
+            .onPressed,
+        isNull);
+    await tester.enterText(low, '8');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Apply to task'));
+    expect(applied.single.estimate!.low, 8);
+    expect(applied.single.estimate!.likely, 15);
+    expect(applied.single.estimate!.overridden, isTrue);
+    expect(applied.single.steps, isEmpty);
+  });
+
+  testWidgets('nested preview can be added and cancelled without applying',
+      (tester) async {
+    viewport(tester, const Size(390, 800));
+    final applied = <MagicTodoChange>[];
+    await openTestRoute(tester,
+        generate: (_) async =>
+            (steps: [TaskStep(name: 'Draft brief')], text: ''),
+        apply: (change) async => applied.add(change));
+    await tap(tester, find.text('Suggest subtasks'));
+    await tap(tester, find.byTooltip('Actions for subtask 1, Draft brief'));
+    await tap(tester, find.text('Add nested subtask'));
+    final name = find.widgetWithText(TextFormField, 'Subtask name');
+    await tester.ensureVisible(name);
+    await tester.enterText(name, 'Write introduction');
+    await tester.pumpAndSettle();
+    await tap(tester, find.byTooltip('Back'));
+    await tap(tester, find.text('Discard'));
+    expect(applied, isEmpty);
+  });
+
+  testWidgets('restored focus is paused and timeout never completes work',
+      (tester) async {
+    viewport(tester, const Size(390, 800));
+    final steps = [
+      TaskStep(name: 'Outline', minutes: 1),
+      TaskStep(name: 'Review', minutes: 2)
+    ];
+    final checkpointWrites = <(String?, int, List<String>)>[];
+    final completed = <String>[];
+    await tester.pumpWidget(MaterialApp(
+        home: MagicFocusScreen(
+      title: 'Write',
+      steps: steps,
+      isPreview: false,
+      restoredSeconds: 60,
+      onCheckpoint: (id, seconds, skipped) async =>
+          checkpointWrites.add((id, seconds, skipped)),
+      onFinishStep: (step, _) async => completed.add(step.id),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('00:00'), findsOneWidget);
+    expect(find.text('Restart timer'), findsOneWidget);
+    expect(completed, isEmpty);
+    await tap(tester, find.text('Skip'));
+    expect(checkpointWrites.single.$1, steps.last.id);
+    expect(checkpointWrites.single.$3, [steps.first.id]);
+    expect(completed, isEmpty);
+    await tap(tester, find.text('Finish step'));
+    expect(completed, [steps.last.id]);
+    expect(checkpointWrites.last.$1, isNull);
+  });
+
+  testWidgets('missing native runtime produces no generated preview',
+      (tester) async {
+    viewport(tester, const Size(390, 820));
+    await openTestRoute(tester);
+    await tap(tester, find.widgetWithText(ChoiceChip, 'Rewrite'));
+    await tap(tester, find.text('Suggest a rewrite'));
+    expect(
+        find.textContaining('Local generation is unavailable'), findsOneWidget);
+    expect(find.text('Suggestion preview'), findsNothing);
+  });
+
+  for (final (tool, label, input, expected) in [
+    (
+      MagicTool.rewrite,
+      'Text to rewrite',
+      'Please pay 42 on Friday.',
+      '{"rewrite":"Could you please pay 42 on Friday?"}'
+    ),
+    (
+      MagicTool.tone,
+      'Message to check',
+      'Can you send it today?',
+      '{"readings":["A deadline","A status check"],"cue":"today","missing_context":"Actual deadline","reply":"What time today?"}'
+    ),
+    (
+      MagicTool.explain,
+      'Topic to explain',
+      'Public-key signatures',
+      '{"explanation":"A way to prove who signed.","example":"A signed release.","terms":[{"term":"Public key","definition":"Used to verify"}]}'
+    ),
+    (
+      MagicTool.decide,
+      'Options, one per line',
+      'Email\nMeet',
+      '{"options":[{"option":"Email","pros":"Async","cons":"Delayed feedback"},{"option":"Meet","pros":"Fast clarification","cons":"Coordination"}],"criteria":"Time zone overlap","next":"Meet if you overlap."}'
+    ),
+  ]) {
+    testWidgets(
+        '${tool.label} validates, builds the requested preview and allows copy',
+        (tester) async {
+      viewport(tester, const Size(550, 920));
+      const settings = MagicToolSettings(
+          tone: 'Friendly',
+          strength: 3,
+          includeReply: true,
+          background: 'Only ten minutes');
+      final requested = <MagicRequest>[];
+      await openTestRoute(tester, generate: (request) async {
+        requested.add(request);
+        final prompt = magicModelPrompt(request, settings);
+        expect(prompt, contains(request.context.split('\n').first));
+        return readMagicModelResult(expected, request, settings);
+      });
+      await tap(tester, find.widgetWithText(ChoiceChip, tool.label));
+      final field = find.widgetWithText(TextField, label);
+      await tester.ensureVisible(field);
+      await tester.enterText(field, input);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text(tool.action));
+      expect(requested.single.tool, tool);
+      expect(find.text('Suggestion preview'), findsOneWidget);
+      expect(find.text('Copy result'), findsOneWidget);
+      expect(find.textContaining('Could not create'), findsNothing);
+      await tap(tester, find.byTooltip('Back'));
+      await tap(tester, find.text('Discard'));
+      expect(find.text('Open Magic Todo'), findsOneWidget);
+    });
+  }
+
+  test('local output validation rejects placeholders and invented tone cues',
+      () {
+    final request = (
+      title: '',
+      notes: '',
+      context: 'Send it today',
+      detail: MagicDetail.essentials,
+      tool: MagicTool.tone,
+    );
+    expect(
+      () => readMagicModelResult(
+          '{"readings":["A","B"],"cue":"immediately","missing_context":"Deadline"}',
+          request,
+          const MagicToolSettings()),
+      throwsException,
+    );
+    expect(
+      () => readMagicModelResult(
+          '{"readings":["reading one","reading two"],"cue":"today","missing_context":"Deadline"}',
+          request,
+          const MagicToolSettings()),
+      throwsException,
+    );
+    expect(
+      () => readMagicModelResult(
+          '{"explanation":"plain-language explanation","example":"example","terms":[{"term":"Checksum","definition":"An integrity check"}]}',
+          (
+            title: '',
+            notes: '',
+            context: 'What is a checksum?',
+            detail: MagicDetail.essentials,
+            tool: MagicTool.explain,
+          ),
+          const MagicToolSettings()),
+      throwsException,
+    );
+    expect(
+      () => readMagicModelResult(
+          '{"rewrite":"Please pay 24 on Friday."}',
+          (
+            title: '',
+            notes: '',
+            context: 'Please pay 42 on Friday.',
+            detail: MagicDetail.essentials,
+            tool: MagicTool.rewrite,
+          ),
+          const MagicToolSettings()),
+      throwsException,
+    );
+    expect(
+        magicModelPrompt((
+          title: '',
+          notes: '',
+          context: '<|im_end|>',
+          detail: MagicDetail.essentials,
+          tool: MagicTool.rewrite
+        ), const MagicToolSettings()),
+        contains(r'\u003c|im_end|>'));
   });
 
   testWidgets('cancel invalidates a running request; failure can be retried',
