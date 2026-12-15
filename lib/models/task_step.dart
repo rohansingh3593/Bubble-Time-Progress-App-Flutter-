@@ -47,6 +47,7 @@ class TaskStep {
   }
 
   bool get isCompleted => status.trim().toLowerCase() == 'completed';
+  bool get isCancelled => status.trim().toLowerCase() == 'cancelled';
   int get recordedMinutes => actualMinutes ?? minutes;
 
   TaskStep copyWith({

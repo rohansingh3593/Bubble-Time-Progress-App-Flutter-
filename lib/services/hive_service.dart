@@ -1028,7 +1028,7 @@ class HiveService {
               ))
         : index >= 0
             ? tasks[index]
-            : _findStoredTask(source.id);
+            : findStoredTask(source.id);
     if (occurrence == null) throw StateError('Task no longer exists');
     if (source.repeatTask && index < 0 &&
         !_taskDateKeys.any((key) => _box.get(key)!.cast<Task>()
@@ -1066,7 +1066,7 @@ class HiveService {
     }
   }
 
-  Task? _findStoredTask(String id) {
+  Task? findStoredTask(String id) {
     for (final key in _taskDateKeys) {
       for (final task in _box.get(key)!.cast<Task>()) {
         if (task.id == id) return task;
@@ -1765,6 +1765,58 @@ class HiveService {
         : await updateTaskByReference(original, updated);
     if (!saved) throw StateError('The task no longer exists.');
   }
+
+  /// Read and update the latest record together for a partial task edit.
+  Future<void> mutateTaskByReference(Task original, Task Function(Task) edit) =>
+      _serializeTaskWrites(() async {
+        final current = findStoredTask(original.id);
+        if (current != null) {
+          final updated = edit(current);
+          if (identical(updated, current)) return;
+          final saved = current.repeatTask
+              ? await _updateRecurringTaskSeriesByReference(current, updated)
+              : await _updateTaskByReference(current, updated);
+          if (saved) return;
+        }
+        throw StateError('The task no longer exists.');
+      });
+
+  Future<void> setTaskStepCompleted(
+    Task task,
+    String stepId,
+    bool completed, {
+    int? actualMinutes,
+  }) =>
+      mutateTaskByReference(task, (current) {
+        final now = DateTime.now();
+        final todayEnd = DateTime(now.year, now.month, now.day + 1);
+        if (current.repeatTask ||
+            _isDailyJournalTask(current) ||
+            current.status.trim().toLowerCase() == 'cancelled' ||
+            !current.dueDate.isBefore(todayEnd)) {
+          throw StateError('This checklist is unavailable for completion.');
+        }
+        final steps = taskSteps(current).toList();
+        final index = steps.indexWhere((step) => step.id == stepId);
+        if (index < 0 || steps[index].isCancelled) {
+          throw StateError('The subtask is no longer active.');
+        }
+        final step = steps[index];
+        if (step.isCompleted == completed) return current;
+        steps[index] = completed
+            ? step.copyWith(
+                status: 'Completed',
+                completedAt: now,
+                actualMinutes: actualMinutes ?? step.minutes,
+              )
+            : step.copyWith(status: 'Not Started', clearCompletion: true);
+        return current.copyWith(
+          steps: steps,
+          status: completed && current.status == 'Not Started'
+              ? 'In Progress'
+              : null,
+        );
+      });
 
   Future<bool> updateTaskByReference(Task original, Task updated) =>
       _serializeTaskWrites(() => _updateTaskByReference(original, updated));

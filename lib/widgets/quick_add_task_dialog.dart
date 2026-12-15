@@ -5,12 +5,14 @@ import 'package:image_picker/image_picker.dart';
 import '../models/instruction.dart';
 import '../models/task_model.dart';
 import '../models/task_step.dart';
+import '../screens/magic_todo/magic_todo_screen.dart';
 import '../services/hive_service.dart';
 import '../services/voice_task_service.dart';
 import '../utils/entity_id.dart';
 import '../utils/task_time_utils.dart';
 import '../utils/text_formatters.dart';
 import 'recoverable_delete.dart';
+import 'routine_occurrence_dialog.dart';
 import 'task_voice_dialog.dart';
 
 const List<String> _priorityOptions = [
@@ -65,6 +67,7 @@ Future<Task?> showTaskFormDialog(
   String title = 'Add Task',
   String actionLabel = 'Add Task',
   List<String> reviewNotes = const [],
+  bool inferPhaseStatus = true,
   Future<void> Function()? onDelete,
   Future<void> Function()? onRestore,
   Future<void> Function(Task task)? onSave,
@@ -76,6 +79,7 @@ Future<Task?> showTaskFormDialog(
   String? nameError;
   String? saveError;
   List<String> voiceNotes = const [];
+  String? magicNotice;
   final initialDescription =
       initialTask == null ? '' : taskDescriptionForEditing(initialTask);
   final initialSchedule = _parseSchedule(initialDescription);
@@ -182,6 +186,44 @@ Future<Task?> showTaskFormDialog(
     });
   }
 
+  Future<void> useMagicTodo(
+      BuildContext dialogContext, StateSetter update) async {
+    final steps = _ProjectPhaseDraft.toSteps(projectPhases);
+    final result = await showMagicTodo(
+      dialogContext,
+      title: nameController.text.trim(),
+      notes: descriptionController.text,
+      savedSteps: repeatTask ? const [] : steps,
+      minutes: repeatTask
+          ? selectedRoutineMinutes
+          : _ProjectPhaseDraft.totalMinutes(projectPhases),
+      allowBreakdown: !repeatTask,
+    );
+    if (result == null || !dialogContext.mounted) return;
+    update(() {
+      if (result.title case final title?) {
+        nameController.text = title;
+        nameError = null;
+      }
+      if (result.note != null) {
+        descriptionController.text =
+            result.withNote(descriptionController.text);
+        advanced = true;
+      }
+      if (result.steps.isNotEmpty) {
+        if (steps.isEmpty && projectPhases.length == 1) {
+          final placeholder = projectPhases.removeLast();
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => placeholder.dispose());
+        }
+        projectPhases.addAll(result.steps.map(_ProjectPhaseDraft.fromStep));
+      }
+      magicNotice = result.steps.isEmpty
+          ? 'Magic Todo applied to draft. Save the task to keep it.'
+          : 'Plan added to draft. Save the task to start using the checklist.';
+    });
+  }
+
   void syncStatusForTaskType() {
     if (repeatTask) {
       selectedStatus = 'Not Updated';
@@ -275,15 +317,42 @@ Future<Task?> showTaskFormDialog(
                         ),
                         Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: TextButton.icon(
-                            icon: const Icon(Icons.mic_none_outlined),
-                            label: Text(
-                                isEditing ? 'Update by voice' : 'Add by voice'),
-                            onPressed: saving
-                                ? null
-                                : () => useVoice(context, setDialogState),
+                          child: Wrap(
+                            spacing: 4,
+                            children: [
+                              TextButton.icon(
+                                icon: const Icon(Icons.mic_none_outlined),
+                                label: Text(isEditing
+                                    ? 'Update by voice'
+                                    : 'Add by voice'),
+                                onPressed: saving
+                                    ? null
+                                    : () => useVoice(context, setDialogState),
+                              ),
+                              if (initialTask == null ||
+                                  !isDailyJournalSystemTask(initialTask))
+                                TextButton.icon(
+                                  icon: const Icon(Icons.auto_awesome_outlined),
+                                  label: const Text('Magic Todo'),
+                                  style: TextButton.styleFrom(
+                                      minimumSize: const Size(48, 48)),
+                                  onPressed: saving
+                                      ? null
+                                      : () =>
+                                          useMagicTodo(context, setDialogState),
+                                ),
+                            ],
                           ),
                         ),
+                        if (magicNotice case final notice?)
+                          Semantics(
+                            liveRegion: true,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Text(notice,
+                                  style: Theme.of(context).textTheme.bodySmall),
+                            ),
+                          ),
                         const SizedBox(height: 12),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -1245,8 +1314,10 @@ Future<Task?> showTaskFormDialog(
                                 );
                           final inferredStatus = repeatTask
                               ? 'Not Updated'
-                              : _ProjectPhaseDraft.inferTaskStatus(
-                                  projectPhases, selectedStatus);
+                              : inferPhaseStatus
+                                  ? _ProjectPhaseDraft.inferTaskStatus(
+                                      projectPhases, selectedStatus)
+                                  : selectedStatus;
 
                           final taskDueDate = repeatTask &&
                                   scheduleEnabled &&

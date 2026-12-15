@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import '../models/task_model.dart';
+import '../models/task_step.dart';
 import '../services/hive_service.dart';
+import '../utils/task_time_utils.dart';
+import 'magic_todo_task_action.dart';
+import 'routine_occurrence_dialog.dart';
 import 'task_completion.dart';
 
 class TaskRow extends StatefulWidget {
@@ -69,6 +73,12 @@ class _TaskRowState extends State<TaskRow> {
         task.status != 'Cancelled' &&
         DateUtils.dateOnly(widget.date).isBefore(today);
     final theme = Theme.of(context);
+    final showMagicTodo = !isDailyJournalSystemTask(task);
+    final steps = task.repeatTask ? const <TaskStep>[] : taskSteps(task);
+    final hasChecklist = showMagicTodo && steps.isNotEmpty;
+    final activeSteps = steps.where((step) => !step.isCancelled);
+    final stepCount = activeSteps.length;
+    final checked = activeSteps.where((step) => step.isCompleted).length;
     final overdueColor = theme.colorScheme.error;
     final metadata = [
       if (overdue) 'Overdue',
@@ -107,64 +117,80 @@ class _TaskRowState extends State<TaskRow> {
                           if (mounted) setState(() => _busy = false);
                         })),
           Expanded(
-              child: InkWell(
-                  onTap: _busy ? null : widget.onEdit,
-                  child: Padding(
-                      padding: EdgeInsets.symmetric(
-                          vertical: widget.compact ? 8 : 12),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(task.task,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    decoration: complete
-                                        ? TextDecoration.lineThrough
-                                        : null)),
-                            if (widget.emphasizeSchedule && time != null) ...[
-                              const SizedBox(height: 2),
-                              Row(
-                                children: [
-                                  Icon(Icons.schedule,
-                                      size: 16,
-                                      color:
-                                          theme.colorScheme.onSurfaceVariant),
-                                  const SizedBox(width: 4),
-                                  Text(time.format(context),
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                              color:
-                                                  theme.colorScheme.onSurface,
-                                              fontWeight: FontWeight.w500)),
-                                  if (metadata.isNotEmpty) ...[
-                                    const SizedBox(width: 8),
-                                    Flexible(
-                                      child: Text(metadata,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                  color: overdue
-                                                      ? overdueColor
-                                                      : theme.colorScheme
-                                                          .onSurfaceVariant)),
-                                    ),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                InkWell(
+                    onTap: _busy ? null : widget.onEdit,
+                    child: Padding(
+                        padding: EdgeInsets.symmetric(
+                            vertical: widget.compact ? 8 : 12),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(task.task,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      decoration: complete
+                                          ? TextDecoration.lineThrough
+                                          : null)),
+                              if (widget.emphasizeSchedule && time != null) ...[
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    Icon(Icons.schedule,
+                                        size: 16,
+                                        color:
+                                            theme.colorScheme.onSurfaceVariant),
+                                    const SizedBox(width: 4),
+                                    Text(time.format(context),
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                                color:
+                                                    theme.colorScheme.onSurface,
+                                                fontWeight: FontWeight.w500)),
+                                    if (metadata.isNotEmpty) ...[
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(metadata,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                    color: overdue
+                                                        ? overdueColor
+                                                        : theme.colorScheme
+                                                            .onSurfaceVariant)),
+                                      ),
+                                    ],
                                   ],
-                                ],
-                              ),
-                            ] else ...[
-                              const SizedBox(height: 4),
-                              Text(metadata,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                      color: overdue
-                                          ? overdueColor
-                                          : theme
-                                              .colorScheme.onSurfaceVariant)),
-                            ],
-                            if (widget.details != null)
-                              Text(widget.details!,
-                                  style: theme.textTheme.bodySmall),
-                          ])))),
+                                ),
+                              ] else ...[
+                                const SizedBox(height: 4),
+                                Text(metadata,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                        color: overdue
+                                            ? overdueColor
+                                            : theme
+                                                .colorScheme.onSurfaceVariant)),
+                              ],
+                              if (widget.details != null)
+                                Text(widget.details!,
+                                    style: theme.textTheme.bodySmall),
+                            ]))),
+                if (hasChecklist)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: MagicTodoTaskAction(
+                      task: task,
+                      storage: widget.service,
+                      enabled: !_busy,
+                      checklistLabel: stepCount == 0
+                          ? 'Open checklist'
+                          : '$checked of $stepCount ${stepCount == 1 ? 'subtask' : 'subtasks'}',
+                    ),
+                  ),
+              ])),
           if (_busy)
             const Padding(
                 padding: EdgeInsets.all(12),
@@ -173,6 +199,9 @@ class _TaskRowState extends State<TaskRow> {
                     height: 18,
                     child: CircularProgressIndicator(
                         strokeWidth: 2, semanticsLabel: 'Saving task'))),
+          if (showMagicTodo && !hasChecklist)
+            MagicTodoTaskAction(
+                task: task, storage: widget.service, enabled: !_busy),
           if (widget.onEdit != null || widget.onDelete != null || canMove)
             PopupMenuButton<String>(
               enabled: !_busy,
