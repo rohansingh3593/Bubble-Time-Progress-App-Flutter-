@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -570,6 +571,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
     };
     final editEnabled = !_loading && !_saving && !_importing;
     final usesModel = !_breakdown || _useModel;
+    final modelUnavailableOnWeb = kIsWeb && usesModel;
     return MagicPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -591,18 +593,25 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
             MagicTool.decide =>
               'Compare options against the constraints you provide.',
           }),
+          if (modelUnavailableOnWeb) ...[
+            const SizedBox(height: 6),
+            Text(MagicLocalModel.noRuntime.message),
+          ],
           if (_breakdown) ...[
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Use local language model'),
-              subtitle: Text(_useModel
-                  ? 'Generate task-specific steps.'
-                  : 'Use rule-based starting points.'),
-              value: _useModel,
-              onChanged: editEnabled
-                  ? (value) => setState(() => _useModel = value)
-                  : null,
-            ),
+            if (kIsWeb)
+              const Text('Use rule-based starting points.')
+            else
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Use local language model'),
+                subtitle: Text(_useModel
+                    ? 'Generate task-specific steps.'
+                    : 'Use rule-based starting points.'),
+                value: _useModel,
+                onChanged: editEnabled
+                    ? (value) => setState(() => _useModel = value)
+                    : null,
+              ),
             Wrap(
               spacing: 8,
               runSpacing: 4,
@@ -638,11 +647,12 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                 if (_inputError != null) setState(() => _inputError = null);
               },
             ),
-            TextButton.icon(
-              onPressed: editEnabled ? _dictate : null,
-              icon: const Icon(Icons.mic_none),
-              label: const Text('Dictate input'),
-            ),
+            if (!kIsWeb)
+              TextButton.icon(
+                onPressed: editEnabled ? _dictate : null,
+                icon: const Icon(Icons.mic_none),
+                label: const Text('Dictate input'),
+              ),
           ],
           if (_tool == MagicTool.rewrite) ...[
             const SizedBox(height: 8),
@@ -728,14 +738,16 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                     child: const Text('Cancel suggestion'))
               else
                 FilledButton.tonalIcon(
-                  onPressed: !editEnabled || (_breakdown && _nodeLimit == 0)
+                  onPressed: !editEnabled ||
+                          modelUnavailableOnWeb ||
+                          (_breakdown && _nodeLimit == 0)
                       ? null
                       : _generate,
                   icon: Icon(
                       _review ? Icons.refresh : Icons.auto_awesome_outlined),
                   label: Text(_review ? 'Regenerate' : _tool.action),
                 ),
-              if (usesModel)
+              if (usesModel && !modelUnavailableOnWeb)
                 OutlinedButton.icon(
                   onPressed: editEnabled ? _importModel : null,
                   icon: const Icon(Icons.folder_open),
