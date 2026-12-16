@@ -5,11 +5,8 @@ if (Test-Path Variable:PSNativeCommandUseErrorActionPreference) {
 }
 $script:Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $script:Config = Get-Content -LiteralPath (Join-Path $Root 'config/local_test_config.json') -Raw | ConvertFrom-Json
-if (-not [IO.Path]::IsPathRooted($Config.original_repo)) {
-    $Config.original_repo = [IO.Path]::GetFullPath((Join-Path $Root $Config.original_repo))
-}
-$script:AppRoot = $Config.original_repo
-$script:ArtifactRoot = Join-Path (Split-Path -Parent $Root) 'artifacts'
+$script:AppRoot = Split-Path -Parent $Root
+$script:ArtifactRoot = Join-Path $AppRoot 'artifacts'
 $script:FixtureRoot = Join-Path $ArtifactRoot 'test_data'
 $script:StorageRoot = Join-Path $ArtifactRoot 'storage'
 $script:Baseline = Join-Path $ArtifactRoot 'baseline'
@@ -24,15 +21,9 @@ $script:Defines = @('--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=false',
 
 function Assert-QaPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
-    $original = [IO.Path]::GetFullPath($Config.original_repo).TrimEnd('\')
-    $inRepoQa = Join-Path $original 'Momentum_Local_Testing'
-    $isInRepoQa = $Root.Equals($inRepoQa, 'OrdinalIgnoreCase')
     $inQaFolder = $full.Equals($Root, 'OrdinalIgnoreCase') -or $full.StartsWith($Root + '\', 'OrdinalIgnoreCase')
-    $inArtifacts = $isInRepoQa -and ($full.Equals($ArtifactRoot, 'OrdinalIgnoreCase') -or
-        $full.StartsWith($ArtifactRoot + '\', 'OrdinalIgnoreCase'))
-    if ($Root.Equals($original, 'OrdinalIgnoreCase') -or
-        ($Root.StartsWith($original + '\', 'OrdinalIgnoreCase') -and -not $isInRepoQa) -or
-        -not ($inQaFolder -or $inArtifacts)) {
+    $inArtifacts = $full.Equals($ArtifactRoot, 'OrdinalIgnoreCase') -or $full.StartsWith($ArtifactRoot + '\', 'OrdinalIgnoreCase')
+    if ((Split-Path -Leaf $Root) -ne 'Momentum_Local_Testing' -or -not ($inQaFolder -or $inArtifacts)) {
         throw "Path is outside the QA workspace and artifact folder: $Path"
     }
     $itemPath = $full
@@ -87,7 +78,7 @@ function Invoke-Logged([string]$File, [string[]]$Arguments, [string]$Log) {
 
 function Assert-AppCheckout {
     $top = Invoke-Checked git @('-C', $AppRoot, 'rev-parse', '--show-toplevel')
-    if ([IO.Path]::GetFullPath($top) -ne $AppRoot -or (Split-Path -Parent $Root) -ne $AppRoot -or
+    if ([IO.Path]::GetFullPath($top) -ne $AppRoot -or
         -not (Test-Path -LiteralPath (Join-Path $AppRoot 'pubspec.yaml') -PathType Leaf)) {
         throw 'Run the QA scripts from Momentum_Local_Testing inside the Momentum app checkout.'
     }
@@ -188,8 +179,8 @@ function Get-VerifiedBaseline {
         throw 'The verified Hive baseline is missing. Run seed_test_data.ps1.'
     }
     $meta = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-    if ($meta.commit -ne $Config.commit -or (Get-FileHash -LiteralPath $db).Hash -ne $meta.databaseSha256) {
-        throw 'The baseline failed its commit or checksum check.'
+    if ($meta.commit -ne $Config.fixture_id -or (Get-FileHash -LiteralPath $db).Hash -ne $meta.databaseSha256) {
+        throw 'The baseline failed its fixture identity or checksum check.'
     }
     return $db
 }
@@ -204,7 +195,7 @@ function Save-RuntimeBackup([string]$Platform, [string]$Source) {
     Copy-Item -LiteralPath $Source -Destination $destination
     @{
         platform = $Platform
-        commit = $Config.commit
+        commit = $Config.fixture_id
         databaseSha256 = (Get-FileHash -LiteralPath $destination).Hash
         createdAt = (Get-Date).ToString('o')
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $target 'backup.json') -Encoding UTF8
@@ -223,7 +214,7 @@ function Get-VerifiedBackup([string]$Platform, [string]$Name) {
     Assert-QaPath $db
     Assert-QaPath $marker
     $meta = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-    if ($meta.platform -ne $Platform -or $meta.commit -ne $Config.commit -or
+    if ($meta.platform -ne $Platform -or $meta.commit -ne $Config.fixture_id -or
         (Get-FileHash -LiteralPath $db).Hash -ne $meta.databaseSha256) {
         throw 'Backup identity or checksum does not match.'
     }

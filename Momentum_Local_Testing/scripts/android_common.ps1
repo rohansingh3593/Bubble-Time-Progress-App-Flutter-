@@ -37,7 +37,7 @@ function Assert-DedicatedAvd {
     $paths = @(Get-Content -LiteralPath $AvdIni | Where-Object { $_ -match '^path=' })
     if ($paths.Count -ne 1 -or [IO.Path]::GetFullPath($paths[0].Substring(5)) -ne $AvdFolder -or
         $owner.avd -ne $Config.android.avd_name -or $owner.image -ne $Config.android.image -or
-        $owner.port -ne $Config.android.port -or $owner.commit -ne $Config.commit) {
+        $owner.port -ne $Config.android.port -or $owner.commit -ne $Config.fixture_id) {
         throw 'The registered AVD identity or storage path differs from QA configuration.'
     }
 }
@@ -72,7 +72,7 @@ function Start-QaAvd([switch]$ShowEmulator) {
         New-Item -ItemType Directory -Path $env:ANDROID_AVD_HOME -Force | Out-Null
         'no' | & $AvdManager create avd -n $Config.android.avd_name -k $Config.android.image -p $AvdFolder
         if ($LASTEXITCODE -ne 0) { throw 'AVD creation failed. Verify the installed system image.' }
-        @{avd=$Config.android.avd_name; image=$Config.android.image; port=$Config.android.port; commit=$Config.commit} |
+        @{avd=$Config.android.avd_name; image=$Config.android.image; port=$Config.android.port; commit=$Config.fixture_id} |
             ConvertTo-Json | Set-Content -LiteralPath $AvdMarker -Encoding UTF8
     }
     Assert-DedicatedAvd
@@ -118,7 +118,7 @@ function Assert-AndroidOwnedApp {
     }
     $owner = Get-Content -LiteralPath $AppMarker -Raw | ConvertFrom-Json
     if ($owner.package -ne $Package -or $owner.token -notmatch '^[0-9a-f]{32}$' -or
-        $owner.commit -ne $Config.commit -or
+        $owner.commit -ne $Config.fixture_id -or
         (Invoke-Adb @('shell',"run-as $Package cat files/momentum-local-qa.owner")) -ne $owner.token) {
         throw 'The installed app did not prove QA data ownership.'
     }
@@ -180,7 +180,7 @@ function Register-QaAndroidApp([string]$Apk, [switch]$Reinstall) {
         if (Test-AndroidDb) { throw 'A fresh install unexpectedly contains a Hive database.' }
         Invoke-Adb @('shell',"run-as $Package mkdir -p files") | Out-Null
         Invoke-Adb @('shell',"run-as $Package sh -c 'echo $token > files/momentum-local-qa.owner'") | Out-Null
-        @{token=$token; package=$Package; commit=$Config.commit; apkSha256=$apkSha256} |
+        @{token=$token; package=$Package; commit=$Config.fixture_id; apkSha256=$apkSha256} |
             ConvertTo-Json | Set-Content -LiteralPath $AppMarker -Encoding UTF8
     } else {
         Assert-AndroidOwnedApp

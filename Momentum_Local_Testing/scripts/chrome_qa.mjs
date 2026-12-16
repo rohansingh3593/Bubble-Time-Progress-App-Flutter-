@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, watch, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,14 +9,15 @@ import { crc32 } from 'node:zlib';
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const cfg = readJson(join(root, 'config', 'local_test_config.json'));
-const [mode = 'run', chrome, backupName] = process.argv.slice(2);
+const [mode = 'run', chrome, option, force] = process.argv.slice(2);
+const appRoot = dirname(root);
 const artifacts = join(dirname(root), 'artifacts');
 const backupRoot = join(artifacts, 'backups');
 const state = join(artifacts, 'storage', 'chrome');
 const profile = join(state, 'profile');
 const marks = join(state, 'owner.json');
 const activePort = join(profile, 'DevToolsActivePort');
-const site = join(root, 'workspace', 'chrome-app');
+let site = join(root, 'workspace', 'chrome-app');
 const origin = 'http://127.0.0.1:48207';
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '');
 const bootSession = randomUUID();
@@ -54,6 +55,82 @@ function sha(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+function observeSource() {
+  const folders = ['lib', 'web', 'assets', 'native'];
+  const manifests = ['pubspec.yaml', 'pubspec.lock'];
+  const manifestHash = name => {
+    try { return sha(readFileSync(join(appRoot, name))); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  };
+  const hashes = new Map(manifests.map(name => [name, manifestHash(name)]));
+  const changed = { time: 0, dependencies: false };
+  const watchers = new Map();
+  const mark = (dependency = false) => {
+    changed.time = Date.now();
+    changed.dependencies ||= dependency;
+  };
+  const attach = name => {
+    watchers.get(name)?.close();
+    watchers.delete(name);
+    const path = join(appRoot, name);
+    if (!existsSync(path)) return;
+    try {
+      const watcher = watch(path, { recursive: true }, () => mark());
+      watcher.on('error', error => console.error(`Watching ${name} failed: ${error.message}`));
+      watchers.set(name, watcher);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  };
+  const rootWatcher = watch(appRoot, (event, name) => {
+    if (manifests.includes(name)) {
+      const hash = manifestHash(name);
+      if (hash !== hashes.get(name)) { hashes.set(name, hash); mark(true); }
+    }
+    if (event === 'rename' && folders.includes(name)) {
+      mark();
+      attach(name);
+    }
+  });
+  folders.forEach(attach);
+  return { changed, close() { rootWatcher.close(); watchers.forEach(watcher => watcher.close()); } };
+}
+
+async function buildWeb(output, { rebuild = false, dependencies = false } = {}) {
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+    join(root, 'scripts', 'run_chrome.ps1'), '-BuildOnly', output];
+  if (rebuild) args.push('-Rebuild');
+  if (dependencies) args.push('-RefreshDependencies');
+  const worker = spawn(option, args, { windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] });
+  return new Promise((resolveBuild, rejectBuild) => {
+    worker.once('error', rejectBuild);
+    worker.once('close', code => resolveBuild(code === 0));
+  });
+}
+
+async function followSource(cdp, browser, changed) {
+  let output = 'chrome-watch-b';
+  while (browser.exitCode === null && browser.signalCode === null) {
+    await delay(350);
+    if (!changed.time || Date.now() - changed.time < 750) continue;
+    if (browser.exitCode !== null || browser.signalCode !== null) return;
+    const dependencies = changed.dependencies;
+    changed.time = 0;
+    changed.dependencies = false;
+    console.log('Source changes detected. Rebuilding the local Chrome app...');
+    if (!await buildWeb(output, { rebuild: true, dependencies })) {
+      changed.dependencies ||= dependencies;
+      console.error('The rebuild failed. Chrome is still running the last successful build. Save another edit to retry.');
+      continue;
+    }
+    if (browser.exitCode !== null || browser.signalCode !== null) return;
+    site = safe(join(root, 'workspace', output));
+    output = output === 'chrome-watch-a' ? 'chrome-watch-b' : 'chrome-watch-a';
+    await cdp.send('Page.reload', { ignoreCache: true });
+    console.log('Chrome reloaded the updated local build.');
+  }
+}
+
 function loadBaseline() {
   const lock = readFileSync(join(dirname(root), 'pubspec.lock'), 'utf8');
   const hive = lock.match(/^  hive:\r?\n([\s\S]+?)(?=^  \S|^\S|(?![\s\S]))/m);
@@ -64,7 +141,7 @@ function loadBaseline() {
   const baseline = existsSync(saved) ? saved : join(root, 'storage', 'baseline');
   const definition = readJson(safe(join(baseline, 'baseline.json')));
   const bytes = readFileSync(safe(join(baseline, 'tasksbox.hive')));
-  if (definition.commit !== cfg.commit || definition.databaseSha256.toLowerCase() !== sha(bytes)) {
+  if (definition.commit !== cfg.fixture_id || definition.databaseSha256.toLowerCase() !== sha(bytes)) {
     throw new Error('The baseline Hive file failed its pinned checksum.');
   }
 
@@ -101,10 +178,10 @@ function profileOwner() {
   safe(profile);
   if (!existsSync(marks)) {
     if (existsSync(profile)) throw new Error('The Chrome profile has no QA ownership record.');
-    writeJson(marks, { id: randomUUID(), origin, commit: cfg.commit });
+    writeJson(marks, { id: randomUUID(), origin, commit: cfg.fixture_id });
   }
   const owner = readJson(safe(marks));
-  if (owner.origin !== origin || owner.commit !== cfg.commit || !/^[0-9a-f-]{36}$/.test(owner.id)) {
+  if (owner.origin !== origin || owner.commit !== cfg.fixture_id || !/^[0-9a-f-]{36}$/.test(owner.id)) {
     throw new Error('The Chrome profile ownership record is invalid.');
   }
   return owner;
@@ -371,7 +448,7 @@ function saveBackup(rows) {
   const folder = safe(join(backupRoot, name));
   mkdirSync(safe(backupRoot), { recursive: true });
   mkdirSync(folder);
-  writeJson(join(folder, 'indexeddb.json'), { platform: 'chrome', origin, commit: cfg.commit, checksum: sha(JSON.stringify(rows)), rows });
+  writeJson(join(folder, 'indexeddb.json'), { platform: 'chrome', origin, commit: cfg.fixture_id, checksum: sha(JSON.stringify(rows)), rows });
   return name;
 }
 
@@ -383,7 +460,7 @@ function readBackup(name) {
   const folder = existsSync(saved) ? saved : join(root, 'backups', name);
   const file = readJson(safe(join(folder, 'indexeddb.json')));
   assertRows(file.rows);
-  if (file.origin !== origin || file.platform !== 'chrome' || file.commit !== cfg.commit ||
+  if (file.origin !== origin || file.platform !== 'chrome' || file.commit !== cfg.fixture_id ||
       file.checksum !== sha(JSON.stringify(file.rows))) {
     throw new Error('The Chrome backup identity or checksum differs.');
   }
@@ -460,13 +537,13 @@ async function auditBuild(baseline) {
 }
 
 async function main() {
-  if (process.platform !== 'win32' || !['run', 'check', 'audit', 'backup', 'reset', 'restore'].includes(mode) ||
+  if (process.platform !== 'win32' || !['run', 'watch', 'check', 'audit', 'backup', 'reset', 'restore'].includes(mode) ||
       !chrome || basename(chrome).toLowerCase() !== 'chrome.exe' || !existsSync(chrome) ||
       typeof WebSocket !== 'function' || typeof crc32 !== 'function') {
     throw new Error('Use the Chrome QA launcher with Google Chrome and Node.js 22.15 or newer.');
   }
   const baseline = loadBaseline();
-  if (!existsSync(safe(join(site, 'main.dart.js')))) throw new Error('Build the isolated Flutter web app first.');
+  if (mode !== 'watch' && !existsSync(safe(join(site, 'main.dart.js')))) throw new Error('Build the isolated Flutter web app first.');
   if (mode === 'audit') { await auditBuild(baseline); return; }
   const owner = profileOwner();
   const server = createServer(serve);
@@ -477,18 +554,26 @@ async function main() {
   const browserLog = openSync(safe(join(root, 'logs', 'chrome-browser-' + stamp + '.log')), 'wx');
   let child;
   let cdp;
+  let source;
   let close = Promise.resolve();
   try {
+    if (mode === 'watch') {
+      source = observeSource();
+      const output = 'chrome-watch-a';
+      if (!await buildWeb(output, { rebuild: force === 'rebuild' })) throw new Error('The first Chrome watch build failed.');
+      site = safe(join(root, 'workspace', output));
+    }
+    const visible = mode === 'run' || mode === 'watch';
     const args = [
       '--user-data-dir=' + profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
       '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-background-mode',
       '--disable-sync', '--disable-component-update', '--disable-extensions', '--force-renderer-accessibility',
       '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1',
       '--enable-logging=stderr', '--window-size=1280,950',
-      ...(mode === 'run' ? ['--app=' + boot] : ['--headless', boot]),
+      ...(visible ? ['--app=' + boot] : ['--headless', boot]),
     ];
     const launched = Date.now();
-    child = spawn(chrome, args, { windowsHide: mode !== 'run', stdio: ['ignore', browserLog, browserLog] });
+    child = spawn(chrome, args, { windowsHide: !visible, stdio: ['ignore', browserLog, browserLog] });
     close = new Promise(resolveClose => { child.once('close', resolveClose); child.once('error', resolveClose); });
     cdp = await waitForTab(launched, child);
     await waitForBootPage(cdp);
@@ -499,11 +584,11 @@ async function main() {
     if (mode === 'backup') {
       console.log('Saved ' + saveBackup(await database('inspect')));
     } else if (mode === 'reset' || mode === 'restore') {
-      const source = mode === 'reset' ? baseline.rows : readBackup(backupName);
+      const snapshot = mode === 'reset' ? baseline.rows : readBackup(option);
       const previous = saveBackup(await database('inspect'));
-      await database('replace', source);
+      await database('replace', snapshot);
       const actual = new Map((await database('inspect')).map(row => [row[0], JSON.stringify(row)]));
-      if (actual.size !== source.length || source.some(row => actual.get(row[0]) !== JSON.stringify(row))) {
+      if (actual.size !== snapshot.length || snapshot.some(row => actual.get(row[0]) !== JSON.stringify(row))) {
         throw new Error('Chrome post-restore verification failed. Previous QA data is in ' + previous);
       }
       console.log('Verified the replaced Chrome database. The previous database is in ' + previous);
@@ -521,10 +606,14 @@ async function main() {
       else {
         await cdp.send('Page.navigate', { url: origin + '/' });
         console.log('Momentum Chrome QA is open at ' + origin + '. Close the QA window to end the session.');
-        await close;
+        if (source) {
+          console.log('Watching the local Flutter code, assets, and dependency files for changes.');
+          await followSource(cdp, child, source.changed);
+        } else await close;
       }
     }
   } finally {
+    source?.close();
     if (child?.pid && child.exitCode === null) {
       if (cdp) {
         try { await Promise.race([cdp.send('Browser.close'), delay(2000)]); } catch { /* Browser can close before replying. */ }

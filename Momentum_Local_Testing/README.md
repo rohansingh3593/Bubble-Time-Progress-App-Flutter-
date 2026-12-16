@@ -26,11 +26,13 @@ Pop-Location
 
 | Platform | Command | Requirements |
 |---|---|---|
-| Chrome | `.\scripts\run_chrome.ps1` | Google Chrome and Node.js 22.15 or newer. The dedicated Chrome profile uses `http://127.0.0.1:48207`. |
+| Chrome | `.\scripts\run_chrome.ps1 -Watch` | Google Chrome and Node.js 22.15 or newer. The dedicated Chrome profile uses `http://127.0.0.1:48207`. |
 | Android | `.\scripts\run_android.ps1` | Java, Android SDK, emulator acceleration, and the system image in `config/local_test_config.json`. The launcher uses the dedicated emulator and `com.example.momentum.dev`. |
 | Native Windows | `.\scripts\run_windows.ps1` | Windows Sandbox and a Flutter-supported Visual Studio C++ toolchain. Close Momentum inside the sandbox before closing the sandbox window. |
 
 The first launch seeds the platform’s QA database. Later launches retain changes. For Android, `-Headless` captures evidence without opening an emulator window, `-CaptureOnly` captures the current screen, and `stop_android.ps1` shuts down the dedicated emulator. Close the Chrome QA window before taking a headless screenshot or changing its database.
+
+Chrome watch mode rebuilds after you save a source, web, asset, or dependency file and refreshes the same QA window after a successful build. The page restarts and reloads the saved records from the same profile. If a build fails, the last successful build stays open while you correct the edit. Close the QA window to stop watching.
 
 An older installation may have a checkout in `workspace/momentum/`. That copy can be removed once you've verified the new setup. The QA data stays in the repository-root `artifacts/` folder.
 

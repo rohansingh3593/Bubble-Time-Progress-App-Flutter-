@@ -1,22 +1,26 @@
 param(
     [switch]$Rebuild,
+    [switch]$Watch,
     [switch]$Check,
     [switch]$Backup,
     [switch]$Reset,
     [string]$Restore = '',
-    [string]$Chrome = ''
+    [string]$Chrome = '',
+    [ValidateSet('chrome-app','chrome-watch-a','chrome-watch-b')][string]$BuildOnly,
+    [switch]$RefreshDependencies
 )
 . "$PSScriptRoot/common.ps1"
 
-$choices = @(@($Check, $Backup, $Reset, [bool]$Restore) | Where-Object { $_ })
-if ($choices.Count -gt 1) { throw 'Choose one of Check, Backup, Reset, or Restore.' }
+$choices = @(@($Watch, $Check, $Backup, $Reset, [bool]$Restore, [bool]$BuildOnly) | Where-Object { $_ })
+if ($choices.Count -gt 1) { throw 'Choose one Chrome QA mode at a time.' }
 $mode = 'run'
-if ($Check) { $mode = 'check' }
+if ($Watch) { $mode = 'watch' }
+elseif ($Check) { $mode = 'check' }
 elseif ($Backup) { $mode = 'backup' }
 elseif ($Reset) { $mode = 'reset' }
 elseif ($Restore) { $mode = 'restore' }
 
-if (-not $Chrome) {
+if (-not $BuildOnly -and -not $Chrome) {
     $locations = @(
         (Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'),
         (Join-Path $env:LOCALAPPDATA 'Google/Chrome/Application/chrome.exe'),
@@ -24,31 +28,44 @@ if (-not $Chrome) {
     )
     $Chrome = $locations | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 }
-if (-not $Chrome) { throw 'Google Chrome is required. Supply its chrome.exe path using -Chrome.' }
+if (-not $BuildOnly -and -not $Chrome) { throw 'Google Chrome is required. Supply its chrome.exe path using -Chrome.' }
 
-$null = Get-Command node
 Use-QaLock {
     Assert-AppCheckout
     $null = Get-VerifiedBaseline
-    $site = Join-Path $Root 'workspace/chrome-app'
-    $proof = Join-Path $Root 'workspace/chrome-web-build.json'
+    if ($Watch) { Initialize-QaTools; return }
+    $output = if ($BuildOnly) { $BuildOnly } else { 'chrome-app' }
+    $site = Join-Path $Root "workspace/$output"
+    $proofName = if ($output -eq 'chrome-app') { 'chrome-web-build.json' } else { "$output.json" }
+    $proof = Join-Path $Root "workspace/$proofName"
     Assert-QaPath $site
     Assert-QaPath $proof
     $main = Join-Path $site 'main.dart.js'
     $sourceId = Get-AppSourceId
     if ($Rebuild -or -not (Test-QaBuild $main $proof $sourceId)) {
         Initialize-QaTools
+        if ($RefreshDependencies) {
+            Invoke-Flutter @('pub','get','--offline','--enforce-lockfile') "chrome-pub-get-$(Get-Stamp).log"
+        }
         Invoke-Flutter (@('build','web','--no-pub','--no-web-resources-cdn','--output',$site) + $Defines) "chrome-build-$(Get-Stamp).log"
         Save-QaBuildProof $main $proof $sourceId
     }
 }
+if ($BuildOnly) { return }
+$null = Get-Command node
+$launcherArgs = @((Join-Path $PSScriptRoot 'chrome_qa.mjs'),$mode,$Chrome)
+if ($Watch) {
+    $shell = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $launcherArgs += Join-Path $PSHOME $shell
+    if ($Rebuild) { $launcherArgs += 'rebuild' }
+} elseif ($Restore) { $launcherArgs += $Restore }
 $qaChromeTemp = Join-Path $Root 'workspace/temp'
 Assert-QaPath $qaChromeTemp
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
 try {
     $env:TEMP = $env:TMP = $qaChromeTemp
-    Invoke-Checked node @((Join-Path $PSScriptRoot 'chrome_qa.mjs'),$mode,$Chrome,$Restore)
+    Invoke-Checked node $launcherArgs
 } finally {
     $env:TEMP = $previousTemp
     $env:TMP = $previousTmp

@@ -3,7 +3,7 @@ param([switch]$CaptureBaseline)
 Assert-AppCheckout
 
 $env:GIT_OPTIONAL_LOCKS = '0'
-$repo = $Config.original_repo
+$repo = $AppRoot
 $reports = Join-Path $Root 'reports'
 $beforePath = Join-Path $reports 'original-before.json'
 Assert-QaPath $beforePath

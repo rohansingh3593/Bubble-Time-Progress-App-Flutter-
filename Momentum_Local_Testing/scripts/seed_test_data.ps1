@@ -41,7 +41,7 @@ Use-QaLock {
             return
         }
         @{
-            commit = $Config.commit
+            commit = $Config.fixture_id
             fixtureManifestSha256 = $fixtureHash
             databaseSha256 = (Get-FileHash -LiteralPath $candidate).Hash
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'baseline.json') -Encoding UTF8
