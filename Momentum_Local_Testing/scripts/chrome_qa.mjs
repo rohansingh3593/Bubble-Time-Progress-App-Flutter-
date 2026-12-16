@@ -55,7 +55,7 @@ function sha(bytes) {
 }
 
 function loadBaseline() {
-  const lock = readFileSync(safe(join(root, 'workspace', 'momentum', 'pubspec.lock')), 'utf8');
+  const lock = readFileSync(join(dirname(root), 'pubspec.lock'), 'utf8');
   const hive = lock.match(/^  hive:\r?\n([\s\S]+?)(?=^  \S|^\S|(?![\s\S]))/m);
   if (!hive || !/^\s+version: "2\.2\.3"\s*$/m.test(hive[1])) {
     throw new Error('The Hive browser transfer is pinned to Hive 2.2.3.');

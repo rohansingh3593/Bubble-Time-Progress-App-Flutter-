@@ -18,7 +18,7 @@ Run-Suite 'Hive materialization, reopen and seeded Flutter UI' {
 Run-Suite 'Branch Flutter test suite' {
     Use-QaLock {
         Initialize-QaTools
-        Assert-Clone
+        Assert-AppCheckout
         Invoke-Flutter (@('test','--no-pub','--reporter','expanded') + $Defines) "flutter-regressions-$(Get-Stamp).log"
     }
 }

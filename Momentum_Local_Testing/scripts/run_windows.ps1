@@ -9,20 +9,16 @@ Use-QaLock {
     }
     Assert-WindowsClosed
     Initialize-QaTools
-    Assert-Clone
+    Assert-AppCheckout
     $baseline = Get-VerifiedBaseline
-    $runner = Join-Path $Clone 'build/windows/x64/runner/Debug'
+    $runner = Join-Path $AppRoot 'build/windows/x64/runner/Debug'
     $exe = Join-Path $runner $Config.windows.runner
     $build = Join-Path $Root 'workspace/windows-build.json'
-    foreach ($path in @($runner,$exe,$build)) { Assert-QaPath $path }
-    if ($Rebuild -or -not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $build)) {
+    Assert-QaPath $build
+    $sourceId = Get-AppSourceId
+    if ($Rebuild -or -not (Test-QaBuild $exe $build $sourceId)) {
         Invoke-Flutter (@('build','windows','--debug','--no-pub') + $Defines) "windows-build-$(Get-Stamp).log"
-        @{commit=$Config.commit; sha256=(Get-FileHash -LiteralPath $exe).Hash} |
-            ConvertTo-Json | Set-Content -LiteralPath $build -Encoding UTF8
-    }
-    $meta = Get-Content -LiteralPath $build -Raw | ConvertFrom-Json
-    if ($meta.commit -ne $Config.commit -or $meta.sha256 -ne (Get-FileHash -LiteralPath $exe).Hash) {
-        throw 'The Windows build provenance or checksum differs. Run with -Rebuild.'
+        Save-QaBuildProof $exe $build $sourceId
     }
     Set-WindowsDb $baseline
     $session = Get-Stamp

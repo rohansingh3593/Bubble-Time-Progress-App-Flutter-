@@ -11,4 +11,4 @@ This folder sits at the repository root alongside `Momentum_Local_Testing`. Run 
 
 Chrome, Windows, and Android use the baseline to populate their own QA databases. Restore a snapshot with its platform's restore command and the printed folder name. The seed command can move a verified baseline from the old `Momentum_Local_Testing/storage/baseline/` location. Restore commands also accept snapshots in `Momentum_Local_Testing/backups/`.
 
-Generated files in this folder stay local. The versioned fixtures can recreate the baseline on another checkout of the pinned app version.
+Generated files in this folder stay local. The versioned fixtures can recreate the baseline using the app checkout.

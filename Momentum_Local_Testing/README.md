@@ -1,20 +1,20 @@
 # Momentum local testing
 
-Run Momentum with synthetic fixtures in a QA workspace pinned to `feature/magic_todo` at `58b11d7`. This folder shares the scripts, fixture JSON, and test cases. Setup creates the QA clone, databases, Android emulator, Chrome profile, and build files locally as each workflow needs them.
+Run Momentum with synthetic fixtures using the current application checkout. `Momentum_Local_Testing` holds the scripts, test cases, and generated QA build files. The fixtures, databases, Android emulator data, and Chrome profile live under `artifacts/` at the repository root.
 
 ## Setup
 
-Open Windows PowerShell in `Momentum_Local_Testing`. Install Git, Flutter, and Python 3.12 or newer. The application checkout must have the `feature/magic_todo` branch with the pinned app commit in its history.
+Open Windows PowerShell in `Momentum_Local_Testing` inside the app repository. Install Git, Flutter, and Python 3.12 or newer. The launchers use the application files in your current checkout, including local edits.
 
 ```powershell
 .\scripts\setup.ps1
 .\scripts\seed_test_data.ps1
 ```
 
-Setup uses the Flutter package cache and verifies the branch’s offline speech files. Supply an existing model-assets folder with `setup.ps1 -VoiceAssets <directory>`. If setup reports missing assets or dependencies on a fresh machine, prepare them in the QA clone and rerun setup.
+Setup uses the Flutter package cache and verifies the offline speech files. Supply an existing model-assets folder with `setup.ps1 -VoiceAssets <directory>`. If setup reports missing assets or dependencies on a fresh machine, prepare them in the app checkout and rerun setup.
 
 ```powershell
-Push-Location .\workspace\momentum
+Push-Location ..
 python .\tool\prepare_voice_model.py
 flutter pub get
 Pop-Location
@@ -31,6 +31,8 @@ Pop-Location
 | Native Windows | `.\scripts\run_windows.ps1` | Windows Sandbox and a Flutter-supported Visual Studio C++ toolchain. Close Momentum inside the sandbox before closing the sandbox window. |
 
 The first launch seeds the platform’s QA database. Later launches retain changes. For Android, `-Headless` captures evidence without opening an emulator window, `-CaptureOnly` captures the current screen, and `stop_android.ps1` shuts down the dedicated emulator. Close the Chrome QA window before taking a headless screenshot or changing its database.
+
+An older installation may have a checkout in `workspace/momentum/`. That copy can be removed once you've verified the new setup. The QA data stays in the repository-root `artifacts/` folder.
 
 ## Fixtures and backups
 

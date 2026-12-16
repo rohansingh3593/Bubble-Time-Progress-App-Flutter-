@@ -1,5 +1,6 @@
 param([switch]$CaptureBaseline)
 . "$PSScriptRoot/common.ps1"
+Assert-AppCheckout
 
 $env:GIT_OPTIONAL_LOCKS = '0'
 $repo = $Config.original_repo
@@ -36,11 +37,10 @@ $originalMatches = ($before.head -eq $after.head -and $before.branch -eq $after.
     $before.trackedDiffHash -eq $after.trackedDiffHash -and
     ($beforeRefs -join [char]10) -ceq ($afterRefs -join [char]10) -and
     ($before.status -join [char]10) -ceq ($after.status -join [char]10))
-Assert-Clone
-@{originalGitStateMatches=$originalMatches; isolatedCloneIsPinnedAndClean=$true; head=$after.head;
+@{originalGitStateMatches=$originalMatches; appCheckout=$AppRoot; head=$after.head;
     originalBranch=$after.branch; originalTrackedDiffHash=$after.trackedDiffHash;
     productionStorageInspected=$false; scope='Branches, Git refs, status and tracked diff fingerprint';
     ignoredSnapshotRefPrefix=$codexSnapshotPrefix} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Root 'reports/isolation-verification.json') -Encoding UTF8
 if (-not $originalMatches) { throw 'Original repository snapshot differs. Review the before and after reports.' }
-Write-Host 'Original checkout and refs match. The pinned QA clone is clean and has no Git remote.'
+Write-Host 'The main checkout and Git refs match the captured state.'

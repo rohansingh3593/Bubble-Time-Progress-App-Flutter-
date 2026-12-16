@@ -171,6 +171,7 @@ function Set-AndroidDb([string]$Source, [switch]$Replace) {
 function Register-QaAndroidApp([string]$Apk, [switch]$Reinstall) {
     Assert-AndroidDevice
     Assert-AndroidOffline
+    $apkSha256 = (Get-FileHash -LiteralPath $Apk).Hash
     $installed = @(Get-AndroidPackages)
     if ($installed.Count -eq 0) {
         if (Test-Path -LiteralPath $AppMarker) { throw 'Ownership marker exists but its registered app is missing.' }
@@ -179,13 +180,16 @@ function Register-QaAndroidApp([string]$Apk, [switch]$Reinstall) {
         if (Test-AndroidDb) { throw 'A fresh install unexpectedly contains a Hive database.' }
         Invoke-Adb @('shell',"run-as $Package mkdir -p files") | Out-Null
         Invoke-Adb @('shell',"run-as $Package sh -c 'echo $token > files/momentum-local-qa.owner'") | Out-Null
-        @{token=$token; package=$Package; commit=$Config.commit} |
+        @{token=$token; package=$Package; commit=$Config.commit; apkSha256=$apkSha256} |
             ConvertTo-Json | Set-Content -LiteralPath $AppMarker -Encoding UTF8
     } else {
         Assert-AndroidOwnedApp
-        if ($Reinstall) {
+        $owner = Get-Content -LiteralPath $AppMarker -Raw | ConvertFrom-Json
+        if ($Reinstall -or -not $owner.PSObject.Properties['apkSha256'] -or $owner.apkSha256 -ne $apkSha256) {
             if (Test-AndroidDb) { [void](Save-AndroidBackup) }
             Invoke-Adb @('install','--no-streaming','-r',$Apk)
+            $owner | Add-Member -NotePropertyName apkSha256 -NotePropertyValue $apkSha256 -Force
+            $owner | ConvertTo-Json | Set-Content -LiteralPath $AppMarker -Encoding UTF8
         }
     }
     Assert-AndroidOwnedApp
@@ -245,20 +249,14 @@ function Save-AndroidEvidence {
 }
 
 function Get-QaApk([switch]$Rebuild) {
-    $artifact = Join-Path $Clone 'build/app/outputs/flutter-apk/app-safe-debug.apk'
+    $artifact = Join-Path $AppRoot 'build/app/outputs/flutter-apk/app-safe-debug.apk'
     $marker = Join-Path $Root 'workspace/android-apk.json'
-    Assert-QaPath $artifact
     Assert-QaPath $marker
-    if ($Rebuild -or -not (Test-Path -LiteralPath $artifact) -or -not (Test-Path -LiteralPath $marker)) {
+    $sourceId = Get-AppSourceId
+    if ($Rebuild -or -not (Test-QaBuild $artifact $marker $sourceId)) {
         Invoke-Flutter (@('build','apk','--debug','--no-pub','--flavor','safe','--target','lib/main.dart') +
             $Defines) "android-build-$(Get-Stamp).log" | Out-Host
-        if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) { throw 'Expected debug APK was not produced.' }
-        @{commit=$Config.commit; sha256=(Get-FileHash -LiteralPath $artifact).Hash} |
-            ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
-    }
-    $meta = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-    if ($meta.commit -ne $Config.commit -or $meta.sha256 -ne (Get-FileHash -LiteralPath $artifact).Hash) {
-        throw 'APK provenance or checksum differs. Run with -Rebuild.'
+        Save-QaBuildProof $artifact $marker $sourceId
     }
     $aapt = Get-ChildItem -LiteralPath (Join-Path $Sdk 'build-tools') -Directory |
         Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'aapt.exe' } |

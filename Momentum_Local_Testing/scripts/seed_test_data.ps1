@@ -4,7 +4,7 @@ param([switch]$RebuildBaseline, [switch]$CheckOnly, [switch]$Android)
 
 Use-QaLock {
     Initialize-QaTools
-    Assert-Clone
+    Assert-AppCheckout
     Invoke-Checked python @((Join-Path $Root 'scripts/validate_test_data.py'))
     $current = Get-BaselineFolder
     $manifest = Join-Path $FixtureRoot 'manifest.json'

@@ -7,17 +7,16 @@ from pathlib import Path
 
 
 def main():
-    root = Path(__file__).resolve().parents[1]
-    clone = root / "workspace" / "momentum"
+    app = Path(__file__).resolve().parents[2]
     archive = Path(sys.argv[1])
-    manifest = json.loads((clone / "assets" / "offline_voice" / "manifest.json").read_bytes())
+    manifest = json.loads((app / "assets" / "offline_voice" / "manifest.json").read_bytes())
     with archive.open("rb") as handle:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
     if digest != manifest["archive_sha256"]:
         raise SystemExit("Voice model archive failed the pinned SHA-256 check")
-    target = clone / ".dart_tool" / "voice_model" / "sample.pcm"
-    if not target.resolve().is_relative_to(root):
-        raise SystemExit("Sample output must remain within the QA folder")
+    target = app / ".dart_tool" / "voice_model" / "sample.pcm"
+    if target.resolve() != target:
+        raise SystemExit("Refusing a linked voice sample path")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, "r:bz2") as bundle:
         for member in bundle:

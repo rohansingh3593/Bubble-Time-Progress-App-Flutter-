@@ -8,7 +8,7 @@ $script:Config = Get-Content -LiteralPath (Join-Path $Root 'config/local_test_co
 if (-not [IO.Path]::IsPathRooted($Config.original_repo)) {
     $Config.original_repo = [IO.Path]::GetFullPath((Join-Path $Root $Config.original_repo))
 }
-$script:Clone = Join-Path $Root 'workspace/momentum'
+$script:AppRoot = $Config.original_repo
 $script:ArtifactRoot = Join-Path (Split-Path -Parent $Root) 'artifacts'
 $script:FixtureRoot = Join-Path $ArtifactRoot 'test_data'
 $script:StorageRoot = Join-Path $ArtifactRoot 'storage'
@@ -85,23 +85,11 @@ function Invoke-Logged([string]$File, [string[]]$Arguments, [string]$Log) {
     if ($code -ne 0) { throw "$File exited with code $code. See $Log" }
 }
 
-function Assert-Clone {
-    Assert-QaPath $Clone
-    if (-not (Test-Path -LiteralPath (Join-Path $Clone '.git') -PathType Container)) {
-        throw 'The independent clone is missing. Run setup.ps1.'
-    }
-    Assert-QaPath (Join-Path $Clone '.git')
-    $top = Invoke-Checked git @('-C', $Clone, 'rev-parse', '--show-toplevel')
-    if ([IO.Path]::GetFullPath($top) -ne $Clone) { throw 'Unexpected clone root.' }
-    if ((Invoke-Checked git @('-C', $Clone, 'rev-parse', 'HEAD')) -ne $Config.commit -or
-        (Invoke-Checked git @('-C', $Clone, 'branch', '--show-current')) -ne $Config.branch) {
-        throw 'The isolated checkout does not match the pinned branch and commit.'
-    }
-    if (@(Invoke-Checked git @('-C', $Clone, 'status', '--porcelain', '--untracked-files=all')).Count) {
-        throw 'The isolated checkout has local source changes. Review them before building.'
-    }
-    if (@(Invoke-Checked git @('-C', $Clone, 'remote')).Count) {
-        throw 'The test clone must have no Git remotes.'
+function Assert-AppCheckout {
+    $top = Invoke-Checked git @('-C', $AppRoot, 'rev-parse', '--show-toplevel')
+    if ([IO.Path]::GetFullPath($top) -ne $AppRoot -or (Split-Path -Parent $Root) -ne $AppRoot -or
+        -not (Test-Path -LiteralPath (Join-Path $AppRoot 'pubspec.yaml') -PathType Leaf)) {
+        throw 'Run the QA scripts from Momentum_Local_Testing inside the Momentum app checkout.'
     }
 }
 
@@ -128,18 +116,58 @@ function Initialize-QaTools {
     $null = Get-Command flutter, git, python
 }
 
-function Restore-PluginRegistrants {
+function Invoke-Flutter([string[]]$Arguments, [string]$LogName) {
     $generated = @('linux/flutter/generated_plugin_registrant.cc',
         'linux/flutter/generated_plugin_registrant.h','linux/flutter/generated_plugins.cmake',
         'macos/Flutter/GeneratedPluginRegistrant.swift','windows/flutter/generated_plugin_registrant.cc',
         'windows/flutter/generated_plugin_registrant.h','windows/flutter/generated_plugins.cmake')
-    Invoke-Checked git (@('-C',$Clone,'restore','--worktree','--source=HEAD','--') + $generated)
-}
-function Invoke-Flutter([string[]]$Arguments, [string]$LogName) {
+    $original = @{}
+    foreach ($name in $generated) {
+        $path = Join-Path $AppRoot $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $original[$path] = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
+        } else { $original[$path] = $null }
+    }
     $log = Join-Path $Root "logs/$LogName"
-    Push-Location -LiteralPath $Clone
+    Push-Location -LiteralPath $AppRoot
     try { Invoke-Logged flutter (@('--no-version-check') + $Arguments) $log }
-    finally { Pop-Location; Restore-PluginRegistrants }
+    finally {
+        Pop-Location
+        foreach ($path in $original.Keys) {
+            $exists = Test-Path -LiteralPath $path -PathType Leaf
+            if ($null -eq $original[$path]) {
+                if ($exists) { Remove-Item -LiteralPath $path }
+            } elseif (-not $exists -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne $original[$path]) {
+                [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($original[$path]))
+            }
+        }
+    }
+}
+
+function Get-AppSourceId {
+    $paths = @('lib','assets','native','android','web','windows','pubspec.yaml','pubspec.lock')
+    $head = Invoke-Checked git @('-C',$AppRoot,'rev-parse','HEAD')
+    $changes = Invoke-Checked git (@('-C',$AppRoot,'diff','--binary','--no-ext-diff','HEAD','--') + $paths)
+    $newFiles = Invoke-Checked git (@('-C',$AppRoot,'-c','core.quotePath=false','ls-files','--others','--exclude-standard','--') + $paths)
+    $newHashes = foreach ($name in $newFiles) {
+        if ($name) { "$name $((Get-FileHash -LiteralPath (Join-Path $AppRoot $name)).Hash)" }
+    }
+    $parts = @($head) + @($changes) + @($newHashes) + $Defines
+    return ($parts | git -C $AppRoot hash-object --stdin)
+}
+
+function Test-QaBuild([string]$File, [string]$Proof, [string]$SourceId) {
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf) -or -not (Test-Path -LiteralPath $Proof -PathType Leaf)) {
+        return $false
+    }
+    $meta = Get-Content -LiteralPath $Proof -Raw | ConvertFrom-Json
+    return ($meta.PSObject.Properties['sourceId'] -and $meta.sourceId -eq $SourceId -and
+        $meta.sha256 -eq (Get-FileHash -LiteralPath $File).Hash)
+}
+
+function Save-QaBuildProof([string]$File, [string]$Proof, [string]$SourceId) {
+    @{sourceId=$SourceId; sha256=(Get-FileHash -LiteralPath $File).Hash} |
+        ConvertTo-Json | Set-Content -LiteralPath $Proof -Encoding UTF8
 }
 
 function Get-BaselineFolder {

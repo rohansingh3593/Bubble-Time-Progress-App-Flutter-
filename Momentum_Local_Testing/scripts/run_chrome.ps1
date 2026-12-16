@@ -28,22 +28,18 @@ if (-not $Chrome) { throw 'Google Chrome is required. Supply its chrome.exe path
 
 $null = Get-Command node
 Use-QaLock {
-    Assert-Clone
+    Assert-AppCheckout
     $null = Get-VerifiedBaseline
     $site = Join-Path $Root 'workspace/chrome-app'
     $proof = Join-Path $Root 'workspace/chrome-web-build.json'
     Assert-QaPath $site
     Assert-QaPath $proof
     $main = Join-Path $site 'main.dart.js'
-    if ($Rebuild -or -not (Test-Path -LiteralPath $main) -or -not (Test-Path -LiteralPath $proof)) {
+    $sourceId = Get-AppSourceId
+    if ($Rebuild -or -not (Test-QaBuild $main $proof $sourceId)) {
         Initialize-QaTools
         Invoke-Flutter (@('build','web','--no-pub','--no-web-resources-cdn','--output',$site) + $Defines) "chrome-build-$(Get-Stamp).log"
-        @{commit=$Config.commit; sha256=(Get-FileHash -LiteralPath $main).Hash} |
-            ConvertTo-Json | Set-Content -LiteralPath $proof -Encoding UTF8
-    }
-    $meta = Get-Content -LiteralPath $proof -Raw | ConvertFrom-Json
-    if ($meta.commit -ne $Config.commit -or $meta.sha256 -ne (Get-FileHash -LiteralPath $main).Hash) {
-        throw 'The Chrome build failed its pinned commit or checksum check. Use -Rebuild.'
+        Save-QaBuildProof $main $proof $sourceId
     }
 }
 $qaChromeTemp = Join-Path $Root 'workspace/temp'

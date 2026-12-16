@@ -4,7 +4,7 @@ param([switch]$Rebuild, [switch]$Headless, [switch]$CaptureOnly)
 
 Use-QaLock {
     Initialize-AndroidTools
-    Assert-Clone
+    Assert-AppCheckout
     if ($CaptureOnly) { Save-AndroidEvidence; return }
     $baseline = Get-VerifiedBaseline
     $apk = Get-QaApk -Rebuild:$Rebuild
