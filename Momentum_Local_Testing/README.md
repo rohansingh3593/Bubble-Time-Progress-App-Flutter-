@@ -1,0 +1,70 @@
+# Momentum local testing
+
+Run Momentum with synthetic fixtures in a QA workspace pinned to `feature/magic_todo` at `58b11d7`. This folder shares the scripts, fixture JSON, and test cases. Setup creates the QA clone, databases, Android emulator, Chrome profile, and build files locally as each workflow needs them.
+
+## Setup
+
+Open Windows PowerShell in `Momentum_Local_Testing`. Install Git, Flutter, and Python 3.12 or newer. The application checkout must have the `feature/magic_todo` branch with the pinned app commit in its history.
+
+```powershell
+.\scripts\setup.ps1
+.\scripts\seed_test_data.ps1
+```
+
+Setup uses the Flutter package cache and verifies the branch’s offline speech files. Supply an existing model-assets folder with `setup.ps1 -VoiceAssets <directory>`. If setup reports missing assets or dependencies on a fresh machine, prepare them in the QA clone and rerun setup.
+
+```powershell
+Push-Location .\workspace\momentum
+python .\tool\prepare_voice_model.py
+flutter pub get
+Pop-Location
+.\scripts\setup.ps1
+.\scripts\seed_test_data.ps1
+```
+
+## Launch
+
+| Platform | Command | Requirements |
+|---|---|---|
+| Chrome | `.\scripts\run_chrome.ps1` | Google Chrome and Node.js 22.15 or newer. The dedicated Chrome profile uses `http://127.0.0.1:48207`. |
+| Android | `.\scripts\run_android.ps1` | Java, Android SDK, emulator acceleration, and the system image in `config/local_test_config.json`. The launcher uses the dedicated emulator and `com.example.momentum.dev`. |
+| Native Windows | `.\scripts\run_windows.ps1` | Windows Sandbox and a Flutter-supported Visual Studio C++ toolchain. Close Momentum inside the sandbox before closing the sandbox window. |
+
+The first launch seeds the platform’s QA database. Later launches retain changes. For Android, `-Headless` captures evidence without opening an emulator window, `-CaptureOnly` captures the current screen, and `stop_android.ps1` shuts down the dedicated emulator. Close the Chrome QA window before taking a headless screenshot or changing its database.
+
+## Fixtures and backups
+
+`test_data/` includes 100 tasks, 30 Magic Todo plans, 150 subtasks, 60 journals, 20 reward goals, and 90 productivity dates, plus categories, recurring routines, instructions, Journey entries, mottos, and settings.
+
+```powershell
+python .\scripts\validate_test_data.py
+python .\scripts\generate_test_data.py --replace
+.\scripts\seed_test_data.ps1 -RebuildBaseline
+```
+
+Use `validate_test_data.py --refresh-manifest` after reviewing fixture edits. Regeneration archives existing JSON. Rebuilding the Hive baseline retains the platform runtime databases until you explicitly reset them.
+
+For Windows and Android, use the backup, reset, and restore scripts with `-Platform windows` or `-Platform android`. Leave the dedicated Android emulator running and close any Windows Sandbox QA session before managing its database.
+
+```powershell
+.\scripts\backup_test_data.ps1 -Platform android
+.\scripts\reset_test_data.ps1 -Platform android
+.\scripts\restore_test_data.ps1 -Platform android -Backup '<backup-folder>'
+```
+
+For Chrome, use `run_chrome.ps1 -Backup`, `-Reset`, and `-Restore '<backup-folder>'`. Use the folder name printed by the backup command. Reset and restore save the current QA database first.
+
+## Run checks
+
+```powershell
+.\scripts\run_all_tests.ps1
+.\scripts\run_all_tests.ps1 -Android -NativeVoice
+.\scripts\run_chrome.ps1 -Check
+.\scripts\verify_isolation.ps1
+```
+
+The default suite runs fixture, Hive, and Flutter tests. Add `-Windows` on a supported machine. The Android functional test checks the seeded Magic Todo workflow. Its `-ExerciseCompletion` option takes a backup before changing a step and restores the prior data afterward. [Manual test cases](test_cases/manual_matrix.md)
+
+Use `verify_isolation.ps1 -CaptureBaseline` before a new audit when the application checkout has intentionally changed. The capture archives the prior comparison snapshot when one exists.
+
+Logs, reports, screenshots, build outputs, backups, device images, and browser profiles are generated under local ignored directories. Close the QA app windows and stop the dedicated Android emulator before removing generated data.

@@ -1,0 +1,34 @@
+param([switch]$Android, [switch]$Windows, [switch]$NativeVoice)
+. "$PSScriptRoot/common.ps1"
+
+$results = [ordered]@{}
+function Run-Suite([string]$Name, [scriptblock]$Work) {
+    try { & $Work; $results[$Name] = 'PASS' }
+    catch {
+        $results[$Name] = "FAILED OR BLOCKED: $($_.Exception.Message)"
+        Write-Host $results[$Name]
+    }
+}
+Run-Suite 'Fixture schema and relationships' {
+    Invoke-Checked python @((Join-Path $Root 'scripts/validate_test_data.py'))
+}
+Run-Suite 'Hive materialization, reopen and seeded Flutter UI' {
+    & "$PSScriptRoot/seed_test_data.ps1" -CheckOnly
+}
+Run-Suite 'Branch Flutter test suite' {
+    Use-QaLock {
+        Initialize-QaTools
+        Assert-Clone
+        Invoke-Flutter (@('test','--no-pub','--reporter','expanded') + $Defines) "flutter-regressions-$(Get-Stamp).log"
+    }
+}
+if ($NativeVoice) {
+    Run-Suite 'Opt-in offline voice decoding' { & "$PSScriptRoot/run_native_voice_test.ps1" }
+} else { $results['Opt-in offline voice decoding'] = 'NOT REQUESTED' }
+
+if ($Android) { Run-Suite 'Android launch and evidence' { & "$PSScriptRoot/run_android.ps1" -Headless; & "$PSScriptRoot/run_android_functional.ps1" } }
+else { $results['Android launch and evidence'] = 'NOT REQUESTED' }
+if ($Windows) { Run-Suite 'Windows Sandbox launch and evidence' { & "$PSScriptRoot/run_windows.ps1" } }
+else { $results['Windows Sandbox launch and evidence'] = 'NOT REQUESTED' }
+$results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Root "reports/test-run-$(Get-Stamp).json") -Encoding UTF8
+if ($results.Values -match '^FAILED OR BLOCKED') { throw 'One or more QA suites failed or were blocked. See the test-run report.' }

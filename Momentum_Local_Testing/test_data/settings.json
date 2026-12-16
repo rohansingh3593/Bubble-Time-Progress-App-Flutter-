@@ -1,0 +1,36 @@
+{
+  "startScreen": 0,
+  "theme": "calm",
+  "palette": "oceanTeal",
+  "fontFamily": "minimal",
+  "fontScale": "medium",
+  "fontWeight": "regular",
+  "layout": "classic",
+  "cardAnimation": "none",
+  "animationSpeed": "normal",
+  "chartStyle": "flat",
+  "iconPack": "outlined",
+  "systemTheme": false,
+  "autoDayNight": false,
+  "adaptiveColors": false,
+  "mottos": {
+    "popupEnabled": false,
+    "frequencyMinutes": 15,
+    "activeOnly": true
+  },
+  "cloudSyncEnabled": false,
+  "profile": {
+    "fullName": "Momentum QA Persona",
+    "nickname": "QA Persona",
+    "occupation": "Software developer",
+    "bio": "Synthetic local QA profile for weekly planning and delivery.",
+    "birthday": "",
+    "favoriteTheme": "Calm",
+    "avatarBorderStyle": "",
+    "profilePhotoPath": "",
+    "photoHistory": []
+  },
+  "delegates": [
+    "QA review partner"
+  ]
+}

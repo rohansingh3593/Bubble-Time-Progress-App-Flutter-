@@ -1,0 +1,20 @@
+# Share the QA source, fixture inputs, and test instructions.
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/config/
+/config/*
+!/config/local_test_config.json
+!/scripts/
+/scripts/*
+!/scripts/*.ps1
+!/scripts/*.py
+!/scripts/*.mjs
+!/scripts/*.dart
+!/test_data/
+/test_data/*
+!/test_data/*.json
+!/test_cases/
+/test_cases/*
+!/test_cases/*.md

@@ -1,0 +1,271 @@
+function Initialize-AndroidTools {
+    Initialize-QaTools
+    $android = $Config.android
+    if ($android.package -ne 'com.example.momentum.dev' -or $android.flavor -ne 'safe' -or
+        $android.activity -ne 'com.example.momentum.MainActivity' -or
+        $android.avd_name -notmatch '^Momentum_Local_QA_[0-9a-f]{7}$' -or
+        $android.port -lt 5556 -or $android.port -gt 5680 -or $android.port % 2 -ne 0) {
+        throw 'Android settings do not match the QA package and emulator requirements.'
+    }
+    $sdk = $android.sdk
+    if (-not $sdk) { $sdk = $env:ANDROID_HOME }
+    if (-not $sdk) { $sdk = Join-Path $env:LOCALAPPDATA 'Android/sdk' }
+    $script:Sdk = [IO.Path]::GetFullPath($sdk)
+    $env:ANDROID_HOME = $env:ANDROID_SDK_ROOT = $Sdk
+    $script:Adb = Join-Path $Sdk 'platform-tools/adb.exe'
+    $script:Emulator = Join-Path $Sdk 'emulator/emulator.exe'
+    $script:AvdManager = Join-Path $Sdk 'cmdline-tools/latest/bin/avdmanager.bat'
+    $script:Package = $android.package
+    $script:Serial = "emulator-$($android.port)"
+    $script:AvdFolder = Join-Path $env:ANDROID_AVD_HOME "$($android.avd_name).avd"
+    $script:AvdIni = Join-Path $env:ANDROID_AVD_HOME "$($android.avd_name).ini"
+    $script:AvdMarker = Join-Path $AndroidState 'dedicated-avd.json'
+    $script:AppMarker = Join-Path $AndroidState 'android-app-owner.json'
+    foreach ($path in @($AvdFolder, $AvdIni, $AvdMarker, $AppMarker)) { Assert-QaPath $path }
+    foreach ($tool in @($Adb, $Emulator, $AvdManager)) {
+        if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "Missing Android tool: $tool" }
+    }
+    $null = Get-Command java
+}
+
+function Invoke-Adb([string[]]$Arguments) {
+    Invoke-Checked $Adb (@('-s', $Serial) + $Arguments)
+}
+
+function Assert-DedicatedAvd {
+    $owner = Get-Content -LiteralPath $AvdMarker -Raw | ConvertFrom-Json
+    $paths = @(Get-Content -LiteralPath $AvdIni | Where-Object { $_ -match '^path=' })
+    if ($paths.Count -ne 1 -or [IO.Path]::GetFullPath($paths[0].Substring(5)) -ne $AvdFolder -or
+        $owner.avd -ne $Config.android.avd_name -or $owner.image -ne $Config.android.image -or
+        $owner.port -ne $Config.android.port -or $owner.commit -ne $Config.commit) {
+        throw 'The registered AVD identity or storage path differs from QA configuration.'
+    }
+}
+
+function Assert-AndroidDevice {
+    Assert-DedicatedAvd
+    if (-not ((Invoke-Checked $Adb @('devices')) | Where-Object { $_ -match ('^' + $Serial + '\s+device\s*$') })) {
+        throw "The dedicated emulator is not ready: $Serial"
+    }
+    $identity = @(Invoke-Adb @('emu','avd','name') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($identity.Count -lt 2 -or $identity[0] -ne $Config.android.avd_name -or $identity[-1] -ne 'OK' -or
+        (Invoke-Adb @('shell','getprop','ro.kernel.qemu')) -ne '1') {
+        throw 'ADB did not confirm the expected virtual device.'
+    }
+}
+
+function Assert-AndroidOffline {
+    $airplane = Invoke-Adb @('shell','settings','get','global','airplane_mode_on')
+    $network = Invoke-Adb @('shell','dumpsys','connectivity')
+    if ($airplane -ne '1' -or -not ($network | Where-Object { $_.Trim() -eq 'Active default network: none' })) {
+        throw 'The dedicated emulator has active connectivity.'
+    }
+}
+
+function Start-QaAvd([switch]$ShowEmulator) {
+    $attached = @(Invoke-Checked $Adb @('devices'))
+    $onPort = $attached | Where-Object { $_ -match ('^' + $Serial + '\s') }
+    if (-not (Test-Path -LiteralPath $AvdMarker)) {
+        if ((Test-Path -LiteralPath $AvdIni) -or (Test-Path -LiteralPath $AvdFolder) -or $onPort) {
+            throw 'An unowned AVD or device port already exists.'
+        }
+        New-Item -ItemType Directory -Path $env:ANDROID_AVD_HOME -Force | Out-Null
+        'no' | & $AvdManager create avd -n $Config.android.avd_name -k $Config.android.image -p $AvdFolder
+        if ($LASTEXITCODE -ne 0) { throw 'AVD creation failed. Verify the installed system image.' }
+        @{avd=$Config.android.avd_name; image=$Config.android.image; port=$Config.android.port; commit=$Config.commit} |
+            ConvertTo-Json | Set-Content -LiteralPath $AvdMarker -Encoding UTF8
+    }
+    Assert-DedicatedAvd
+    if (-not $onPort) {
+        $arguments = @('-avd',$Config.android.avd_name,'-port',"$($Config.android.port)",
+                       '-datadir',('"' + $AvdFolder + '"'),'-no-snapshot','-no-boot-anim')
+        if (-not $ShowEmulator) { $arguments += '-no-window' }
+        $style = if ($ShowEmulator) { 'Normal' } else { 'Hidden' }
+        $log = Join-Path $Root "logs/emulator-$(Get-Stamp)"
+        $launch = @{FilePath=$Emulator; ArgumentList=$arguments; WindowStyle=$style;
+            RedirectStandardOutput="$log.stdout.log"; RedirectStandardError="$log.stderr.log"}
+        Start-Process @launch | Out-Null
+    }
+    $until = [DateTime]::UtcNow.AddMinutes(4)
+    do {
+        if ((Invoke-Checked $Adb @('devices')) | Where-Object { $_ -match ('^' + $Serial + '\s+device\s*$') }) {
+            Assert-AndroidDevice
+            if ((Invoke-Adb @('shell','getprop','sys.boot_completed')) -eq '1') { break }
+        }
+        Start-Sleep -Seconds 3
+    } while ([DateTime]::UtcNow -lt $until)
+    if ([DateTime]::UtcNow -ge $until) { throw 'Dedicated emulator did not start within four minutes.' }
+    Invoke-Adb @('shell','cmd','connectivity','airplane-mode','enable') | Out-Null
+    Invoke-Adb @('shell','svc','wifi','disable') | Out-Null
+    Invoke-Adb @('shell','svc','data','disable') | Out-Null
+    for ($i = 0; $i -lt 4; $i++) {
+        try { Assert-AndroidOffline; return }
+        catch { if ($i -eq 3) { throw }; Start-Sleep -Seconds 2 }
+    }
+}
+
+function Get-AndroidPackages {
+    @(Invoke-Adb @('shell','pm','list','packages','-3')) | Where-Object { $_ -match '^package:' }
+}
+
+function Assert-AndroidOwnedApp {
+    Assert-AndroidDevice
+    Assert-AndroidOffline
+    $installed = @(Get-AndroidPackages)
+    if ($installed.Count -ne 1 -or $installed[0] -ne "package:$Package" -or
+        -not (Test-Path -LiteralPath $AppMarker -PathType Leaf)) {
+        throw 'The dedicated AVD must contain only its registered Momentum debug app.'
+    }
+    $owner = Get-Content -LiteralPath $AppMarker -Raw | ConvertFrom-Json
+    if ($owner.package -ne $Package -or $owner.token -notmatch '^[0-9a-f]{32}$' -or
+        $owner.commit -ne $Config.commit -or
+        (Invoke-Adb @('shell',"run-as $Package cat files/momentum-local-qa.owner")) -ne $owner.token) {
+        throw 'The installed app did not prove QA data ownership.'
+    }
+}
+
+function Stop-QaAndroidApp {
+    Assert-AndroidOwnedApp
+    Invoke-Adb @('shell','am','force-stop',$Package) | Out-Null
+}
+
+function Test-AndroidDb {
+    $result = Invoke-Adb @('shell',"run-as $Package sh -c 'if test -f app_flutter/$HiveName; then echo yes; else echo no; fi'")
+    return $result -eq 'yes'
+}
+
+function Invoke-AdbBinary([string]$Operation, [string]$Path) {
+    Assert-QaPath $Path
+    Invoke-Checked python @((Join-Path $Root 'scripts/adb_binary.py'),$Adb,$Serial,$Operation,$Package,$Path)
+}
+
+function Save-AndroidBackup {
+    Stop-QaAndroidApp
+    if (-not (Test-AndroidDb)) { throw 'No Android QA database exists.' }
+    $snapshot = Join-Path $Root "workspace/android-$(Get-Stamp).hive"
+    try {
+        Invoke-AdbBinary read $snapshot
+        return Save-RuntimeBackup android $snapshot
+    } finally {
+        if (Test-Path -LiteralPath $snapshot) { Remove-Item -LiteralPath $snapshot }
+    }
+}
+
+function Set-AndroidDb([string]$Source, [switch]$Replace) {
+    Assert-AndroidOwnedApp
+    Assert-QaPath $Source
+    if ((Test-AndroidDb) -and -not $Replace) {
+        Write-Host 'Android QA database already exists and was preserved.'
+        return
+    }
+    Stop-QaAndroidApp
+    if (Test-AndroidDb) { [void](Save-AndroidBackup) }
+    Invoke-Adb @('shell',"run-as $Package mkdir -p app_flutter") | Out-Null
+    Invoke-AdbBinary write $Source
+    $checksum = (Get-FileHash -LiteralPath $Source).Hash
+    $remote = Invoke-Adb @('shell',"run-as $Package sha256sum app_flutter/tasksbox.qa-pending")
+    if (($remote -split '\s+')[0] -ne $checksum) { throw 'Android database transfer checksum differs.' }
+    Invoke-Adb @('shell',"run-as $Package mv -f app_flutter/tasksbox.qa-pending app_flutter/$HiveName") | Out-Null
+}
+
+function Register-QaAndroidApp([string]$Apk, [switch]$Reinstall) {
+    Assert-AndroidDevice
+    Assert-AndroidOffline
+    $installed = @(Get-AndroidPackages)
+    if ($installed.Count -eq 0) {
+        if (Test-Path -LiteralPath $AppMarker) { throw 'Ownership marker exists but its registered app is missing.' }
+        Invoke-Adb @('install','--no-streaming',$Apk)
+        $token = [guid]::NewGuid().ToString('N')
+        if (Test-AndroidDb) { throw 'A fresh install unexpectedly contains a Hive database.' }
+        Invoke-Adb @('shell',"run-as $Package mkdir -p files") | Out-Null
+        Invoke-Adb @('shell',"run-as $Package sh -c 'echo $token > files/momentum-local-qa.owner'") | Out-Null
+        @{token=$token; package=$Package; commit=$Config.commit} |
+            ConvertTo-Json | Set-Content -LiteralPath $AppMarker -Encoding UTF8
+    } else {
+        Assert-AndroidOwnedApp
+        if ($Reinstall) {
+            if (Test-AndroidDb) { [void](Save-AndroidBackup) }
+            Invoke-Adb @('install','--no-streaming','-r',$Apk)
+        }
+    }
+    Assert-AndroidOwnedApp
+}
+
+function Save-AndroidEvidence {
+    Assert-AndroidOwnedApp
+    $stamp = Get-Stamp
+    $xml = Join-Path $Root "reports/android-ui-$stamp.xml"
+    $tempXml = "/data/local/tmp/momentum-qa-ui-$([guid]::NewGuid().ToString('N')).xml"
+    $packagePattern = 'package="' + [regex]::Escape($Package) + '"'
+    $ui = $null
+    $lastUiError = ''
+    try {
+        for ($attempt = 0; $attempt -lt 4; $attempt++) {
+            try {
+                Invoke-Adb @('shell','rm','-f',$tempXml) | Out-Null
+                Invoke-Adb @('shell','uiautomator','dump',$tempXml) | Out-Null
+                $ready = Invoke-Adb @('shell',"if test -s $tempXml; then echo ready; fi")
+                if ($ready -ne 'ready') { throw 'Android UI Automator did not write a fresh dump.' }
+                Invoke-Adb @('pull',$tempXml,$xml) | Out-Null
+                $candidate = Get-Content -LiteralPath $xml -Raw
+                if ($candidate -notmatch $packagePattern) { throw 'Momentum is not visible in the foreground.' }
+                $ui = $candidate
+                break
+            } catch {
+                $lastUiError = $_.Exception.Message
+                if ($attempt -lt 3) { Start-Sleep -Seconds 2 }
+            }
+        }
+    } finally {
+        try { Invoke-Adb @('shell','rm','-f',$tempXml) | Out-Null }
+        catch { Write-Verbose $_.Exception.Message }
+    }
+    if (-not $ui) { throw "Could not capture fresh Momentum Android evidence. $lastUiError" }
+    $processId = Invoke-Adb @('shell',"pidof $Package")
+    if ($processId -notmatch '^\d+$') { throw 'The expected Android app process is not running.' }
+    Invoke-Adb @('logcat','-d','--pid',"$processId",'-v','threadtime') |
+        Set-Content -LiteralPath (Join-Path $Root "logs/android-app-$stamp.log") -Encoding UTF8
+    $shot = Join-Path $Root "screenshots/android-$stamp.png"
+    Invoke-AdbBinary screenshot $shot
+    if ($ui -match 'Momentum could not open or back up your database|Momentum storage') { throw 'Momentum reported a storage startup error.' }
+    [xml]$tree = $ui
+    $labels = $tree.SelectNodes('//node') | ForEach-Object { $_.GetAttribute('content-desc') -split '\r?\n'; $_.GetAttribute('text') -split '\r?\n' }
+    $fixture = Get-Content -LiteralPath (Join-Path $Root 'test_data/tasks.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $found = @($fixture | Where-Object { $labels -contains $_.task } | ForEach-Object { $_.task } | Select-Object -Unique)
+    @{package=$Package; emulator=$Serial; isOffline=$true; foregroundConfirmed=$true;
+        visibleSeedTitles=$found; screenshot=$shot; uiDump=$xml; log="logs/android-app-$stamp.log"} |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Root "reports/android-launch-$stamp.json") -Encoding UTF8
+    if ($found.Count -eq 0) {
+        Write-Host 'Momentum is visible. No baseline title was visible on the current screen.'
+    } else {
+        Write-Host "Fixture UI verified: $($found -join ', ')"
+    }
+}
+
+function Get-QaApk([switch]$Rebuild) {
+    $artifact = Join-Path $Clone 'build/app/outputs/flutter-apk/app-safe-debug.apk'
+    $marker = Join-Path $Root 'workspace/android-apk.json'
+    Assert-QaPath $artifact
+    Assert-QaPath $marker
+    if ($Rebuild -or -not (Test-Path -LiteralPath $artifact) -or -not (Test-Path -LiteralPath $marker)) {
+        Invoke-Flutter (@('build','apk','--debug','--no-pub','--flavor','safe','--target','lib/main.dart') +
+            $Defines) "android-build-$(Get-Stamp).log" | Out-Host
+        if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) { throw 'Expected debug APK was not produced.' }
+        @{commit=$Config.commit; sha256=(Get-FileHash -LiteralPath $artifact).Hash} |
+            ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+    }
+    $meta = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+    if ($meta.commit -ne $Config.commit -or $meta.sha256 -ne (Get-FileHash -LiteralPath $artifact).Hash) {
+        throw 'APK provenance or checksum differs. Run with -Rebuild.'
+    }
+    $aapt = Get-ChildItem -LiteralPath (Join-Path $Sdk 'build-tools') -Directory |
+        Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'aapt.exe' } |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $aapt) { throw 'Android aapt.exe is missing.' }
+    $badging = Invoke-Checked $aapt @('dump','badging',$artifact)
+    if (-not ($badging | Where-Object { $_ -match ("^package: name='" + [regex]::Escape($Package) + "' ") }) -or
+        -not ($badging | Where-Object { $_ -match '^application-debuggable$' })) {
+        throw 'Expected only a debuggable APK for the QA package.'
+    }
+    return $artifact
+}

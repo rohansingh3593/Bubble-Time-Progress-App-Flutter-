@@ -1,0 +1,482 @@
+[
+  {
+    "date": "2026-12-15",
+    "mood": "Good",
+    "reflection": "The API tests caught a page-boundary bug. I split implementation and review so the next handoff has a small, reproducible example.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 0,
+    "totalTasks": 7,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-12-14",
+    "mood": "Neutral",
+    "reflection": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon.",
+    "completedTasks": 6,
+    "totalTasks": 7,
+    "productivityScore": 86
+  },
+  {
+    "date": "2026-12-12",
+    "mood": "Happy",
+    "reflection": "The classifier looked good until I compared recall by group. Tomorrow I will rerun the exercise with a balanced sample.",
+    "completedTasks": 2,
+    "totalTasks": 4,
+    "productivityScore": 50
+  },
+  {
+    "date": "2026-12-11",
+    "mood": "Anxious",
+    "reflection": "I started two tasks without finishing either. I will choose one deliverable early and leave messages until after lunch.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-12-09",
+    "mood": "Good",
+    "reflection": "I found recurring expenses I can trim without changing my savings plan. I will review the new budget after the next statement.",
+    "completedTasks": 1,
+    "totalTasks": 3,
+    "productivityScore": 33
+  },
+  {
+    "date": "2026-12-08",
+    "mood": "Sad",
+    "reflection": "The Flutter checklist was clearer after I wrote down the expected result for every step. I will keep that format for the Android pass.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-12-06",
+    "mood": "Good",
+    "reflection": "Quiet day. I read a chapter and took a walk.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-12-05",
+    "mood": "Neutral",
+    "reflection": "Explaining the failing test during pairing made it easier to see where our assumptions differed.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-12-03",
+    "mood": "Happy",
+    "reflection": "Interruptions broke my focus block. I left a short note so I can resume quickly tomorrow.",
+    "completedTasks": 3,
+    "totalTasks": 4,
+    "productivityScore": 75
+  },
+  {
+    "date": "2026-12-02",
+    "mood": "Anxious",
+    "reflection": "I set aside time to write a reflection, but the first sentence was the most useful. Next week I will keep the routine light.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-30",
+    "mood": "Good",
+    "reflection": "The API tests caught a page-boundary bug. I split implementation and review so the next handoff has a small, reproducible example. Next step: prepare a meetup question.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-29",
+    "mood": "Sad",
+    "reflection": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon. Next step: print the contact sheet.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-27",
+    "mood": "Good",
+    "reflection": "The classifier looked good until I compared recall by group. Tomorrow I will rerun the exercise with a balanced sample. Next step: check the api timeout dashboard.",
+    "completedTasks": 2,
+    "totalTasks": 3,
+    "productivityScore": 67
+  },
+  {
+    "date": "2026-11-26",
+    "mood": "Neutral",
+    "reflection": "I started two tasks without finishing either. I will choose one deliverable early and leave messages until after lunch. Next step: reorder pantry staples.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-24",
+    "mood": "Happy",
+    "reflection": "I found recurring expenses I can trim without changing my savings plan. I will review the new budget after the next statement. Next step: review gradient descent notes.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-23",
+    "mood": "Anxious",
+    "reflection": "The Flutter checklist was clearer after I wrote down the expected result for every step. I will keep that format for the Android pass. Next step: prepare a walking route.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-21",
+    "mood": "Good",
+    "reflection": "Quiet day. I read a chapter and took a walk. Next step: categorize grocery receipts.",
+    "completedTasks": 4,
+    "totalTasks": 5,
+    "productivityScore": 80
+  },
+  {
+    "date": "2026-11-20",
+    "mood": "Sad",
+    "reflection": "Explaining the failing test during pairing made it easier to see where our assumptions differed. Next step: write a one-minute check-in.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-18",
+    "mood": "Good",
+    "reflection": "Interruptions broke my focus block. I left a short note so I can resume quickly tomorrow. Next step: update the version matrix.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-17",
+    "mood": "Neutral",
+    "reflection": "I set aside time to write a reflection, but the first sentence was the most useful. Next week I will keep the routine light. Next step: draft a system design diagram.",
+    "completedTasks": 0,
+    "totalTasks": 1,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-15",
+    "mood": "Happy",
+    "reflection": "The API tests caught a page-boundary bug. I split implementation and review so the next handoff has a small, reproducible example. Next step: replace running shoelaces.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-13",
+    "mood": "Anxious",
+    "reflection": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon. Next step: sort the spare charger drawer.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 1,
+    "totalTasks": 1,
+    "productivityScore": 100
+  },
+  {
+    "date": "2026-11-12",
+    "mood": "Good",
+    "reflection": "The classifier looked good until I compared recall by group. Tomorrow I will rerun the exercise with a balanced sample. Next step: prepare a meetup question.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-10",
+    "mood": "Sad",
+    "reflection": "I started two tasks without finishing either. I will choose one deliverable early and leave messages until after lunch. Next step: print the contact sheet.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-09",
+    "mood": "Good",
+    "reflection": "I found recurring expenses I can trim without changing my savings plan. I will review the new budget after the next statement. Next step: check the api timeout dashboard.",
+    "completedTasks": 1,
+    "totalTasks": 1,
+    "productivityScore": 100
+  },
+  {
+    "date": "2026-11-07",
+    "mood": "Neutral",
+    "reflection": "The Flutter checklist was clearer after I wrote down the expected result for every step. I will keep that format for the Android pass. Next step: reorder pantry staples.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-06",
+    "mood": "Happy",
+    "reflection": "Quiet day. I read a chapter and took a walk. Next step: review gradient descent notes.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-04",
+    "mood": "Anxious",
+    "reflection": "Explaining the failing test during pairing made it easier to see where our assumptions differed. Next step: prepare a walking route.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-03",
+    "mood": "Good",
+    "reflection": "Interruptions broke my focus block. I left a short note so I can resume quickly tomorrow. Next step: categorize grocery receipts.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-11-01",
+    "mood": "Sad",
+    "reflection": "I set aside time to write a reflection, but the first sentence was the most useful. Next week I will keep the routine light. Next step: write a one-minute check-in.",
+    "completedTasks": 1,
+    "totalTasks": 1,
+    "productivityScore": 100
+  },
+  {
+    "date": "2026-10-31",
+    "mood": "Good",
+    "reflection": "The API tests caught a page-boundary bug. I split implementation and review so the next handoff has a small, reproducible example. Next step: update the version matrix.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-29",
+    "mood": "Neutral",
+    "reflection": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon. Next step: draft a system design diagram.",
+    "completedTasks": 4,
+    "totalTasks": 5,
+    "productivityScore": 80
+  },
+  {
+    "date": "2026-10-28",
+    "mood": "Happy",
+    "reflection": "The classifier looked good until I compared recall by group. Tomorrow I will rerun the exercise with a balanced sample. Next step: replace running shoelaces.",
+    "completedTasks": 0,
+    "totalTasks": 1,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-26",
+    "mood": "Anxious",
+    "reflection": "I started two tasks without finishing either. I will choose one deliverable early and leave messages until after lunch. Next step: sort the spare charger drawer.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-25",
+    "mood": "Good",
+    "reflection": "I found recurring expenses I can trim without changing my savings plan. I will review the new budget after the next statement. Next step: prepare a meetup question.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-23",
+    "mood": "Sad",
+    "reflection": "The Flutter checklist was clearer after I wrote down the expected result for every step. I will keep that format for the Android pass. Next step: print the contact sheet.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 0,
+    "totalTasks": 1,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-22",
+    "mood": "Good",
+    "reflection": "Quiet day. I read a chapter and took a walk. Next step: check the api timeout dashboard.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-20",
+    "mood": "Neutral",
+    "reflection": "Explaining the failing test during pairing made it easier to see where our assumptions differed. Next step: reorder pantry staples.",
+    "completedTasks": 1,
+    "totalTasks": 1,
+    "productivityScore": 100
+  },
+  {
+    "date": "2026-10-19",
+    "mood": "Happy",
+    "reflection": "Interruptions broke my focus block. I left a short note so I can resume quickly tomorrow. Next step: review gradient descent notes.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-17",
+    "mood": "Anxious",
+    "reflection": "I set aside time to write a reflection, but the first sentence was the most useful. Next week I will keep the routine light. Next step: prepare a walking route.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-15",
+    "mood": "Good",
+    "reflection": "The API tests caught a page-boundary bug. I split implementation and review so the next handoff has a small, reproducible example. Next step: categorize grocery receipts.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-14",
+    "mood": "Sad",
+    "reflection": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon. Next step: write a one-minute check-in.",
+    "completedTasks": 2,
+    "totalTasks": 3,
+    "productivityScore": 67
+  },
+  {
+    "date": "2026-10-12",
+    "mood": "Good",
+    "reflection": "The classifier looked good until I compared recall by group. Tomorrow I will rerun the exercise with a balanced sample. Next step: update the version matrix.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 1,
+    "totalTasks": 1,
+    "productivityScore": 100
+  },
+  {
+    "date": "2026-10-11",
+    "mood": "Neutral",
+    "reflection": "I started two tasks without finishing either. I will choose one deliverable early and leave messages until after lunch. Next step: draft a system design diagram.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-09",
+    "mood": "Happy",
+    "reflection": "I found recurring expenses I can trim without changing my savings plan. I will review the new budget after the next statement. Next step: replace running shoelaces.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-08",
+    "mood": "Anxious",
+    "reflection": "The Flutter checklist was clearer after I wrote down the expected result for every step. I will keep that format for the Android pass. Next step: sort the spare charger drawer.",
+    "completedTasks": 0,
+    "totalTasks": 1,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-06",
+    "mood": "Good",
+    "reflection": "Quiet day. I read a chapter and took a walk. Next step: prepare a meetup question.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-05",
+    "mood": "Sad",
+    "reflection": "Explaining the failing test during pairing made it easier to see where our assumptions differed. Next step: print the contact sheet.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-03",
+    "mood": "Good",
+    "reflection": "Interruptions broke my focus block. I left a short note so I can resume quickly tomorrow. Next step: check the api timeout dashboard.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-10-02",
+    "mood": "Neutral",
+    "reflection": "I set aside time to write a reflection, but the first sentence was the most useful. Next week I will keep the routine light. Next step: reorder pantry staples.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-09-30",
+    "mood": "Happy",
+    "reflection": "The API tests caught a page-boundary bug. I split implementation and review so the next handoff has a small, reproducible example. Next step: review gradient descent notes.",
+    "completedTasks": 0,
+    "totalTasks": 1,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-09-29",
+    "mood": "Anxious",
+    "reflection": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon. Next step: prepare a walking route.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-09-27",
+    "mood": "Good",
+    "reflection": "The classifier looked good until I compared recall by group. Tomorrow I will rerun the exercise with a balanced sample. Next step: categorize grocery receipts.",
+    "completedTasks": 1,
+    "totalTasks": 1,
+    "productivityScore": 100
+  },
+  {
+    "date": "2026-09-26",
+    "mood": "Sad",
+    "reflection": "I started two tasks without finishing either. I will choose one deliverable early and leave messages until after lunch. Next step: write a one-minute check-in.",
+    "completedTasks": 1,
+    "totalTasks": 1,
+    "productivityScore": 100
+  },
+  {
+    "date": "2026-09-24",
+    "mood": "Good",
+    "reflection": "I found recurring expenses I can trim without changing my savings plan. I will review the new budget after the next statement. Next step: update the version matrix.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-09-23",
+    "mood": "Neutral",
+    "reflection": "The Flutter checklist was clearer after I wrote down the expected result for every step. I will keep that format for the Android pass. Next step: draft a system design diagram.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-09-21",
+    "mood": "Happy",
+    "reflection": "Quiet day. I read a chapter and took a walk. Next step: replace running shoelaces.\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-09-20",
+    "mood": "Anxious",
+    "reflection": "Explaining the failing test during pairing made it easier to see where our assumptions differed. Next step: sort the spare charger drawer.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-09-18",
+    "mood": "Good",
+    "reflection": "Interruptions broke my focus block. I left a short note so I can resume quickly tomorrow. Next step: prepare a meetup question.",
+    "completedTasks": 0,
+    "totalTasks": 0,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-09-16",
+    "mood": "Sad",
+    "reflection": "I set aside time to write a reflection, but the first sentence was the most useful. Next week I will keep the routine light. Next step: print the contact sheet.",
+    "completedTasks": 1,
+    "totalTasks": 3,
+    "productivityScore": 33
+  }
+]
