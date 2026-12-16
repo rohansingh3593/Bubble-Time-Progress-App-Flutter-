@@ -1,6 +1,6 @@
 # Test data artifacts
 
-This folder sits at the repository root alongside `Momentum_Local_Testing`. Run `.\Momentum_Local_Testing\scripts\seed_test_data.ps1` from the root after setup to prepare the saved dataset.
+This folder sits at the repository root alongside `local_testing`. Run `.\local_testing\scripts\seed_test_data.ps1` from the root after setup to prepare the saved dataset.
 
 | Folder | Contents |
 | --- | --- |
@@ -10,6 +10,6 @@ This folder sits at the repository root alongside `Momentum_Local_Testing`. Run 
 | `backups/` | Named database snapshots, prior baselines saved when rebuilding, and fixture JSON archived during regeneration. |
 | `storage/` | The Windows QA database, the Chrome QA profile, and the dedicated Android emulator's data. |
 
-Chrome, Windows, and Android use the baseline to populate their own QA databases. Restore a snapshot with its platform's restore command and the printed folder name. The seed command can move a verified baseline from the old `Momentum_Local_Testing/storage/baseline/` location. Restore commands also accept snapshots in `Momentum_Local_Testing/backups/`.
+Chrome, Windows, and Android use the baseline to populate their own QA databases. Restore a snapshot with its platform's restore command and the printed folder name. The seed command can move a verified baseline from `local_testing/storage/baseline/`. Restore commands also accept snapshots in `local_testing/backups/`.
 
 Generated files in this folder stay local. The versioned fixtures can recreate the baseline using the app checkout.

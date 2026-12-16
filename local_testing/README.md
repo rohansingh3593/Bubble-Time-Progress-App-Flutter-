@@ -1,10 +1,10 @@
 # Momentum local testing
 
-Run Momentum with synthetic fixtures using the current application checkout. `Momentum_Local_Testing` holds the scripts, test cases, and generated QA build files. The fixtures, databases, Android emulator data, and Chrome profile live under `artifacts/` at the repository root.
+Run Momentum with synthetic fixtures using the current application checkout. `local_testing` holds the scripts, test cases, and generated QA build files. The fixtures, databases, Android emulator data, and Chrome profile live under `artifacts/` at the repository root.
 
 ## Setup
 
-Open Windows PowerShell in `Momentum_Local_Testing` inside the app repository. Install Git, Flutter, and Python 3.12 or newer. The launchers use the application files in your current checkout, including local edits.
+Open Windows PowerShell in `local_testing` inside the app repository. Install Git, Flutter, and Python 3.12 or newer. The launchers use the application files in your current checkout, including local edits.
 
 ```powershell
 .\scripts\setup.ps1

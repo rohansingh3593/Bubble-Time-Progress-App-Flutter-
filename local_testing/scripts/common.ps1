@@ -23,7 +23,7 @@ function Assert-QaPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     $inQaFolder = $full.Equals($Root, 'OrdinalIgnoreCase') -or $full.StartsWith($Root + '\', 'OrdinalIgnoreCase')
     $inArtifacts = $full.Equals($ArtifactRoot, 'OrdinalIgnoreCase') -or $full.StartsWith($ArtifactRoot + '\', 'OrdinalIgnoreCase')
-    if ((Split-Path -Leaf $Root) -ne 'Momentum_Local_Testing' -or -not ($inQaFolder -or $inArtifacts)) {
+    if ((Split-Path -Leaf $Root) -ne 'local_testing' -or -not ($inQaFolder -or $inArtifacts)) {
         throw "Path is outside the QA workspace and artifact folder: $Path"
     }
     $itemPath = $full
@@ -80,7 +80,7 @@ function Assert-AppCheckout {
     $top = Invoke-Checked git @('-C', $AppRoot, 'rev-parse', '--show-toplevel')
     if ([IO.Path]::GetFullPath($top) -ne $AppRoot -or
         -not (Test-Path -LiteralPath (Join-Path $AppRoot 'pubspec.yaml') -PathType Leaf)) {
-        throw 'Run the QA scripts from Momentum_Local_Testing inside the Momentum app checkout.'
+        throw 'Run the QA scripts from local_testing inside the Momentum app checkout.'
     }
 }
 
