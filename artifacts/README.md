@@ -4,8 +4,9 @@ This folder sits at the repository root alongside `Momentum_Local_Testing`. Run 
 
 | Folder | Contents |
 | --- | --- |
+| `config/` | The settings used by the local QA launchers and fixture checks. |
 | `test_data/` | Versioned synthetic JSON fixtures and their checksum manifest. |
-| `baseline/` | `tasksbox.hive`, the seeded database, plus `baseline.json` with its app commit and checksums and `inventory.json` with the verified record counts. |
+| `baseline/` | `tasksbox.hive`, the seeded database, plus `baseline.json` with its fixture identity and checksums and `inventory.json` with the verified record counts. |
 | `backups/` | Named database snapshots, prior baselines saved when rebuilding, and fixture JSON archived during regeneration. |
 | `storage/` | The Windows QA database, the Chrome QA profile, and the dedicated Android emulator's data. |
 

@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
-const cfg = readJson(join(root, 'config', 'local_test_config.json'));
 const [mode = 'run', chrome, option, force] = process.argv.slice(2);
 const appRoot = dirname(root);
-const artifacts = join(dirname(root), 'artifacts');
+const artifacts = join(appRoot, 'artifacts');
+const cfg = readJson(join(artifacts, 'config', 'local_test_config.json'));
 const backupRoot = join(artifacts, 'backups');
 const state = join(artifacts, 'storage', 'chrome');
 const profile = join(state, 'profile');

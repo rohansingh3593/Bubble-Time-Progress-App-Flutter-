@@ -4,9 +4,9 @@ if (Test-Path Variable:PSNativeCommandUseErrorActionPreference) {
     $PSNativeCommandUseErrorActionPreference = $false
 }
 $script:Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$script:Config = Get-Content -LiteralPath (Join-Path $Root 'config/local_test_config.json') -Raw | ConvertFrom-Json
 $script:AppRoot = Split-Path -Parent $Root
 $script:ArtifactRoot = Join-Path $AppRoot 'artifacts'
+$script:Config = Get-Content -LiteralPath (Join-Path $ArtifactRoot 'config/local_test_config.json') -Raw | ConvertFrom-Json
 $script:FixtureRoot = Join-Path $ArtifactRoot 'test_data'
 $script:StorageRoot = Join-Path $ArtifactRoot 'storage'
 $script:Baseline = Join-Path $ArtifactRoot 'baseline'

@@ -3,9 +3,6 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
-!/config/
-/config/*
-!/config/local_test_config.json
 !/scripts/
 /scripts/*
 !/scripts/*.ps1

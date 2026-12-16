@@ -3,6 +3,9 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/config/
+/config/*
+!/config/local_test_config.json
 !/test_data/
 /test_data/*
 !/test_data/*.json
