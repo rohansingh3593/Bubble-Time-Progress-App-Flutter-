@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+ARTIFACTS = ROOT.parent / "artifacts"
 CATEGORIES = ["Work", "Personal", "Study", "Health", "Finance", "Journal",
               "Engineering", "Career", "Fitness", "Home", "Community", "Creative"]
 PRIORITIES = ["High", "Medium", "Low"]
@@ -211,14 +212,19 @@ def encoded(value):
 
 
 def save_data(data, anchor, replace):
-    folder = ROOT / "test_data"
+    folder = ARTIFACTS / "test_data"
     if folder.is_symlink() or folder.resolve() != folder:
         raise SystemExit("Refusing a linked fixture directory")
+    folder.mkdir(parents=True, exist_ok=True)
     existing = list(folder.glob("*.json"))
     if existing and not replace:
         raise SystemExit("Fixtures already exist. Use --replace to regenerate with a backup.")
     if existing:
-        backup = ROOT / "backups" / ("fixtures-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+        backup_root = ARTIFACTS / "backups"
+        if backup_root.resolve() != backup_root:
+            raise SystemExit("Refusing a linked artifact backup directory")
+        backup_root.mkdir(parents=True, exist_ok=True)
+        backup = backup_root / ("fixtures-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
         backup.mkdir()
         for source in existing:
             shutil.copy2(source, backup / source.name)

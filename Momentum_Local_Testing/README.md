@@ -34,7 +34,9 @@ The first launch seeds the platform’s QA database. Later launches retain chang
 
 ## Fixtures and backups
 
-`test_data/` includes 100 tasks, 30 Magic Todo plans, 150 subtasks, 60 journals, 20 reward goals, and 90 productivity dates, plus categories, recurring routines, instructions, Journey entries, mottos, and settings.
+`artifacts/test_data/` at the repository root includes 100 tasks, 30 Magic Todo plans, 150 subtasks, 60 journals, 20 reward goals, and 90 productivity dates, plus categories, recurring routines, instructions, Journey entries, mottos, and settings.
+
+`seed_test_data.ps1` saves the ready-to-use Hive database and its inventory in `artifacts/baseline/`. QA launchers and reset commands reuse this baseline. Active QA data lives under `artifacts/storage/`, and named backups live under `artifacts/backups/`. [Artifact folder guide](../artifacts/README.md)
 
 ```powershell
 python .\scripts\validate_test_data.py

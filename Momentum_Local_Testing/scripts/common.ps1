@@ -9,9 +9,14 @@ if (-not [IO.Path]::IsPathRooted($Config.original_repo)) {
     $Config.original_repo = [IO.Path]::GetFullPath((Join-Path $Root $Config.original_repo))
 }
 $script:Clone = Join-Path $Root 'workspace/momentum'
-$script:Baseline = Join-Path $Root 'storage/baseline'
-$script:WinState = Join-Path $Root 'storage/windows'
-$script:AndroidState = Join-Path $Root 'storage/android'
+$script:ArtifactRoot = Join-Path (Split-Path -Parent $Root) 'artifacts'
+$script:FixtureRoot = Join-Path $ArtifactRoot 'test_data'
+$script:StorageRoot = Join-Path $ArtifactRoot 'storage'
+$script:Baseline = Join-Path $ArtifactRoot 'baseline'
+$script:LegacyBaseline = Join-Path $Root 'storage/baseline'
+$script:BackupRoot = Join-Path $ArtifactRoot 'backups'
+$script:WinState = Join-Path $StorageRoot 'windows'
+$script:AndroidState = Join-Path $StorageRoot 'android'
 $script:HiveName = 'tasksbox.hive'
 $script:Defines = @('--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=false',
     '--dart-define=MOMENTUM_API_BASE_URL=http://127.0.0.1:9',
@@ -21,11 +26,14 @@ function Assert-QaPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     $original = [IO.Path]::GetFullPath($Config.original_repo).TrimEnd('\')
     $inRepoQa = Join-Path $original 'Momentum_Local_Testing'
+    $isInRepoQa = $Root.Equals($inRepoQa, 'OrdinalIgnoreCase')
+    $inQaFolder = $full.Equals($Root, 'OrdinalIgnoreCase') -or $full.StartsWith($Root + '\', 'OrdinalIgnoreCase')
+    $inArtifacts = $isInRepoQa -and ($full.Equals($ArtifactRoot, 'OrdinalIgnoreCase') -or
+        $full.StartsWith($ArtifactRoot + '\', 'OrdinalIgnoreCase'))
     if ($Root.Equals($original, 'OrdinalIgnoreCase') -or
-        ($Root.StartsWith($original + '\', 'OrdinalIgnoreCase') -and
-            -not $Root.Equals($inRepoQa, 'OrdinalIgnoreCase')) -or
-        -not ($full.Equals($Root, 'OrdinalIgnoreCase') -or $full.StartsWith($Root + '\', 'OrdinalIgnoreCase'))) {
-        throw "Path is outside the independent QA folder: $Path"
+        ($Root.StartsWith($original + '\', 'OrdinalIgnoreCase') -and -not $isInRepoQa) -or
+        -not ($inQaFolder -or $inArtifacts)) {
+        throw "Path is outside the QA workspace and artifact folder: $Path"
     }
     $itemPath = $full
     while ($itemPath) {
@@ -98,9 +106,9 @@ function Assert-Clone {
 }
 
 function Initialize-QaTools {
-    foreach ($dir in @('backups', 'logs', 'reports', 'screenshots', 'storage/windows',
-            'storage/android/android-user', 'workspace/temp', 'workspace/gradle')) {
-        $path = Join-Path $Root $dir
+    $dirs = @('logs', 'reports', 'screenshots', 'workspace/temp', 'workspace/gradle') |
+        ForEach-Object { Join-Path $Root $_ }
+    foreach ($path in $dirs + @($BackupRoot, $WinState, (Join-Path $AndroidState 'android-user'))) {
         Assert-QaPath $path
         New-Item -ItemType Directory -Path $path -Force | Out-Null
     }
@@ -134,9 +142,18 @@ function Invoke-Flutter([string[]]$Arguments, [string]$LogName) {
     finally { Pop-Location; Restore-PluginRegistrants }
 }
 
+function Get-BaselineFolder {
+    Assert-QaPath $Baseline
+    if (Test-Path -LiteralPath $Baseline) { return $Baseline }
+    Assert-QaPath $LegacyBaseline
+    if (Test-Path -LiteralPath $LegacyBaseline) { return $LegacyBaseline }
+    return $Baseline
+}
+
 function Get-VerifiedBaseline {
-    $db = Join-Path $Baseline $HiveName
-    $marker = Join-Path $Baseline 'baseline.json'
+    $folder = Get-BaselineFolder
+    $db = Join-Path $folder $HiveName
+    $marker = Join-Path $folder 'baseline.json'
     Assert-QaPath $db
     Assert-QaPath $marker
     if (-not (Test-Path -LiteralPath $db) -or -not (Test-Path -LiteralPath $marker)) {
@@ -151,8 +168,9 @@ function Get-VerifiedBaseline {
 
 function Save-RuntimeBackup([string]$Platform, [string]$Source) {
     Assert-QaPath $Source
-    $target = Join-Path $Root "backups/$Platform-$(Get-Stamp)"
+    $target = Join-Path $BackupRoot "$Platform-$(Get-Stamp)"
     Assert-QaPath $target
+    New-Item -ItemType Directory -Path $BackupRoot -Force | Out-Null
     New-Item -ItemType Directory -Path $target | Out-Null
     $destination = Join-Path $target $HiveName
     Copy-Item -LiteralPath $Source -Destination $destination
@@ -169,7 +187,9 @@ function Get-VerifiedBackup([string]$Platform, [string]$Name) {
     if ($Name -notmatch ('^' + $Platform + '-\d{8}-\d{6}-\d{3}$')) {
         throw "Expected an exact backup folder name for $Platform."
     }
-    $backup = Join-Path $Root "backups/$Name"
+    $backup = Join-Path $BackupRoot $Name
+    Assert-QaPath $backup
+    if (-not (Test-Path -LiteralPath $backup)) { $backup = Join-Path $Root "backups/$Name" }
     $db = Join-Path $backup $HiveName
     $marker = Join-Path $backup 'backup.json'
     Assert-QaPath $db

@@ -16,8 +16,16 @@ def main():
         parser.error("An emulator serial is required")
     adb = [args.adb, "-s", args.serial]
     root = Path(__file__).resolve().parents[1]
-    if not args.path.resolve().is_relative_to(root) or args.path.is_symlink():
-        parser.error("Binary transfer path must be inside the QA folder")
+    artifacts = root.parent / "artifacts"
+    artifact_paths = {
+        "read": (artifacts / "storage" / "android",),
+        "write": (artifacts / "baseline", artifacts / "backups"),
+        "screenshot": (),
+    }
+    path = args.path.resolve()
+    allowed_paths = (root, *artifact_paths[args.operation])
+    if args.path.is_symlink() or not any(path.is_relative_to(folder) for folder in allowed_paths):
+        parser.error("Binary transfer path must be inside the QA workspace or its data folders")
     if args.operation == "write":
         remote = f"/data/local/tmp/momentum-qa-{uuid.uuid4().hex}.hive"
         try:

@@ -24,7 +24,7 @@ import 'package:momentum/services/hive_service.dart';
 typedef Row = Map<String, dynamic>;
 
 void main() {
-  final base = Directory(Platform.environment['MOMENTUM_QA_ROOT']!);
+  final base = Directory(Platform.environment['MOMENTUM_QA_ARTIFACTS']!);
   final staging = Directory(Platform.environment['MOMENTUM_QA_STAGE']!);
   final expectedParent = Directory('${base.path}/storage')
       .resolveSymbolicLinksSync();
@@ -460,7 +460,7 @@ void main() {
   test(
     'exercise local CRUD, rescheduling and preferences in a separate Hive copy',
     () async {
-      final scratchParent = Directory('${base.path}/workspace/temp');
+      final scratchParent = staging;
       final scratch = scratchParent.createTempSync('momentum-crud-');
       final verifiedParent = scratchParent.resolveSymbolicLinksSync();
       if (!scratch.resolveSymbolicLinksSync().startsWith(

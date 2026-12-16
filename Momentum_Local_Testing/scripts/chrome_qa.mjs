@@ -10,7 +10,9 @@ import { crc32 } from 'node:zlib';
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const cfg = readJson(join(root, 'config', 'local_test_config.json'));
 const [mode = 'run', chrome, backupName] = process.argv.slice(2);
-const state = join(root, 'storage', 'chrome');
+const artifacts = join(dirname(root), 'artifacts');
+const backupRoot = join(artifacts, 'backups');
+const state = join(artifacts, 'storage', 'chrome');
 const profile = join(state, 'profile');
 const marks = join(state, 'owner.json');
 const activePort = join(profile, 'DevToolsActivePort');
@@ -32,10 +34,15 @@ function writeJson(path, value) {
 
 function safe(path) {
   const full = resolve(path);
-  if (full !== root && !full.toLowerCase().startsWith(root.toLowerCase() + '\\')) {
-    throw new Error('QA path escaped the isolated folder');
+  const normalized = full.toLowerCase();
+  const qa = root.toLowerCase();
+  const output = artifacts.toLowerCase();
+  const inArtifacts = normalized === output || normalized.startsWith(output + '\\');
+  if (!inArtifacts && normalized !== qa && !normalized.startsWith(qa + '\\')) {
+    throw new Error('Path is outside the QA workspace and artifact folder');
   }
-  for (let current = full; current !== root; current = dirname(current)) {
+  const boundary = (inArtifacts ? dirname(artifacts) : root).toLowerCase();
+  for (let current = full; current.toLowerCase() !== boundary; current = dirname(current)) {
     if (existsSync(current) && (lstatSync(current).isSymbolicLink() || realpathSync(current).toLowerCase() !== current.toLowerCase())) {
       throw new Error('Refusing a linked QA path: ' + current);
     }
@@ -53,8 +60,10 @@ function loadBaseline() {
   if (!hive || !/^\s+version: "2\.2\.3"\s*$/m.test(hive[1])) {
     throw new Error('The Hive browser transfer is pinned to Hive 2.2.3.');
   }
-  const definition = readJson(safe(join(root, 'storage', 'baseline', 'baseline.json')));
-  const bytes = readFileSync(safe(join(root, 'storage', 'baseline', 'tasksbox.hive')));
+  const saved = safe(join(artifacts, 'baseline'));
+  const baseline = existsSync(saved) ? saved : join(root, 'storage', 'baseline');
+  const definition = readJson(safe(join(baseline, 'baseline.json')));
+  const bytes = readFileSync(safe(join(baseline, 'tasksbox.hive')));
   if (definition.commit !== cfg.commit || definition.databaseSha256.toLowerCase() !== sha(bytes)) {
     throw new Error('The baseline Hive file failed its pinned checksum.');
   }
@@ -359,7 +368,8 @@ function assertRows(rows) {
 function saveBackup(rows) {
   assertRows(rows);
   const name = 'chrome-' + stamp + '-' + randomUUID().slice(0, 8);
-  const folder = safe(join(root, 'backups', name));
+  const folder = safe(join(backupRoot, name));
+  mkdirSync(safe(backupRoot), { recursive: true });
   mkdirSync(folder);
   writeJson(join(folder, 'indexeddb.json'), { platform: 'chrome', origin, commit: cfg.commit, checksum: sha(JSON.stringify(rows)), rows });
   return name;
@@ -369,7 +379,9 @@ function readBackup(name) {
   if (!/^chrome-\d{8}-\d{6}-\d{3}-[0-9a-f]{8}$/.test(name ?? '')) {
     throw new Error('Supply an exact Chrome backup folder name.');
   }
-  const file = readJson(safe(join(root, 'backups', name, 'indexeddb.json')));
+  const saved = safe(join(backupRoot, name));
+  const folder = existsSync(saved) ? saved : join(root, 'backups', name);
+  const file = readJson(safe(join(folder, 'indexeddb.json')));
   assertRows(file.rows);
   if (file.origin !== origin || file.platform !== 'chrome' || file.commit !== cfg.commit ||
       file.checksum !== sha(JSON.stringify(file.rows))) {
@@ -379,7 +391,7 @@ function readBackup(name) {
 }
 
 async function checkApp(cdp, initial, rows) {
-  const fixture = readJson(safe(join(root, 'test_data', 'tasks.json')));
+  const fixture = readJson(safe(join(artifacts, 'test_data', 'tasks.json')));
   const names = [...new Set(fixture.map(row => row.task))];
   const usingSource = rows.filter(row => typeof row[0] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row[0])).length;
   for (const domain of ['Log', 'Runtime', 'Network', 'Accessibility', 'Page']) await cdp.send(domain + '.enable');

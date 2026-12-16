@@ -129,7 +129,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--refresh-manifest", action="store_true", help="Validate edits and update recorded file hashes")
     args = parser.parse_args()
-    folder = ROOT / "test_data"
+    folder = ROOT.parent / "artifacts" / "test_data"
     path = folder / "manifest.json"
     try:
         manifest = json.loads(path.read_bytes())

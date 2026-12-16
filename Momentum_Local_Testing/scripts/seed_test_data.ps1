@@ -6,23 +6,29 @@ Use-QaLock {
     Initialize-QaTools
     Assert-Clone
     Invoke-Checked python @((Join-Path $Root 'scripts/validate_test_data.py'))
-    Assert-QaPath $Baseline
-    $fixtureHash = (Get-FileHash -LiteralPath (Join-Path $Root 'test_data/manifest.json')).Hash
-    if ((Test-Path -LiteralPath $Baseline) -and -not $RebuildBaseline -and -not $CheckOnly) {
+    $current = Get-BaselineFolder
+    $manifest = Join-Path $FixtureRoot 'manifest.json'
+    Assert-QaPath $manifest
+    $fixtureHash = (Get-FileHash -LiteralPath $manifest).Hash
+    if ((Test-Path -LiteralPath $current) -and -not $RebuildBaseline -and -not $CheckOnly) {
         $db = Get-VerifiedBaseline
-        $meta = Get-Content -LiteralPath (Join-Path $Baseline 'baseline.json') -Raw | ConvertFrom-Json
+        $meta = Get-Content -LiteralPath (Join-Path $current 'baseline.json') -Raw | ConvertFrom-Json
         if ($meta.fixtureManifestSha256 -ne $fixtureHash) {
             throw 'Fixtures changed. Use -RebuildBaseline to prepare a new baseline without changing either runtime.'
         }
+        if ($current -ne $Baseline) {
+            [IO.Directory]::Move($current, $Baseline)
+            $db = Get-VerifiedBaseline
+        }
     } else {
-        $stage = Join-Path $Root ("storage/.seed-" + [guid]::NewGuid().ToString('N'))
+        $stage = Join-Path $StorageRoot (".seed-" + [guid]::NewGuid().ToString('N'))
         Assert-QaPath $stage
         New-Item -ItemType Directory -Path $stage | Out-Null
-        $env:MOMENTUM_QA_ROOT = $Root
+        $env:MOMENTUM_QA_ARTIFACTS = $ArtifactRoot
         $env:MOMENTUM_QA_STAGE = $stage
         Invoke-Flutter (@('test','--no-pub','--reporter','expanded') + $Defines +
             @((Join-Path $Root 'scripts/seed_fixture_test.dart'))) "seed-$(Get-Stamp).log"
-        if ((Get-FileHash -LiteralPath (Join-Path $Root 'test_data/manifest.json')).Hash -ne $fixtureHash) {
+        if ((Get-FileHash -LiteralPath $manifest).Hash -ne $fixtureHash) {
             throw 'Fixtures changed during seeding. The staged database was not promoted.'
         }
         $candidate = Join-Path $stage $HiveName
@@ -40,14 +46,14 @@ Use-QaLock {
             databaseSha256 = (Get-FileHash -LiteralPath $candidate).Hash
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'baseline.json') -Encoding UTF8
         $old = $null
-        if (Test-Path -LiteralPath $Baseline) {
-            $old = Join-Path $Root "backups/baseline-$(Get-Stamp)"
+        if (Test-Path -LiteralPath $current) {
+            $old = Join-Path $BackupRoot "baseline-$(Get-Stamp)"
             Assert-QaPath $old
-            [IO.Directory]::Move($Baseline, $old)
+            [IO.Directory]::Move($current, $old)
         }
         try { [IO.Directory]::Move($stage, $Baseline) }
         catch {
-            if ($old -and -not (Test-Path -LiteralPath $Baseline)) { [IO.Directory]::Move($old, $Baseline) }
+            if ($old -and -not (Test-Path -LiteralPath $current)) { [IO.Directory]::Move($old, $current) }
             throw
         }
         $db = Get-VerifiedBaseline
@@ -57,5 +63,5 @@ Use-QaLock {
         Set-WindowsDb $db
     }
     if ($Android) { Initialize-AndroidTools; Set-AndroidDb $db }
-    Write-Host 'Verified baseline is ready. Android gets its own copy on first launch.'
+    Write-Host "Verified baseline is ready in $Baseline."
 }

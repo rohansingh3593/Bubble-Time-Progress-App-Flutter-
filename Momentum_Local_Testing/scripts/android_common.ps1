@@ -142,7 +142,7 @@ function Invoke-AdbBinary([string]$Operation, [string]$Path) {
 function Save-AndroidBackup {
     Stop-QaAndroidApp
     if (-not (Test-AndroidDb)) { throw 'No Android QA database exists.' }
-    $snapshot = Join-Path $Root "workspace/android-$(Get-Stamp).hive"
+    $snapshot = Join-Path $AndroidState "android-$(Get-Stamp).hive"
     try {
         Invoke-AdbBinary read $snapshot
         return Save-RuntimeBackup android $snapshot
@@ -230,7 +230,9 @@ function Save-AndroidEvidence {
     if ($ui -match 'Momentum could not open or back up your database|Momentum storage') { throw 'Momentum reported a storage startup error.' }
     [xml]$tree = $ui
     $labels = $tree.SelectNodes('//node') | ForEach-Object { $_.GetAttribute('content-desc') -split '\r?\n'; $_.GetAttribute('text') -split '\r?\n' }
-    $fixture = Get-Content -LiteralPath (Join-Path $Root 'test_data/tasks.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $fixtureFile = Join-Path $FixtureRoot 'tasks.json'
+    Assert-QaPath $fixtureFile
+    $fixture = Get-Content -LiteralPath $fixtureFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $found = @($fixture | Where-Object { $labels -contains $_.task } | ForEach-Object { $_.task } | Select-Object -Unique)
     @{package=$Package; emulator=$Serial; isOffline=$true; foregroundConfirmed=$true;
         visibleSeedTitles=$found; screenshot=$shot; uiDump=$xml; log="logs/android-app-$stamp.log"} |
