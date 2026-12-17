@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -352,7 +353,7 @@ class MongoSyncTests(unittest.TestCase):
         # Use a unique database on the job's loopback service. The application's
         # database configuration and any local credentials are irrelevant here.
         port = int(os.getenv("MOMENTUM_TEST_MONGO_PORT", "27017"))
-        with AsyncIOMotorClient("127.0.0.1", port, serverSelectionTimeoutMS=3000) as mongo:
+        with closing(AsyncIOMotorClient("127.0.0.1", port, serverSelectionTimeoutMS=3000)) as mongo:
             database = mongo[f"momentum_ci_{uuid4().hex}"]
             alice = {"Authorization": f"Bearer {ALICE_TOKEN}"}
             bob = {"Authorization": f"Bearer {BOB_TOKEN}"}

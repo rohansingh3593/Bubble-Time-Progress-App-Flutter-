@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:momentum/services/magic_local_model.dart';
+import 'package:momentum/services/magic_local_model_native.dart';
+import 'package:momentum/services/magic_local_model_types.dart';
 import 'package:momentum/services/magic_model_tools.dart';
 import 'package:momentum/services/magic_todo.dart';
 
