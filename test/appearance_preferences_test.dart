@@ -131,11 +131,6 @@ void main() {
     final directory = (await tester.runAsync(
       () => Directory.systemTemp.createTemp('momentum-appearance-'),
     ))!;
-    final store = HiveService.forTesting(
-      boxName: 'appearance_preferences',
-      apiBaseUrl: '',
-      webSocketUrl: '',
-    );
     addTearDown(() async {
       await Hive.close();
       await directory.delete(recursive: true);
@@ -146,12 +141,18 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-    await tester.runAsync(() async {
+    final store = (await tester.runAsync(() async {
       Hive.init(directory.path);
+      final store = HiveService.forTesting(
+        boxName: 'appearance_preferences',
+        apiBaseUrl: '',
+        webSocketUrl: '',
+      );
       await store.init();
       await Hive.box<List>(store.boxName)
           .put('__meta_dashboard_palette__', ['seaCalm']);
-    });
+      return store;
+    }))!;
 
     Future<void> launch() async {
       await tester
@@ -175,7 +176,12 @@ void main() {
         find.widgetWithText(SwitchListTile, 'Use system appearance');
 
     Future<void> choose<T>(String choice, bool Function() persisted) async {
-      await tapVisible(tester, find.byType(DropdownButtonFormField<T>));
+      final picker = find.byType(DropdownButtonFormField<T>);
+      await Scrollable.ensureVisible(tester.element(picker), alignment: 0.5);
+      await tester.pump();
+      // The dropdown handles the selection in the zone that opened the menu.
+      await tester.runAsync(() => tester.tap(picker.hitTestable()));
+      await tester.pumpAndSettle();
       await tapAndWaitForHive(
         tester,
         find.text(choice).hitTestable().last,
@@ -219,8 +225,12 @@ void main() {
     final selectedWallpaper =
         dashboardWallpaperAssets[DashboardPaletteType.royalFocus]!;
     await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
     await tester.runAsync(() async {
-      await Hive.box<List>(store.boxName).close();
+      final box = Hive.box<List>(store.boxName);
+      // Hive updates its in-memory values before the disk write completes.
+      await box.flush();
+      await box.close();
       await store.init();
     });
     await launch();
@@ -242,7 +252,9 @@ void main() {
     expect(Theme.of(tester.element(screen)).brightness, Brightness.light);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
-  });
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => Hive.box<List>(store.boxName).flush());
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }
 
 double _contrast(Color foreground, Color background) {

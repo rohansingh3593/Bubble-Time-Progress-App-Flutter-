@@ -64,7 +64,10 @@ jobs:
       - run: bash tool/ci/install_linux_tool.sh actionlint
       - run: '"$RUNNER_TEMP/actionlint" -color'
       - uses: gradle/actions/wrapper-validation@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
-      - run: bash -n tool/ci/android_acceptance.sh && bash -n tool/ci/install_linux_tool.sh
+      - run: |
+          bash -n tool/ci/android_acceptance.sh
+          bash -n tool/ci/install_android_ndk.sh
+          bash -n tool/ci/install_linux_tool.sh
       - run: python3 tool/ci/check_workflow_paths.py
 
   code-quality:
@@ -257,6 +260,10 @@ jobs:
       - uses: ./.github/actions/flutter
         with:
           version: ${{ env.FLUTTER_VERSION }}
+      - name: Provision the Android NDK
+        run: |
+          mkdir -p ci-results/android
+          bash tool/ci/install_android_ndk.sh 2>&1 | tee ci-results/android/ndk-install.log
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .dart_tool/voice_model/whisper-base.tar.bz2
@@ -264,7 +271,6 @@ jobs:
       - run: python3 tool/prepare_voice_model.py
       - name: Compile and inspect the safe APK
         run: |
-          mkdir -p ci-results/android
           flutter build apk --no-pub --debug --flavor safe \
             --target-platform android-arm,android-arm64,android-x64 | tee ci-results/android/build.log
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)

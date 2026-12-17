@@ -25,7 +25,7 @@ val magicAndroidLibraries = providers.environmentVariable("MOMENTUM_MAGIC_ANDROI
 android {
     namespace = "com.example.momentum"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = providers.gradleProperty("momentum.ndkVersion").get()
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
