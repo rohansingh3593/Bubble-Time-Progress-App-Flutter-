@@ -5,9 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:momentum/main.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/services/hive_service.dart';
-import 'package:momentum/services/magic_local_model.dart';
-import 'package:momentum/services/magic_model_tools.dart';
-import 'package:momentum/services/magic_todo.dart';
 import 'package:path_provider/path_provider.dart';
 
 void main() {
@@ -210,62 +207,84 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  const modelPath = String.fromEnvironment('MOMENTUM_MAGIC_TEST_MODEL');
-  const cases = [
-    (MagicTool.breakdown, 'Prepare a five-minute talk on container gardening'),
-    (MagicTool.rewrite, 'Send me the USD 42 by Friday, okay?'),
-    (MagicTool.tone, 'Can you send the files today?'),
-    (MagicTool.explain, 'What is a checksum?'),
-    (MagicTool.decide, 'Email\nVideo call'),
-  ];
-  for (final (tool, input) in cases) {
-    testWidgets('local GGUF through Flutter bridge: ${tool.label}',
-        (tester) async {
-      final model = MagicLocalModel.instance;
-      expect(model.runtimeAvailable, isTrue);
-      final request = (
-        title: input,
-        notes: '',
-        context: input,
-        detail: MagicDetail.essentials,
-        tool: tool,
-      );
-      final settings = MagicToolSettings(
-        simplicity: 'Very simple',
-        includeReply: tool == MagicTool.tone,
-        background:
-            tool == MagicTool.decide ? 'Two time zones, ten minutes' : '',
-      );
-      final generation = model.start(magicModelPrompt(request, settings),
-          grammar: magicModelGrammar(request, settings),
-          testModelPath: modelPath);
-      final result =
-          readMagicModelResult(await generation.result, request, settings);
-      switch (tool) {
-        case MagicTool.breakdown:
-          expect(result.steps, hasLength(2));
-          final work = result.steps
-              .map((step) => '${step.name} ${step.description}')
-              .join(' ')
-              .toLowerCase();
-          expect(work, matches(r'talk|present|outline|slide'));
-        case MagicTool.rewrite:
-          expect(result.text, isNot(input));
-          expect(result.text, contains('42'));
-          expect(result.text, contains('Friday'));
-          expect(result.text.toLowerCase(), matches(r'send (?:me|.* to me)'));
-        case MagicTool.tone:
-          expect(result.text, contains('Missing context'));
-          expect(result.text, contains('Draft reply'));
-        case MagicTool.explain:
-          expect(result.text, contains('Key terms'));
-          expect(result.text, contains('Example'));
-        case MagicTool.decide:
-          expect(result.text, contains('Disadvantages'));
-          expect(result.text, contains('Constraints and tradeoffs'));
-        case MagicTool.estimate:
-          fail('Estimate uses the planning range editor.');
-      }
-    }, skip: modelPath.isEmpty);
-  }
+  testWidgets('I02 saved estimate sets focus countdown and survives reopen',
+      (tester) async {
+    final directory =
+        await (await getTemporaryDirectory()).createTemp('magic_estimate_qa_');
+    final storage = HiveService.instance;
+    Hive.init(directory.path);
+    addTearDown(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
+    await storage.init();
+    final today = DateUtils.dateOnly(DateTime.now());
+    final task = Task(
+      id: 'estimate-focus-qa',
+      task: 'Review the briefing',
+      dueDate: today,
+      estimatedMinutes: 15,
+    );
+    await storage.addTask(today, task);
+
+    Future<void> mount() async {
+      await tester
+          .pumpWidget(MaterialApp(home: MainScreen(hiveService: storage)));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tap(Finder finder) async {
+      expect(finder, findsOneWidget);
+      await tester.ensureVisible(finder);
+      await tester.pump();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await mount();
+    final magic = find.byTooltip('Magic Todo for Review the briefing');
+    await tap(magic);
+    await tap(find.widgetWithText(ChoiceChip, 'Estimate'));
+    await tap(find.text('Generate estimate'));
+    final likely = find.widgetWithText(TextField, 'Likely minutes');
+    await tester.ensureVisible(likely);
+    await tester.enterText(likely, '18');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tap(find.text('Apply to task'));
+    final saved = storage.findStoredTask(task.id)!;
+    expect(saved.magicEstimate?.likely, 18);
+    expect(saved.magicEstimate?.overridden, isTrue);
+    expect(saved.estimatedMinutes, 15);
+    expect(saved.done, isFalse);
+
+    await tap(magic);
+    await tap(find.text('Focus'));
+    expect(find.text('18:00'), findsOneWidget);
+    expect(storage.magicFocusCheckpoint?.taskId, task.id);
+    await tap(find.byTooltip('Back'));
+    await tap(find.text('Save and exit'));
+    final session = storage.magicFocusCheckpoint?.sessionId;
+    expect(session, isNotNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await Hive.close();
+    await storage.init();
+    await mount();
+
+    expect(storage.findStoredTask(task.id)?.magicEstimate?.toMap(),
+        saved.magicEstimate?.toMap());
+    expect(storage.magicFocusCheckpoint?.sessionId, session);
+    await tap(magic);
+    await tap(find.text('Focus'));
+    expect(find.text('18:00'), findsOneWidget);
+    expect(find.text('Start timer'), findsOneWidget);
+    await tap(find.byTooltip('Back'));
+    await tap(find.text('End session'));
+    expect(storage.magicFocusCheckpoint, isNull);
+    expect(storage.findStoredTask(task.id)?.done, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

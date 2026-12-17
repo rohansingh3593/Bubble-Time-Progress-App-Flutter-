@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/task_model.dart';
 import '../../models/task_step.dart';
+import '../../services/magic_todo.dart';
 import '../../services/hive_service.dart';
 import '../../services/local_recovery.dart';
 import '../../utils/task_time_utils.dart';
@@ -335,8 +336,8 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
                             !completed &&
                             !step.isCompleted &&
                             !step.isCancelled &&
-                            node.depth < 2 &&
-                            steps.length < 50)
+                            canBreakDownMagicStep(
+                                depth: node.depth, stepCount: steps.length))
                           IconButton(
                             tooltip: 'Break down ${step.name} further',
                             onPressed: () => widget.openSuggestions(

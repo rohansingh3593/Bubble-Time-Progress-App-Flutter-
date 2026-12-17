@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../models/magic_focus_timer.dart';
 import '../../models/task_step.dart';
 import '../../services/local_recovery.dart';
 import 'magic_todo_layout.dart';
@@ -17,6 +18,7 @@ class MagicFocusScreen extends StatefulWidget {
     this.restoredSeconds = 0,
     this.initiallySkipped = const [],
     this.onFinishTask,
+    this.monotonicElapsed,
   }) : assert(steps.length > 0);
 
   final String title;
@@ -28,6 +30,7 @@ class MagicFocusScreen extends StatefulWidget {
   final Future<bool> Function()? onFinishTask;
   final List<String> initiallySkipped;
   final Future<void> Function(TaskStep step, int? actualMinutes)? onFinishStep;
+  final Duration Function()? monotonicElapsed;
 
   @override
   State<MagicFocusScreen> createState() => _MagicFocusScreenState();
@@ -35,32 +38,32 @@ class MagicFocusScreen extends StatefulWidget {
 
 class _MagicFocusScreenState extends State<MagicFocusScreen>
     with WidgetsBindingObserver {
-  final _watch = Stopwatch();
   Timer? _ticker;
   late final _plan = widget.steps.toList();
   int _completed = 0;
   int _index = 0;
-  late int _baseline = widget.restoredSeconds;
+  late var _timer = _timerForCurrentStep(widget.restoredSeconds);
   late final List<String> _skipped = widget.initiallySkipped.toList();
   late int _checkpointSeconds = widget.restoredSeconds;
   Future<void>? _checkpointWrite;
   bool _checkpointFailed = false;
   bool _stepPersisted = false;
   bool _stale = false;
-  int get _elapsed => _finished
-      ? 0
-      : (_baseline + _watch.elapsed.inSeconds).clamp(0, _current.minutes * 60);
+  int get _elapsed => _finished ? 0 : _timer.elapsedSeconds;
   bool _leaving = false;
   bool _savingStep = false;
   String? _saveError;
   String? _notice;
   bool get _finished => _index == _plan.length;
-  bool get _hasSession =>
-      _baseline > 0 ||
-      _watch.elapsedMilliseconds > 0 ||
-      _watch.isRunning ||
-      (_index > 0 && !_finished);
+  bool get _hasSession => _timer.hasProgress || (_index > 0 && !_finished);
   TaskStep get _current => _plan[_index];
+
+  MagicFocusTimer _timerForCurrentStep([int restoredSeconds = 0]) =>
+      MagicFocusTimer(
+        plannedSeconds: _current.minutes * 60,
+        restoredSeconds: restoredSeconds,
+        monotonicElapsed: widget.monotonicElapsed,
+      );
 
   @override
   void initState() {
@@ -75,7 +78,7 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      if (!_watch.isRunning) return;
+      if (!_timer.isRunning) return;
       setState(() {
         _stopTimer();
         _notice =
@@ -88,11 +91,11 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
   void _tick() {
     if (!mounted || _finished) return;
     setState(() {
-      if (_elapsed >= _current.minutes * 60) _stopTimer();
+      if (_timer.isExpired) _stopTimer();
     });
     if (!_checkpointFailed &&
         (_elapsed - _checkpointSeconds >= 5 ||
-            (!_watch.isRunning && _elapsed != _checkpointSeconds))) {
+            (!_timer.isRunning && _elapsed != _checkpointSeconds))) {
       unawaited(_checkpoint());
     }
   }
@@ -144,7 +147,7 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
   }
 
   void _stopTimer() {
-    _watch.stop();
+    _timer.pause();
     _ticker?.cancel();
     _ticker = null;
   }
@@ -155,15 +158,11 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
     }
     setState(() {
       _notice = null;
-      if (_watch.isRunning) {
+      if (_timer.isRunning) {
         _stopTimer();
       } else {
-        if (_elapsed >= _current.minutes * 60) {
-          _baseline = 0;
-          _watch.reset();
-          _checkpointSeconds = 0;
-        }
-        _watch.start();
+        if (_timer.isExpired) _checkpointSeconds = 0;
+        _timer.start();
         _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
       }
     });
@@ -179,7 +178,7 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
       return;
     }
     _stopTimer();
-    final elapsedSeconds = _elapsed;
+    final actualMinutes = _timer.actualMinutes;
     final next = _index + 1 < _plan.length ? _plan[_index + 1] : null;
     setState(() {
       _savingStep = true;
@@ -189,8 +188,7 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
     try {
       await _checkpointWrite;
       if (!skip && !_stepPersisted) {
-        await widget.onFinishStep?.call(_current,
-            elapsedSeconds == 0 ? null : (elapsedSeconds / 60).ceil());
+        await widget.onFinishStep?.call(_current, actualMinutes);
         _stepPersisted = true;
       }
       await widget.onCheckpoint?.call(next?.id, 0, skipped);
@@ -215,8 +213,6 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
       _checkpointFailed = false;
       _stepPersisted = false;
       _notice = null;
-      _watch.reset();
-      _baseline = 0;
       _checkpointSeconds = 0;
       if (skip) {
         _skipped.add(_current.id);
@@ -224,6 +220,7 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
         _completed++;
       }
       _index++;
+      if (!_finished) _timer = _timerForCurrentStep();
     });
   }
 
@@ -232,7 +229,7 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
         _leaving ||
         _stale ||
         _stepPersisted ||
-        _watch.isRunning ||
+        _timer.isRunning ||
         _elapsed > 0) {
       return;
     }
@@ -254,7 +251,12 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
       if (!mounted || chosen == null) return;
       await _checkpointWrite;
       await widget.onCheckpoint?.call(_plan[chosen].id, 0, List.of(_skipped));
-      if (mounted) setState(() => _plan.insert(_index, _plan.removeAt(chosen)));
+      if (mounted) {
+        setState(() {
+          _plan.insert(_index, _plan.removeAt(chosen));
+          _timer = _timerForCurrentStep();
+        });
+      }
     } catch (error) {
       if (mounted) {
         setState(() => _recordSaveFailure(
@@ -377,11 +379,11 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
     final remaining = (seconds - _elapsed).clamp(0, seconds);
     final countdown = '${(remaining ~/ 60).toString().padLeft(2, '0')}:'
         '${(remaining % 60).toString().padLeft(2, '0')}';
-    final timerLabel = _watch.isRunning
+    final timerLabel = _timer.isRunning
         ? 'Pause'
         : remaining == 0
             ? 'Restart timer'
-            : (_baseline > 0 || _watch.elapsedMilliseconds > 0)
+            : _timer.hasProgress
                 ? 'Resume'
                 : 'Start timer';
     return PopScope(
@@ -538,7 +540,7 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
                                       _savingStep || _stale || _stepPersisted
                                           ? null
                                           : _toggleTimer,
-                                  icon: Icon(_watch.isRunning
+                                  icon: Icon(_timer.isRunning
                                       ? Icons.pause
                                       : Icons.play_arrow_rounded),
                                   label: Text(timerLabel),
@@ -562,7 +564,7 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
                                 ),
                                 if (_index + 1 < _plan.length &&
                                     _elapsed == 0 &&
-                                    !_watch.isRunning)
+                                    !_timer.isRunning)
                                   TextButton(
                                     onPressed: _savingStep ? null : _chooseStep,
                                     child: const Text('Choose next step'),

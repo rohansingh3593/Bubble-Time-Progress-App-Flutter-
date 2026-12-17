@@ -1,0 +1,68 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:momentum/services/magic_local_model.dart';
+import 'package:momentum/services/magic_model_tools.dart';
+import 'package:momentum/services/magic_todo.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  const modelPath = String.fromEnvironment('MOMENTUM_MAGIC_TEST_MODEL');
+  const cases = [
+    (MagicTool.breakdown, 'Prepare a five-minute talk on container gardening'),
+    (MagicTool.rewrite, 'Send me the USD 42 by Friday, okay?'),
+    (MagicTool.tone, 'Can you send the files today?'),
+    (MagicTool.explain, 'What is a checksum?'),
+    (MagicTool.decide, 'Email\nVideo call'),
+  ];
+  for (final (tool, input) in cases) {
+    testWidgets('local GGUF through Flutter bridge: ${tool.label}',
+        (tester) async {
+      final model = MagicLocalModel.instance;
+      expect(model.runtimeAvailable, isTrue);
+      final request = (
+        title: input,
+        notes: '',
+        context: input,
+        detail: MagicDetail.essentials,
+        tool: tool,
+      );
+      final settings = MagicToolSettings(
+        simplicity: 'Very simple',
+        includeReply: tool == MagicTool.tone,
+        background:
+            tool == MagicTool.decide ? 'Two time zones, ten minutes' : '',
+      );
+      final generation = model.start(magicModelPrompt(request, settings),
+          grammar: magicModelGrammar(request, settings),
+          testModelPath: modelPath);
+      final result =
+          readMagicModelResult(await generation.result, request, settings);
+      switch (tool) {
+        case MagicTool.breakdown:
+          expect(result.steps, hasLength(2));
+          final work = result.steps
+              .map((step) => '${step.name} ${step.description}')
+              .join(' ')
+              .toLowerCase();
+          expect(work, matches(r'talk|present|outline|slide'));
+        case MagicTool.rewrite:
+          expect(result.text, isNot(input));
+          expect(result.text, contains('42'));
+          expect(result.text, contains('Friday'));
+          expect(result.text.toLowerCase(), matches(r'send (?:me|.* to me)'));
+        case MagicTool.tone:
+          expect(result.text, contains('Missing context'));
+          expect(result.text, contains('Draft reply'));
+        case MagicTool.explain:
+          expect(result.text, contains('Key terms'));
+          expect(result.text, contains('Example'));
+        case MagicTool.decide:
+          expect(result.text, contains('Disadvantages'));
+          expect(result.text, contains('Constraints and tradeoffs'));
+        case MagicTool.estimate:
+          fail('Estimate uses the planning range editor.');
+      }
+    }, skip: modelPath.isEmpty);
+  }
+}

@@ -46,6 +46,15 @@ typedef MagicRequest = ({
 
 typedef MagicSuggestion = ({List<TaskStep> steps, String text});
 
+const _magicStepLimit = 50;
+const _magicMaxDepth = 2;
+
+int magicRemainingSteps(int existing) =>
+    (_magicStepLimit - existing).clamp(0, _magicStepLimit);
+
+bool canBreakDownMagicStep({required int depth, required int stepCount}) =>
+    depth < _magicMaxDepth && magicRemainingSteps(stepCount) > 0;
+
 class MagicTodoChange {
   const MagicTodoChange({
     this.steps = const [],

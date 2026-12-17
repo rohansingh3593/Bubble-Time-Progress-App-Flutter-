@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:momentum/models/task_estimate.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/screens/home_views.dart';
@@ -39,6 +40,60 @@ void main() {
     await Hive.close();
     await directory.delete(recursive: true);
   }
+
+  test('I03 optional sync replays a nested Magic Todo checklist once', () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    await second.connectCloudSync(_token);
+    const estimate = TaskEstimate(
+      low: 6,
+      likely: 9,
+      high: 12,
+      assumptions: 'Existing notes',
+      uncertainty: 'Review time',
+    );
+    final root = TaskStep(id: 'root', name: 'Prepare release');
+    final child = TaskStep(
+      id: 'child',
+      parentId: root.id,
+      name: 'Check the notes',
+      minutes: 9,
+    );
+    final task = Task(
+      id: 'magic-checklist',
+      task: 'Release checklist',
+      dueDate: _day,
+      steps: [root, child],
+      magicEstimate: estimate,
+    );
+    await first.addTask(_day, task);
+    await _until(() => _saved(second).length == 1);
+    expect(_saved(second).single.steps!.map((step) => step.toMap()),
+        task.steps!.map((step) => step.toMap()));
+    expect(_saved(second).single.magicEstimate, isNull,
+        reason: 'Estimate metadata is stored on the originating device.');
+
+    await first.disconnectCloudSync();
+    final local = _saved(first).single;
+    final updated = child.copyWith(
+      status: 'Completed',
+      actualMinutes: 7,
+      completedAt: _day,
+    );
+    await first.saveTaskChanges(local, local.copyWith(steps: [root, updated]));
+    await Hive.box<List>('client_a').close();
+    await first.init();
+    expect(_saved(first).single.magicEstimate?.toMap(), estimate.toMap());
+    expect(_saved(second).single.steps!.last.isCompleted, isFalse);
+    await first.connectCloudSync(_token);
+    await second.pullCloudTasks();
+    expect(_saved(second).single.id, task.id);
+    expect(_saved(second).single.steps!.map((step) => step.toMap()),
+        [root.toMap(), updated.toMap()]);
+    expect(cloud.successfulWrites, [task.id, task.id]);
+    expect(_saved(first).single.magicEstimate?.toMap(), estimate.toMap());
+  });
 
   test('invalid write acknowledgement retains local edits and reconciles before replay',
       () async {

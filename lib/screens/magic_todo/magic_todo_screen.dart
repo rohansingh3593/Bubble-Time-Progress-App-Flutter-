@@ -149,7 +149,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
 
   bool get _breakdown => _tool == MagicTool.breakdown;
   bool get _estimating => _tool == MagicTool.estimate;
-  int get _nodeLimit => (50 - widget.savedSteps.length).clamp(0, 50);
+  int get _nodeLimit => magicRemainingSteps(widget.savedSteps.length);
   int get _initialDepth => widget.breakdownTarget == null
       ? 0
       : (taskStepTree(widget.savedSteps)
@@ -1189,7 +1189,10 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                   .skip(index + 1)
                   .any((item) => item.step.parentId == node.step.parentId),
               canAddChild:
-                  node.depth + _initialDepth < 2 && _steps.length < _nodeLimit,
+                  canBreakDownMagicStep(
+                    depth: node.depth + _initialDepth,
+                    stepCount: widget.savedSteps.length + _steps.length,
+                  ),
               enabled: !_saving,
               onEdit: () => setState(() {}),
               onAction: (action) => _operate(byId[node.step.id]!, action),

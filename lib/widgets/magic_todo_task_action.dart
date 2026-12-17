@@ -7,6 +7,7 @@ import '../screens/magic_todo/magic_todo_checklist.dart';
 import '../screens/magic_todo/magic_saved_focus.dart';
 import '../screens/magic_todo/magic_todo_screen.dart';
 import '../services/hive_service.dart';
+import '../services/magic_todo.dart';
 import '../utils/task_time_utils.dart';
 
 class MagicTodoTaskAction extends StatefulWidget {
@@ -92,7 +93,7 @@ class _MagicTodoTaskActionState extends State<MagicTodoTaskAction> {
             .toList();
         if (added.isEmpty && change.steps.isNotEmpty) return current;
         if (added.isNotEmpty &&
-            (existing.length + added.length > 50 ||
+            (added.length > magicRemainingSteps(existing.length) ||
                 source.description != current.description ||
                 !listEquals(taskSteps(source).map((step) => step.id).toList(),
                     existing.map((step) => step.id).toList()))) {
