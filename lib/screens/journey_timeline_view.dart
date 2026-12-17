@@ -654,14 +654,18 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
             SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _type,
+              isExpanded: true,
               decoration: InputDecoration(
                 labelText: 'Entry type',
                 border:
                     OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
               ),
               items: _types
-                  .map((type) =>
-                      DropdownMenuItem(value: type, child: Text(type)))
+                  .map((type) => DropdownMenuItem(
+                        value: type,
+                        child: Text(type,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ))
                   .toList(),
               onChanged: (value) => setState(() => _type = value ?? _type),
             ),

@@ -43,6 +43,7 @@ run_test() {
   local report=$1
   shift
   if ! flutter test --no-pub -d "$device" --flavor safe --machine "$@" | redact_vm_service | tee "$out/$report.log"; then
+    printf '::error::Android suite %s failed. See %s/%s.log.\n' "$report" "$out" "$report"
     adb -s "$device" logcat -d -t 3000 | redact_vm_service > "$out/$report-logcat.txt" || true
     adb -s "$device" exec-out screencap -p > "$out/$report-failure.png" || true
     result=1

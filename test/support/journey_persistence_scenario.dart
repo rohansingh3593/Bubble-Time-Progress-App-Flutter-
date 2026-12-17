@@ -4,17 +4,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:momentum/main.dart';
+import 'package:momentum/models/task_model.dart';
 import 'package:momentum/screens/home_views.dart';
 import 'package:momentum/screens/journey_timeline_view.dart';
 import 'package:momentum/services/hive_service.dart';
 
 import 'hive_widget_interaction.dart';
 
-void registerJourneyPersistenceScenario(Future<Directory> Function() tempRoot) {
+void registerJourneyPersistenceScenario(
+  Future<Directory> Function() tempRoot, {
+  Size? viewportSize,
+}) {
   final storage = HiveService.instance;
   testWidgets(
       'capture work, link a milestone, undo deletion and reopen storage',
       (tester) async {
+    if (viewportSize != null) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = viewportSize;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    }
     final root = await tester.runAsync(tempRoot);
     final directory = await tester.runAsync(() => root!.createTemp('journey_'));
     addTearDown(() async {
@@ -99,14 +109,24 @@ void registerJourneyPersistenceScenario(Future<Directory> Function() tempRoot) {
     const title = 'Release Notes Published';
     const reflection = 'Reviewed the changes with the support team.';
     await tester.enterText(find.widgetWithText(TextField, 'Title *'), title);
-    await tapVisible(tester, find.text('Habit progress'));
-    await tapVisible(tester, find.text('Milestone').last);
-    await tapVisible(tester, find.text('No related task'));
-    await tapVisible(tester, find.text(taskTitle).last);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final entryDialog = find.widgetWithText(AlertDialog, 'Add journey entry');
+    final entryType = find.descendant(
+        of: entryDialog,
+        matching: find.byType(DropdownButtonFormField<String>));
+    final relatedTask = find.descendant(
+        of: entryDialog, matching: find.byType(DropdownButtonFormField<Task?>));
+    await tapVisible(tester, entryType);
+    await tapVisible(tester, find.text('Milestone').hitTestable().last);
+    await tapVisible(tester, relatedTask);
+    await tapVisible(tester, find.text(taskTitle).hitTestable().last);
     final description =
         find.widgetWithText(TextField, 'Reflection / Description');
     await tester.ensureVisible(description);
     await tester.enterText(description, reflection);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
     await tapAndWaitForHive(
         tester,
         saveEntry,
