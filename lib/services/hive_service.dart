@@ -19,6 +19,7 @@ import '../models/user_profile.dart';
 import '../constants/dashboard_themes.dart';
 import '../services/api_client.dart';
 import 'hive_migration_backup.dart';
+import 'local_recovery.dart';
 import '../services/sync_service.dart';
 import '../utils/task_time_utils.dart';
 
@@ -106,6 +107,7 @@ class HiveService {
   static const _autoJourneyPrefix = 'auto_journey_';
   static const _schemaVersionKey = '__meta_schema_version__';
   static const _magicFocusKey = '__meta_magic_focus__';
+  static const _magicDraftKey = '__meta_magic_input__';
   static const _pendingTaskMoveKey = '__pending_task_move__';
   static const _dirtyProductivityPrefix = '__meta_dirty_productivity__';
   static String dirtyProductivityKey(String date) =>
@@ -179,11 +181,29 @@ class HiveService {
       Hive.registerAdapter(TaskAdapter());
     }
 
-    _box = await Hive.openBox<List>(boxName, crashRecovery: false);
-    await _runMigrationsIfNeeded();
-    await _recoverPendingTaskMove();
-    await _recoverRewardFunding();
-    await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
+    final box = await Hive.openBox<List>(boxName, crashRecovery: false);
+    _box = box;
+    try {
+      try {
+        await _runMigrationsIfNeeded();
+      } on HiveMigrationException {
+        rethrow;
+      } catch (error) {
+        if (isStorageFull(error)) rethrow;
+        throw const HiveMigrationException(
+            'The database upgrade could not finish. Keep your app data, check available storage and retry. If it still fails, use the storage recovery guide.');
+      }
+      await _recoverPendingTaskMove();
+      await _recoverRewardFunding();
+      await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
+    } catch (_) {
+      try {
+        await box.close();
+      } catch (_) {
+        debugPrint('Momentum: database close after startup failure failed.');
+      }
+      rethrow;
+    }
   }
 
   static const _pendingCloudPrefix = '__cloud_pending__';
@@ -193,10 +213,20 @@ class HiveService {
       throw const CloudSyncException(
           'A synchronization attempt is already in progress or unavailable.');
     }
-    if (!kDebugMode &&
-        (Uri.parse(apiBaseUrl).scheme != 'https' ||
-            Uri.parse(webSocketUrl).scheme != 'wss')) {
-      throw const CloudSyncException('Cloud sync requires HTTPS and WSS.');
+    bool validEndpoint(String input, String secure, String debug) {
+      final uri = Uri.tryParse(input);
+      return uri != null &&
+          uri.host.isNotEmpty &&
+          uri.userInfo.isEmpty &&
+          !uri.hasFragment &&
+          !uri.hasQuery &&
+          (uri.scheme == secure || (kDebugMode && uri.scheme == debug));
+    }
+
+    if (!validEndpoint(apiBaseUrl, 'https', 'http') ||
+        !validEndpoint(webSocketUrl, 'wss', 'ws')) {
+      throw const CloudSyncException(
+          'Cloud sync endpoints are invalid. Check the API and WebSocket URLs in the app configuration.');
     }
 
     _connectingCloud = true;
@@ -206,11 +236,13 @@ class HiveService {
     cloudSyncIssueCount = 0;
     final apiClient = ApiClient(baseUrl: apiBaseUrl, accessToken: token);
     final sync = SyncService(websocketUrl: webSocketUrl, apiClient: apiClient);
+    _cloudApiClient = apiClient;
+    _cloudSyncService = sync;
     try {
       await _cloudShutdown;
-      _cloudApiClient = apiClient;
-      _cloudSyncService = sync;
-      final owner = await _retryCloudRequest(apiClient.fetchOwner);
+      _requireCloudSession(apiClient);
+      final owner = await _retryCloudRead(apiClient, apiClient.fetchOwner);
+      _requireCloudSession(apiClient);
       final account = [apiBaseUrl, owner];
       final existing = _box.get(_cloudAccountKey);
       if (existing != null && !listEquals(existing, account)) {
@@ -228,6 +260,7 @@ class HiveService {
           }
         },
       );
+      _requireCloudSession(apiClient);
       _cloudOwner = owner;
       await _queueCloudOperation(() => _synchronizeCloud(apiClient, owner));
       if (!sync.isConnected || !identical(sync, _cloudSyncService)) {
@@ -237,8 +270,8 @@ class HiveService {
       _reportCloudOutcome();
       if (_refreshRequested) _scheduleCloudPull();
     } catch (error) {
-      final failure = _cloudFailed(error);
-      throw failure;
+      if (!identical(apiClient, _cloudApiClient)) return;
+      throw _cloudFailed(error);
     } finally {
       _connectingCloud = false;
     }
@@ -269,8 +302,13 @@ class HiveService {
         'The server rejected the token. Check it and reconnect.',
       ApiException(statusCode: 409) =>
         'A remote task has a conflicting identity. Review the records before retrying.',
+      ApiException(statusCode: 429) =>
+        'The server is limiting sync requests. Wait before reconnecting. Your local edits are saved.',
       FormatException() =>
-        'The server returned incomplete task data. Local tasks are still available.',
+        'The server returned invalid sync data. Local tasks and pending edits are still available. Check the server before reconnecting.',
+      TimeoutException() || ClientException() =>
+        'The sync connection was interrupted. Your pending edits are saved on this device. Reconnect to check the server.',
+      _ when isStorageFull(error) => storageFullMessage,
       _ =>
         'Cloud sync could not finish. Check the server and reconnect to retry.',
     };
@@ -280,21 +318,27 @@ class HiveService {
     return CloudSyncException(message);
   }
 
-  Future<T> _retryCloudRequest<T>(Future<T> Function() request) async {
+  void _requireCloudSession(ApiClient client) {
+    if (!identical(client, _cloudApiClient)) {
+      throw const CloudSyncException('Cloud sync was disconnected.');
+    }
+  }
+
+  Future<T> _retryCloudRead<T>(
+      ApiClient client, Future<T> Function() request) async {
     const delays = [
       Duration(milliseconds: 200),
       Duration(milliseconds: 500),
     ];
     for (var attempt = 0;; attempt++) {
+      _requireCloudSession(client);
       try {
-        return await request().timeout(const Duration(seconds: 8));
+        return await request();
       } catch (error) {
         final retryable = error is TimeoutException ||
             error is ClientException ||
             (error is ApiException &&
-                (error.statusCode == 408 ||
-                    error.statusCode == 429 ||
-                    error.statusCode >= 500));
+                const {408, 500, 502, 503, 504}.contains(error.statusCode));
         if (!retryable || attempt == delays.length) rethrow;
         await Future<void>.delayed(delays[attempt]);
       }
@@ -326,7 +370,7 @@ class HiveService {
   Future<void> _synchronizeCloud(ApiClient client, String owner) async {
     Future<_CloudSnapshotResult> refresh() async {
       final snapshot =
-          await _retryCloudRequest(() => client.fetchTaskSnapshot(owner));
+          await _retryCloudRead(client, () => client.fetchTaskSnapshot(owner));
       return _applyCloudSnapshot(client, owner, snapshot.records,
           authoritative: snapshot.authoritative);
     }
@@ -420,7 +464,7 @@ class HiveService {
       final tasks = <String, _CloudTask>{};
       final keysByLocalId = <String, List<String>>{};
       var unresolved = 0;
-      for (final (position, record) in records.indexed) {
+      for (final record in records) {
         String? key;
         try {
           if (record is! Map<String, dynamic>) {
@@ -455,8 +499,7 @@ class HiveService {
             records: matches
           );
           (keysByLocalId[task.id] ??= []).add(key);
-        } on FormatException catch (error) {
-          debugPrint('Cloud task row ${position + 1}: ${error.message}');
+        } on FormatException {
           if (key != null) blocked.add(key);
           unresolved++;
         }
@@ -586,7 +629,7 @@ class HiveService {
 
       try {
         if (delete) {
-          await _retryCloudRequest(() => client.deleteTask(task));
+          await client.deleteTask(task);
         } else if (known || snapshot.present.contains(id)) {
           final remote = snapshot.tasks[id];
           final base = pending.length > 2 ? pending[2] as Task? : null;
@@ -596,11 +639,11 @@ class HiveService {
             continue;
           }
           if (changes.isNotEmpty) {
-            await _retryCloudRequest(() => client.updateTask(task, changes,
-                expectedUpdatedAt: remote!.updatedAt));
+            await client.updateTask(task, changes,
+                expectedUpdatedAt: remote!.updatedAt);
           }
         } else {
-          await _retryCloudRequest(() => client.createTask(task));
+          await client.createTask(task);
         }
       } on ApiException catch (error) {
         if (error.statusCode == 409 || (!delete && error.statusCode == 404)) {
@@ -610,8 +653,10 @@ class HiveService {
         if (!delete || error.statusCode != 404) rethrow;
         // An earlier delete can have committed before its response was lost.
       }
+      _requireCloudSession(client);
       sent = true;
       await _serializeTaskWrites(() async {
+        _requireCloudSession(client);
         final known = _knownCloudTasks;
         if (delete) {
           known.remove(id);
@@ -723,8 +768,7 @@ class HiveService {
   Future<void> _runMigrationsIfNeeded() async {
     final storedVersion = _readStoredSchemaVersion();
     if (storedVersion > _currentSchemaVersion || storedVersion < 0) {
-      throw const HiveMigrationException(
-          'This database requires a different Momentum version.');
+      throw const HiveSchemaVersionException();
     }
     if (storedVersion == _currentSchemaVersion) return;
 
@@ -1765,7 +1809,7 @@ class HiveService {
     final saved = original.repeatTask
         ? await updateRecurringTaskSeriesByReference(original, updated)
         : await updateTaskByReference(original, updated);
-    if (!saved) throw StateError('The task no longer exists.');
+    if (!saved) throw StaleTaskReference();
   }
 
   /// Read and update the latest record together for a partial task edit.
@@ -1780,13 +1824,47 @@ class HiveService {
               : await _updateTaskByReference(current, updated);
           if (saved) return;
         }
-        throw StateError('The task no longer exists.');
+        throw StaleTaskReference();
       });
 
   MagicFocusCheckpoint? get magicFocusCheckpoint {
     final saved = _box.get(_magicFocusKey)?.firstOrNull;
     return saved is Map ? MagicFocusCheckpoint.fromMap(saved) : null;
   }
+
+  ({String tool, String title, String input, String background})? magicInputDraft(
+      String scope) {
+    final draft = _box.get(_magicDraftKey);
+    if (draft == null ||
+        draft.length != 5 ||
+        draft[0] != scope ||
+        draft.any((value) => value is! String)) {
+      return null;
+    }
+    return (
+      tool: draft[1] as String,
+      title: draft[2] as String,
+      input: draft[3] as String,
+      background: draft[4] as String,
+    );
+  }
+
+  Future<void> saveMagicInputDraft(String scope, {
+    required String tool,
+    required String title,
+    required String input,
+    required String background,
+  }) => _serializeTaskWrites(() async {
+        await _box.put(_magicDraftKey, [scope, tool, title, input, background]);
+        await _box.flush();
+      });
+
+  Future<void> clearMagicInputDraft(String scope) =>
+      _serializeTaskWrites(() async {
+        if (_box.get(_magicDraftKey)?.firstOrNull == scope) {
+          await _box.delete(_magicDraftKey);
+        }
+      });
 
   /// Compare session identity so a delayed timer write cannot replace a newer session.
   Future<void> saveMagicFocus(
@@ -1795,7 +1873,7 @@ class HiveService {
   }) =>
       _serializeTaskWrites(() async {
         if (magicFocusCheckpoint?.sessionId != expectedSessionId) {
-          throw StateError('The focus session changed.');
+          throw FocusSessionChanged();
         }
         if (checkpoint == null) {
           await _box.delete(_magicFocusKey);
@@ -1809,6 +1887,7 @@ class HiveService {
     String stepId,
     bool completed, {
     int? actualMinutes,
+    TaskStep? expectedStep,
   }) =>
       mutateTaskByReference(task, (current) {
         final now = DateTime.now();
@@ -1817,17 +1896,20 @@ class HiveService {
             _isDailyJournalTask(current) ||
             current.status.trim().toLowerCase() == 'cancelled' ||
             !current.dueDate.isBefore(todayEnd)) {
-          throw StateError('This checklist is unavailable for completion.');
+          throw StaleTaskReference();
         }
         final steps = taskSteps(current).toList();
         final index = steps.indexWhere((step) => step.id == stepId);
         if (index < 0 ||
             steps[index].isCancelled ||
             steps.any((step) => step.parentId == stepId)) {
-          throw StateError('The subtask is no longer active.');
+          throw StaleTaskReference();
         }
         final step = steps[index];
         if (step.isCompleted == completed) return current;
+        if (expectedStep != null && !mapEquals(step.toMap(), expectedStep.toMap())) {
+          throw StaleTaskReference();
+        }
         steps[index] = completed
             ? step.copyWith(
                 status: 'Completed',

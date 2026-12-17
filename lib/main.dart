@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'dart:io' show FileSystemException;
+import 'dart:ui' show PlatformDispatcher;
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'models/motivation_motto.dart';
 import 'services/hive_service.dart';
 import 'services/hive_migration_backup.dart';
+import 'services/local_recovery.dart';
 import 'screens/productivity_timeline_view.dart';
 import 'constants/dashboard_themes.dart';
 import 'utils/text_formatters.dart';
@@ -15,61 +16,127 @@ import 'screens/home_views.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  _configureFlutterFrameworkErrorFiltering();
-  await runWithMomentumStorage(() => MyApp(hiveService: HiveService.instance));
+  FlutterError.onError = (_) => debugPrint('Momentum: framework error.');
+  PlatformDispatcher.instance.onError = (_, __) {
+    debugPrint('Momentum: unexpected application error.');
+    return true;
+  };
+  ErrorWidget.builder = (_) => const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: Text('This view could not open. Go back or restart Momentum.'),
+        ),
+      );
+  await runWithMomentumStorage(() {
+    // Read the initial preferences inside the guarded startup boundary.
+    final storage = HiveService.instance;
+    storage.getDashboardPalette();
+    storage.getAppFontFamily();
+    storage.getAppFontScale();
+    storage.getAppFontWeight();
+    storage.getStartScreen();
+    return MyApp(hiveService: storage);
+  });
+}
+
+Future<void> _initializeStorage() async {
+  await Hive.initFlutter();
+  await HiveService.instance.init();
 }
 
 Future<void> runWithMomentumStorage(Widget Function() buildApp) async {
-  try {
-    await Hive.initFlutter();
-    await HiveService.instance.init();
-    runApp(buildApp());
-  } catch (error) {
-    if (error is! HiveMigrationException &&
-        error is! HiveError &&
-        error is! FileSystemException) {
-      rethrow;
+  runApp(MomentumStartup(initialize: _initializeStorage, buildApp: buildApp));
+}
+
+class MomentumStartup extends StatefulWidget {
+  const MomentumStartup({
+    super.key,
+    required this.initialize,
+    required this.buildApp,
+    this.waitLimit = const Duration(seconds: 20),
+  });
+
+  final Future<void> Function() initialize;
+  final Widget Function() buildApp;
+  final Duration waitLimit;
+
+  @override
+  State<MomentumStartup> createState() => _MomentumStartupState();
+}
+
+class _MomentumStartupState extends State<MomentumStartup> {
+  Timer? _deadline;
+  Widget? _app;
+  String? _message;
+  bool _pending = false;
+  bool _retry = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    if (_pending) return;
+    setState(() {
+      _pending = true;
+      _message = null;
+      _retry = false;
+    });
+    _deadline = Timer(widget.waitLimit, () {
+      setState(() => _message =
+          'Opening local data is taking longer than expected. Wait for it to finish, or close and reopen Momentum.');
+    });
+    try {
+      await widget.initialize();
+      if (mounted) setState(() => _app = widget.buildApp());
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _retry = error is! HiveSchemaVersionException;
+        _message = switch (error) {
+          HiveSchemaVersionException() => error.message,
+          _ when isStorageFull(error) => storageFullMessage,
+          HiveMigrationException() => error.message,
+          _ =>
+            'Momentum could not open your local data. Close other Momentum windows, check available storage, then try again.',
+        };
+      });
+    } finally {
+      _deadline?.cancel();
+      if (mounted) setState(() => _pending = false);
     }
-    runApp(MaterialApp(
-      home: Scaffold(
-        appBar: AppBar(title: const Text('Momentum storage')),
-        body: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  }
+
+  @override
+  void dispose() {
+    _deadline?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _app ??
+      MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(title: const Text('Momentum storage')),
+          body: ListView(
+            padding: const EdgeInsets.all(24),
             children: [
-              Text(error is HiveMigrationException
-                  ? error.message
-                  : 'Momentum could not open or back up your database.'),
-              const SizedBox(height: 12),
-              const Text(
-                  'Keep your app data. Check available storage or use a compatible Momentum version before retrying.'),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () => runWithMomentumStorage(buildApp),
-                child: const Text('Try again'),
-              ),
+              if (_message case final message?)
+                Semantics(liveRegion: true, child: Text(message))
+              else
+                const LinearProgressIndicator(
+                    semanticsLabel: 'Opening local data'),
+              if (_retry && !_pending) ...[
+                const SizedBox(height: 12),
+                FilledButton(onPressed: _start, child: const Text('Try again')),
+              ],
             ],
           ),
         ),
-      ),
-    ));
-  }
-}
-
-void _configureFlutterFrameworkErrorFiltering() {
-  final defaultOnError = FlutterError.onError;
-  FlutterError.onError = (FlutterErrorDetails details) {
-    final message = details.exceptionAsString();
-    final library = details.library?.toLowerCase() ?? '';
-    final isWindowsAltKeyFrameworkNoise = library.contains('services') &&
-        message.contains('Attempted to send a key down event') &&
-        message.contains('keysPressed');
-
-    if (isWindowsAltKeyFrameworkNoise) return;
-
-    defaultOnError?.call(details);
-  };
+      );
 }
 
 class MyApp extends StatelessWidget {
@@ -363,8 +430,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   Future<void> _flushLocalStorage() async {
     try {
       await widget.hiveService.flush();
-    } catch (error) {
-      debugPrint('Could not flush local storage: $error');
+    } catch (_) {
+      debugPrint('Momentum: local storage flush failed.');
     }
   }
 

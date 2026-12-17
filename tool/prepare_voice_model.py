@@ -1,9 +1,13 @@
 """Prepare bundled offline ASR assets at development time; never called by the app."""
 import hashlib
 import json
+import errno
 from pathlib import Path
 import shutil
+import sys
 import tarfile
+import tempfile
+import urllib.error
 import urllib.request
 import wave
 
@@ -33,15 +37,21 @@ def main():
     archive = CACHE / 'whisper-base.tar.bz2'
     manifest_path = DEST / 'manifest.json'
     expected = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
-    if not archive.exists():
+    if not archive.exists() or (expected and sha256(archive) != expected['archive_sha256']):
         print('Downloading multilingual model for bundling (~208 MB).', flush=True)
-        partial = archive.with_suffix('.partial')
-        with urllib.request.urlopen(URL, timeout=120) as source, partial.open('wb') as target:
-            shutil.copyfileobj(source, target)
-        partial.replace(archive)
+        with tempfile.TemporaryDirectory(dir=CACHE) as staging:
+            partial = Path(staging) / archive.name
+            with urllib.request.urlopen(URL, timeout=120) as source, partial.open('wb') as target:
+                shutil.copyfileobj(source, target)
+            if expected and sha256(partial) != expected['archive_sha256']:
+                raise ValueError('The downloaded model failed verification. Try again later.')
+            partial.replace(archive)
     archive_hash = sha256(archive)
-    if expected and expected['archive_sha256'] != archive_hash:
-        raise RuntimeError('Model archive differs from the pinned manifest.')
+    with tempfile.TemporaryDirectory(dir=DEST) as staging:
+        unpack(archive, Path(staging), expected, archive_hash)
+
+
+def unpack(archive, staging, expected, archive_hash):
     found = {}
     with tarfile.open(archive, 'r:bz2') as bundle:
         # Extract only named regular files; never trust archive paths or links.
@@ -56,20 +66,33 @@ def main():
                     (CACHE / 'sample.pcm').write_bytes(wav.readframes(wav.getnframes()))
             if name not in FILES or not member.isfile():
                 continue
-            target = DEST / FILES[name]
+            target = staging / FILES[name]
             with bundle.extractfile(member) as source, target.open('wb') as output:
                 shutil.copyfileobj(source, output)
             found[target.name] = {'bytes': target.stat().st_size, 'sha256': sha256(target)}
     if set(found) != set(FILES.values()):
-        raise RuntimeError(f'Missing model files; found {list(found)}')
+        raise ValueError('The model archive is incomplete.')
     if expected and expected['files'] != found:
-        raise RuntimeError('Extracted model files do not match the pinned manifest.')
-    manifest_path.write_text(json.dumps({
+        raise ValueError('The model files did not match the pinned checksums.')
+    manifest = staging / 'manifest.json'
+    manifest.write_text(json.dumps({
         'model': 'multilingual-whisper-base-int8', 'source': URL,
         'archive_sha256': archive_hash, 'files': found,
     }, indent=2) + '\n')
+    for name in found:
+        (staging / name).replace(DEST / name)
+    manifest.replace(DEST / manifest.name)
     print(f'Offline model ready: {sum(f["bytes"] for f in found.values()) / 1048576:.1f} MiB', flush=True)
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (urllib.error.URLError, TimeoutError):
+        sys.exit('Offline voice download failed. Check your connection and rerun this command.')
+    except OSError as error:
+        if error.errno in (errno.ENOSPC, errno.EDQUOT) or getattr(error, 'winerror', None) in (39, 112):
+            sys.exit('Device storage is full. Free space for the archive and model files, then rerun.')
+        sys.exit('Offline voice files could not be written. Check access to the checkout and rerun.')
+    except (ValueError, KeyError, RuntimeError, tarfile.TarError):
+        sys.exit('Offline voice assets failed verification. Restore the tracked manifest, check the model cache, and rerun.')

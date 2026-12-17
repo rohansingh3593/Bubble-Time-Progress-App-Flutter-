@@ -1,3 +1,20 @@
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    [Alias('Rebuild')][switch]$LaunchRebuild,
+    [Alias('Headless')][switch]$LaunchHeadless,
+    [Alias('CaptureOnly')][switch]$LaunchCaptureOnly
+)
+
+# The QA scripts dot-source this file to load its functions.
+if ($MyInvocation.InvocationName -ne '.') {
+    $launcher = Join-Path $PSScriptRoot 'run_android.ps1'
+    if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
+        throw 'The Android QA launcher is missing. Restore local_testing/scripts/run_android.ps1 and retry.'
+    }
+    & $launcher -Rebuild:$LaunchRebuild -Headless:$LaunchHeadless -CaptureOnly:$LaunchCaptureOnly
+    return
+}
+
 function Initialize-AndroidTools {
     Initialize-QaTools
     $android = $Config.android
@@ -254,6 +271,7 @@ function Get-QaApk([switch]$Rebuild) {
     Assert-QaPath $marker
     $sourceId = Get-AppSourceId
     if ($Rebuild -or -not (Test-QaBuild $artifact $marker $sourceId)) {
+        Write-Host 'Building the safe debug APK for Android QA. The first build may take several minutes.'
         Invoke-Flutter (@('build','apk','--debug','--no-pub','--flavor','safe','--target','lib/main.dart') +
             $Defines) "android-build-$(Get-Stamp).log" | Out-Host
         Save-QaBuildProof $artifact $marker $sourceId

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/task_model.dart';
 import '../../models/task_step.dart';
 import '../../services/hive_service.dart';
+import '../../services/local_recovery.dart';
 import '../../utils/task_time_utils.dart';
 import '../../widgets/quick_add_task_dialog.dart';
 import '../../widgets/task_completion.dart';
@@ -29,20 +32,52 @@ class MagicTodoChecklist extends StatefulWidget {
 
 class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
   bool _saving = false;
+  bool _opening = false;
+  bool _saveSlow = false;
+  Timer? _saveDeadline;
   String? _error;
 
   Future<void> _save(Future<void> Function() write) async {
-    if (_saving) return;
+    if (_saving || _opening) return;
     setState(() {
       _saving = true;
+      _saveSlow = false;
       _error = null;
+    });
+    _saveDeadline = Timer(const Duration(seconds: 10), () {
+      setState(() => _saveSlow = true);
     });
     try {
       await write();
-    } catch (_) {
-      if (mounted) _error = 'Could not save this update. Try again.';
+    } catch (error) {
+      if (mounted) {
+        _error = localWriteMessage(error,
+            'Could not save this update. Check local storage and try again.');
+      }
     } finally {
+      _saveDeadline?.cancel();
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _saveDeadline?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _open(Future<void> Function() show) async {
+    if (_opening || _saving) return;
+    _opening = true;
+    try {
+      await show();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error =
+            'Could not open this task action. Return to the latest task and try again.');
+      }
+    } finally {
+      _opening = false;
     }
   }
 
@@ -76,19 +111,31 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
             body: ValueListenableBuilder(
               valueListenable: widget.storage.getBoxListenable(),
               builder: (context, _, __) {
-                final task = widget.storage.findStoredTask(widget.taskId);
+                Widget content;
+                try {
+                  final task = widget.storage.findStoredTask(widget.taskId);
+                  content = task == null
+                      ? const MagicPanel(
+                          child: Text('This task is no longer available.'))
+                      : _checklist(context, task);
+                } catch (_) {
+                  content = MagicPanel(
+                      child: Column(children: [
+                    const Text(
+                        'Could not read this checklist. Check local storage or reopen Momentum.'),
+                    TextButton(
+                      onPressed: () => setState(() {}),
+                      child: const Text('Reload checklist'),
+                    ),
+                  ]));
+                }
                 return ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
                     Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 640),
-                        child: task == null
-                            ? const MagicPanel(
-                                child:
-                                    Text('This task is no longer available.'),
-                              )
-                            : _checklist(context, task),
+                        child: content,
                       ),
                     ),
                   ],
@@ -176,14 +223,15 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
                 runSpacing: 4,
                 children: [
                   TextButton.icon(
-                    onPressed: _saving ? null : () => _edit(task),
+                    onPressed: _saving ? null : () => _open(() => _edit(task)),
                     icon: const Icon(Icons.edit_outlined),
                     label: const Text('Edit task'),
                   ),
                   TextButton.icon(
                     onPressed: _saving
                         ? null
-                        : () => widget.openSuggestions(context, task),
+                        : () =>
+                            _open(() => widget.openSuggestions(context, task)),
                     icon: const Icon(Icons.auto_awesome_outlined),
                     label: const Text('Suggestions'),
                   ),
@@ -192,8 +240,8 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
                     TextButton.icon(
                       onPressed: _saving
                           ? null
-                          : () => openSavedMagicFocus(
-                              context, widget.storage, task),
+                          : () => _open(() => openSavedMagicFocus(
+                              context, widget.storage, task)),
                       icon: const Icon(Icons.timer_outlined),
                       label: Text(
                           widget.storage.magicFocusCheckpoint?.taskId == task.id
@@ -204,7 +252,15 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
               ),
               if (_saving) ...[
                 const SizedBox(height: 8),
-                const LinearProgressIndicator(semanticsLabel: 'Saving update'),
+                if (_saveSlow)
+                  Semantics(
+                    liveRegion: true,
+                    child: const Text(
+                        'Momentum is still checking whether the update was saved.'),
+                  )
+                else
+                  const LinearProgressIndicator(
+                      semanticsLabel: 'Saving update'),
               ],
               if (_error case final error?)
                 Semantics(

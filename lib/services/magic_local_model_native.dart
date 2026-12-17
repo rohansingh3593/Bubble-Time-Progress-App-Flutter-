@@ -7,13 +7,35 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
 import 'magic_local_model_types.dart';
+import 'local_recovery.dart';
 
 class MagicLocalModel {
-  MagicLocalModel._();
+  MagicLocalModel._()
+      : _modelOverride = null,
+        _worker = _runWorker,
+        _cancelWorker = _cancelNative,
+        _deadline = const Duration(minutes: 2);
+
+  @visibleForTesting
+  MagicLocalModel.withRuntime({
+    required File model,
+    required Future<String> Function((String, String, String, int)) worker,
+    required void Function(int) cancel,
+    Duration timeout = const Duration(minutes: 2),
+  })  : _modelOverride = model,
+        _worker = worker,
+        _cancelWorker = cancel,
+        _deadline = timeout;
+
   static final instance = MagicLocalModel._();
+  final File? _modelOverride;
+  final Future<String> Function((String, String, String, int)) _worker;
+  final void Function(int) _cancelWorker;
+  final Duration _deadline;
 
   static const _knownHashes = {
     '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
@@ -37,20 +59,29 @@ class MagicLocalModel {
   }
 
   static const noRuntime = MagicModelException(
-      'Local generation is unavailable in this build. Use a Momentum build with the offline language runtime.');
+      'Local generation is unavailable in this build. Use a Momentum build with the offline language runtime.',
+      canRetry: false);
   static const noModel = MagicModelException(
-      'Import a supported Qwen2.5 GGUF file to use local generation.');
+      'Import a supported Qwen2.5 GGUF file to use local generation.',
+      canRetry: false);
+  static const _corruptModel = MagicModelException(
+      'The local language model is incomplete or corrupt. Import a verified Qwen2.5 Q4_K_M GGUF file.',
+      canRetry: false);
+  static const _cancelled = MagicModelException('Generation cancelled.');
 
   int _nextId = 0;
   bool _running = false;
   bool _importing = false;
+  (int, DateTime)? _verifiedModel;
 
   Future<File> _model() async {
+    if (_modelOverride case final model?) return model;
     final storage = await getApplicationSupportDirectory();
     return File('${storage.path}${Platform.pathSeparator}magic-todo.gguf');
   }
 
   bool get runtimeAvailable {
+    if (_modelOverride != null) return true;
     try {
       final library = _library();
       library.lookup<NativeFunction<Void Function(Int64)>>(
@@ -82,28 +113,48 @@ class MagicLocalModel {
       final target = await _model();
       await target.parent.create(recursive: true);
       partial = File('${target.path}.import');
-      final sink = partial.openWrite();
+      final output = await partial.open(mode: FileMode.write);
+      final elapsed = Stopwatch()..start();
+      var copied = 0;
+      final Stream<List<int>> chunks = selected
+          .openRead()
+          .timeout(const Duration(seconds: 30))
+          .asyncMap((chunk) async {
+        copied += chunk.length;
+        if (copied > bytes || elapsed.elapsed > const Duration(minutes: 5)) {
+          throw const MagicModelException(
+              'The model copy could not finish. Copy the GGUF file to this device and import it again.');
+        }
+        await output.writeFrom(chunk);
+        return chunk;
+      });
+      final Digest digest;
       try {
-        await sink.addStream(selected.openRead());
-        await sink.flush();
+        digest = await sha256.bind(chunks).first;
+        await output.flush();
       } finally {
-        await sink.close();
+        await output.close();
       }
-      final digest = await sha256.bind(partial.openRead()).first;
-      if (!_knownHashes.contains(digest.toString())) {
-        throw const MagicModelException(
-            'This file does not match a supported Qwen2.5 Q4_K_M model.');
+      if (copied != bytes || !_knownHashes.contains(digest.toString())) {
+        throw _corruptModel;
       }
       await partial.rename(target.path);
+      _verifiedModel = null;
       return true;
     } on MagicModelException {
       rethrow;
-    } catch (_) {
+    } on TimeoutException {
       throw const MagicModelException(
-          'Could not import the model. Check the file and available storage.');
+          'Reading the model timed out. Copy the GGUF file to this device and try again.');
+    } catch (error) {
+      throw MagicModelException(isStorageFull(error)
+          ? storageFullMessage
+          : 'Could not import the model. Check the file and available storage.');
     } finally {
       try {
         if (partial != null && await partial.exists()) await partial.delete();
+      } catch (_) {
+        // The next import overwrites the staging file.
       } finally {
         _importing = false;
       }
@@ -119,11 +170,17 @@ class MagicLocalModel {
     }
     _running = true;
     final id = ++_nextId;
+    final interruption = Completer<String>();
     var cancelled = false;
-    void cancel() {
+    void interrupt(MagicModelException reason) {
+      if (cancelled) return;
       cancelled = true;
-      _library().lookupFunction<Void Function(Int64), void Function(int)>(
-          'momentum_magic_cancel')(id);
+      interruption.completeError(reason);
+      try {
+        _cancelWorker(id);
+      } catch (_) {
+        // The worker retains the operation lock until its native call exits.
+      }
     }
 
     Future<String> run() async {
@@ -131,23 +188,48 @@ class MagicLocalModel {
         final model =
             testModelPath == null ? await _model() : File(testModelPath);
         if (!await model.exists()) throw noModel;
-        if (cancelled) throw const MagicModelException('Generation cancelled.');
-        return await _runWorker((model.path, prompt, grammar, id));
+        if (testModelPath == null) {
+          final stat = await model.stat();
+          final stamp = (stat.size, stat.modified);
+          if (stamp != _verifiedModel) {
+            if (stat.size < 400000000 || stat.size > 1200000000) {
+              throw _corruptModel;
+            }
+            final digest = await sha256
+                .bind(model.openRead().map((bytes) {
+                  if (cancelled) throw _cancelled;
+                  return bytes;
+                }))
+                .first;
+            if (!_knownHashes.contains(digest.toString())) throw _corruptModel;
+            _verifiedModel = stamp;
+          }
+        }
+        if (cancelled) throw _cancelled;
+        return await _worker((model.path, prompt, grammar, id));
+      } on MagicModelException {
+        rethrow;
+      } catch (_) {
+        throw const MagicModelException(
+            'The offline model could not run. Close other apps or re-import the model, then try again.');
       } finally {
         _running = false;
       }
     }
 
-    return LocalMagicGeneration(
-      run().timeout(const Duration(minutes: 2), onTimeout: () {
-        cancel();
-        throw const MagicModelException(
-            'Local generation timed out. Try shorter input.');
-      }),
-      cancel,
-    );
+    final timer = Timer(_deadline, () {
+      interrupt(const MagicModelException(
+          'Local generation timed out. Try shorter input.'));
+    });
+    final result =
+        Future.any([run(), interruption.future]).whenComplete(timer.cancel);
+    return LocalMagicGeneration(result, () => interrupt(_cancelled));
   }
 }
+
+void _cancelNative(int id) => MagicLocalModel._library()
+    .lookupFunction<Void Function(Int64), void Function(int)>(
+        'momentum_magic_cancel')(id);
 
 Future<String> _runWorker((String, String, String, int) request) =>
     Isolate.run(() => _generateNative(request));
@@ -168,13 +250,20 @@ String _generateNative((String, String, String, int) request) {
     final size = generate(
         pathPointer, promptPointer, grammarPointer, id, output, capacity);
     if (size > 0 && size < capacity) {
-      return utf8.decode(output.asTypedList(size));
+      try {
+        return utf8.decode(output.asTypedList(size));
+      } on FormatException {
+        throw const MagicModelException(
+            'The local model returned unreadable text. Try again with shorter input.');
+      }
     }
     throw MagicModelException(switch (size) {
       -2 => 'Generation cancelled.',
       -3 =>
         'The model could not be loaded. Check available memory or re-import the model.',
       -4 => 'This input exceeds the model context. Try a shorter passage.',
+      0 =>
+        'The local model returned an empty result. Try again with clearer input.',
       _ => 'The model could not generate a result. Try again.',
     });
   } finally {

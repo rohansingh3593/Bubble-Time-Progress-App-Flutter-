@@ -9,7 +9,7 @@ import '../screens/magic_todo/magic_todo_screen.dart';
 import '../services/hive_service.dart';
 import '../utils/task_time_utils.dart';
 
-class MagicTodoTaskAction extends StatelessWidget {
+class MagicTodoTaskAction extends StatefulWidget {
   const MagicTodoTaskAction({
     super.key,
     required this.task,
@@ -22,6 +22,24 @@ class MagicTodoTaskAction extends StatelessWidget {
   final HiveService storage;
   final bool enabled;
   final String? checklistLabel;
+
+  @override
+  State<MagicTodoTaskAction> createState() => _MagicTodoTaskActionState();
+}
+
+class _MagicTodoTaskActionState extends State<MagicTodoTaskAction> {
+  HiveService get storage => widget.storage;
+  bool _opening = false;
+
+  Future<void> _open(Future<void> Function() show) async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      await show();
+    } finally {
+      _opening = false;
+    }
+  }
 
   Future<void> _openChecklist(NavigatorState navigator, Task source) =>
       navigator.push<void>(
@@ -53,6 +71,10 @@ class MagicTodoTaskAction extends StatelessWidget {
       minutes: taskPlannedMinutes(source),
       savedEstimate: source.magicEstimate,
       breakdownTarget: breakdownTarget,
+      recoverDraft: (
+        storage: storage,
+        scope: 'task:${source.id}:${breakdownTarget?.id ?? ''}'
+      ),
       allowBreakdown: !source.repeatTask,
       recurring: source.repeatTask,
       onFocus: canFocusTask(storage, source)
@@ -131,15 +153,16 @@ class MagicTodoTaskAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (checklistLabel case final label?) {
+    final task = widget.task;
+    if (widget.checklistLabel case final label?) {
       return TextButton.icon(
         style: TextButton.styleFrom(
           minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 6),
         ),
-        onPressed: enabled
-            ? () =>
-                _openChecklist(Navigator.of(context, rootNavigator: true), task)
+        onPressed: widget.enabled
+            ? () => _open(() => _openChecklist(
+                Navigator.of(context, rootNavigator: true), task))
             : null,
         icon: const Icon(Icons.checklist, size: 18),
         label: Text(label),
@@ -148,8 +171,8 @@ class MagicTodoTaskAction extends StatelessWidget {
     return IconButton(
       tooltip: 'Magic Todo for ${task.task}',
       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-      onPressed: enabled
-          ? () => _suggest(context, task, openChecklistAfter: true)
+      onPressed: widget.enabled
+          ? () => _open(() => _suggest(context, task, openChecklistAfter: true))
           : null,
       icon: const Icon(Icons.auto_awesome_outlined),
     );

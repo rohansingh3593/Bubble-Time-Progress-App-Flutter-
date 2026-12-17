@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/task_step.dart';
+import '../../services/local_recovery.dart';
 import 'magic_todo_layout.dart';
 
 class MagicFocusScreen extends StatefulWidget {
@@ -41,14 +42,18 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
   int _index = 0;
   late int _baseline = widget.restoredSeconds;
   late final List<String> _skipped = widget.initiallySkipped.toList();
-  int _checkpointSeconds = 0;
+  late int _checkpointSeconds = widget.restoredSeconds;
   Future<void>? _checkpointWrite;
+  bool _checkpointFailed = false;
+  bool _stepPersisted = false;
+  bool _stale = false;
   int get _elapsed => _finished
       ? 0
       : (_baseline + _watch.elapsed.inSeconds).clamp(0, _current.minutes * 60);
   bool _leaving = false;
   bool _savingStep = false;
   String? _saveError;
+  String? _notice;
   bool get _finished => _index == _plan.length;
   bool get _hasSession =>
       _baseline > 0 ||
@@ -68,11 +73,15 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
     if (state == AppLifecycleState.resumed) {
       _tick();
     } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      if (_watch.isRunning) {
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      if (!_watch.isRunning) return;
+      setState(() {
         _stopTimer();
-        unawaited(_checkpoint());
-      }
+        _notice =
+            'Timer paused when Momentum left the foreground. Resume when ready.';
+      });
+      unawaited(_checkpointAfterPending());
     }
   }
 
@@ -81,10 +90,16 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
     setState(() {
       if (_elapsed >= _current.minutes * 60) _stopTimer();
     });
-    if (_elapsed - _checkpointSeconds >= 5 ||
-        (!_watch.isRunning && _elapsed != _checkpointSeconds)) {
+    if (!_checkpointFailed &&
+        (_elapsed - _checkpointSeconds >= 5 ||
+            (!_watch.isRunning && _elapsed != _checkpointSeconds))) {
       unawaited(_checkpoint());
     }
+  }
+
+  Future<void> _checkpointAfterPending() async {
+    await _checkpointWrite;
+    if (mounted && _elapsed != _checkpointSeconds) await _checkpoint();
   }
 
   Future<void> _checkpoint() async {
@@ -93,21 +108,39 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
         _finished ||
         _leaving ||
         _savingStep ||
+        _stale ||
         _checkpointWrite != null) {
       return;
     }
     final value = _elapsed;
-    final pending = save(_current.id, value, List.of(_skipped)).then<void>((_) {
+    final pending =
+        Future.sync(() => save(_current.id, value, List.of(_skipped)))
+            .then<void>((_) {
       _checkpointSeconds = value;
-    }, onError: (Object _) {
+      if (mounted && _checkpointFailed) {
+        setState(() {
+          _checkpointFailed = false;
+          _saveError = null;
+        });
+      }
+    }, onError: (Object error) {
       if (mounted) {
-        setState(() => _saveError =
-            'Could not checkpoint focus. Try again before leaving.');
+        setState(() {
+          _checkpointFailed = true;
+          _recordSaveFailure(error,
+              'Could not save timer progress. Retry the timer save before leaving.');
+        });
       }
     });
     _checkpointWrite = pending;
     await pending;
     _checkpointWrite = null;
+  }
+
+  void _recordSaveFailure(Object error, String fallback) {
+    _stale = error is StaleTaskReference || error is FocusSessionChanged;
+    _saveError = localWriteMessage(error, fallback);
+    if (_stale) _stopTimer();
   }
 
   void _stopTimer() {
@@ -117,7 +150,11 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
   }
 
   void _toggleTimer() {
+    if (_savingStep || _leaving || _stale || _stepPersisted || _finished) {
+      return;
+    }
     setState(() {
+      _notice = null;
       if (_watch.isRunning) {
         _stopTimer();
       } else {
@@ -134,7 +171,13 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
   }
 
   Future<void> _completeStep({bool skip = false}) async {
-    if (_savingStep || _finished) return;
+    if (_savingStep ||
+        _finished ||
+        _leaving ||
+        _stale ||
+        (skip && _stepPersisted)) {
+      return;
+    }
     _stopTimer();
     final elapsedSeconds = _elapsed;
     final next = _index + 1 < _plan.length ? _plan[_index + 1] : null;
@@ -145,18 +188,23 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
     final skipped = [..._skipped, if (skip) _current.id];
     try {
       await _checkpointWrite;
-      if (!skip) {
+      if (!skip && !_stepPersisted) {
         await widget.onFinishStep?.call(_current,
             elapsedSeconds == 0 ? null : (elapsedSeconds / 60).ceil());
+        _stepPersisted = true;
       }
       await widget.onCheckpoint?.call(next?.id, 0, skipped);
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() {
           _savingStep = false;
-          _saveError = skip
-              ? 'Could not skip this subtask. Try again.'
-              : 'Could not save this subtask. Try Finish step again.';
+          _recordSaveFailure(
+              error,
+              skip
+                  ? 'Could not skip this subtask. Try again.'
+                  : _stepPersisted
+                      ? 'The subtask was saved. Retry advancing the focus session.'
+                      : 'Could not save this subtask. Try Finish step again.');
         });
       }
       return;
@@ -164,6 +212,9 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
     if (!mounted) return;
     setState(() {
       _savingStep = false;
+      _checkpointFailed = false;
+      _stepPersisted = false;
+      _notice = null;
       _watch.reset();
       _baseline = 0;
       _checkpointSeconds = 0;
@@ -177,30 +228,37 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
   }
 
   Future<void> _chooseStep() async {
-    if (_savingStep || _watch.isRunning || _elapsed > 0) return;
-    final chosen = await showDialog<int>(
-      context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('Choose next step'),
-        children: [
-          for (var i = _index + 1; i < _plan.length; i++)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(dialogContext, i),
-              child: Text(_plan[i].name),
-            ),
-        ],
-      ),
-    );
-    if (!mounted || chosen == null) return;
+    if (_savingStep ||
+        _leaving ||
+        _stale ||
+        _stepPersisted ||
+        _watch.isRunning ||
+        _elapsed > 0) {
+      return;
+    }
     setState(() => _savingStep = true);
     try {
+      final chosen = await showDialog<int>(
+        context: context,
+        builder: (dialogContext) => SimpleDialog(
+          title: const Text('Choose next step'),
+          children: [
+            for (var i = _index + 1; i < _plan.length; i++)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialogContext, i),
+                child: Text(_plan[i].name),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || chosen == null) return;
       await _checkpointWrite;
       await widget.onCheckpoint?.call(_plan[chosen].id, 0, List.of(_skipped));
       if (mounted) setState(() => _plan.insert(_index, _plan.removeAt(chosen)));
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        setState(
-            () => _saveError = 'Could not change the focus step. Try again.');
+        setState(() => _recordSaveFailure(
+            error, 'Could not change the focus step. Try again.'));
       }
     } finally {
       if (mounted) setState(() => _savingStep = false);
@@ -208,15 +266,16 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
   }
 
   Future<void> _finishTask() async {
-    if (_savingStep) return;
+    if (_savingStep || _leaving || _stale) return;
     setState(() => _savingStep = true);
     try {
       if (await widget.onFinishTask?.call() == true && mounted) {
         Navigator.pop(context);
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        setState(() => _saveError = 'Could not complete the task. Try again.');
+        setState(() => _recordSaveFailure(
+            error, 'Could not complete the task. Try again.'));
       }
     } finally {
       if (mounted) setState(() => _savingStep = false);
@@ -225,6 +284,10 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
 
   Future<void> _exit() async {
     if (_leaving || _savingStep) return;
+    if (_stale) {
+      Navigator.pop(context);
+      return;
+    }
     if (widget.onCheckpoint case final save?) {
       if (_finished) {
         Navigator.pop(context);
@@ -261,9 +324,10 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
         await save(
             action == 'save' ? _current.id : null, _elapsed, List.of(_skipped));
         if (mounted) Navigator.pop(context);
-      } catch (_) {
+      } catch (error) {
         if (mounted) {
-          setState(() => _saveError = 'Could not save the session. Try again.');
+          setState(() => _recordSaveFailure(
+              error, 'Could not save the session. Try again.'));
         }
       } finally {
         _leaving = false;
@@ -460,7 +524,9 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
                                 if (widget.onFinishTask != null &&
                                     _skipped.isEmpty)
                                   FilledButton(
-                                    onPressed: _savingStep ? null : _finishTask,
+                                    onPressed: _savingStep || _stale
+                                        ? null
+                                        : _finishTask,
                                     child: const Text('Complete task'),
                                   ),
                                 OutlinedButton(
@@ -468,21 +534,30 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
                                     child: const Text('Back to Magic Todo'))
                               ] else ...[
                                 FilledButton.icon(
-                                  onPressed: _savingStep ? null : _toggleTimer,
+                                  onPressed:
+                                      _savingStep || _stale || _stepPersisted
+                                          ? null
+                                          : _toggleTimer,
                                   icon: Icon(_watch.isRunning
                                       ? Icons.pause
                                       : Icons.play_arrow_rounded),
                                   label: Text(timerLabel),
                                 ),
                                 OutlinedButton(
-                                  onPressed: _savingStep ? null : _completeStep,
-                                  child: Text(
-                                      _savingStep ? 'Saving…' : 'Finish step'),
+                                  onPressed: _savingStep || _stale
+                                      ? null
+                                      : _completeStep,
+                                  child: Text(_savingStep
+                                      ? 'Saving…'
+                                      : _stepPersisted
+                                          ? 'Retry advance'
+                                          : 'Finish step'),
                                 ),
                                 TextButton(
-                                  onPressed: _savingStep
-                                      ? null
-                                      : () => _completeStep(skip: true),
+                                  onPressed:
+                                      _savingStep || _stale || _stepPersisted
+                                          ? null
+                                          : () => _completeStep(skip: true),
                                   child: const Text('Skip'),
                                 ),
                                 if (_index + 1 < _plan.length &&
@@ -496,14 +571,23 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
                             ],
                           ),
                         ),
+                        if (_notice case final notice?)
+                          Semantics(liveRegion: true, child: Text(notice)),
                         if (_saveError case final error?) ...[
                           const SizedBox(height: 12),
                           MagicPanel(
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(error,
-                                  style: TextStyle(color: colors.error)),
-                            ),
+                            child: Column(children: [
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(error,
+                                    style: TextStyle(color: colors.error)),
+                              ),
+                              if (_checkpointFailed && !_stale)
+                                TextButton(
+                                  onPressed: _savingStep ? null : _checkpoint,
+                                  child: const Text('Retry timer save'),
+                                ),
+                            ]),
                           ),
                         ],
                       ],

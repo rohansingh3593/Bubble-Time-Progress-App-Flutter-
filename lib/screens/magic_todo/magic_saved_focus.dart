@@ -4,6 +4,7 @@ import '../../models/magic_focus_checkpoint.dart';
 import '../../models/task_model.dart';
 import '../../models/task_step.dart';
 import '../../services/hive_service.dart';
+import '../../services/local_recovery.dart';
 import '../../utils/entity_id.dart';
 import '../../utils/task_time_utils.dart';
 import '../../widgets/task_completion.dart';
@@ -21,8 +22,23 @@ Future<void> openSavedMagicFocus(
     BuildContext context, HiveService storage, Task source) async {
   final navigator = Navigator.of(context, rootNavigator: true);
   final messenger = ScaffoldMessenger.of(context);
+  try {
+    await _openSavedFocus(context, storage, source, navigator);
+  } catch (error) {
+    if (messenger.mounted) {
+      messenger.showSnackBar(SnackBar(
+          content: Text(localWriteMessage(
+        error,
+        'Could not open the focus session. Check local storage and try again.',
+      ))));
+    }
+  }
+}
+
+Future<void> _openSavedFocus(BuildContext context, HiveService storage,
+    Task source, NavigatorState navigator) async {
   var task = storage.findStoredTask(source.id);
-  if (task == null || !canFocusTask(storage, task)) return;
+  if (task == null || !canFocusTask(storage, task)) throw StaleTaskReference();
   final existing = storage.magicFocusCheckpoint;
   if (existing != null && existing.taskId != task.id) {
     final prior = storage.findStoredTask(existing.taskId);
@@ -54,7 +70,9 @@ Future<void> openSavedMagicFocus(
     }
   }
   final selected = storage.findStoredTask(task.id);
-  if (selected == null || !canFocusTask(storage, selected)) return;
+  if (selected == null || !canFocusTask(storage, selected)) {
+    throw StaleTaskReference();
+  }
   final all = taskSteps(selected);
   final active = taskLeafSteps(taskStepTree(all).map((node) => node.step))
       .where((step) => !step.isCompleted && !step.isCancelled)
@@ -71,17 +89,10 @@ Future<void> openSavedMagicFocus(
       .removeWhere((step) => checkpoint?.skippedIds.contains(step.id) == true);
   if (active.isEmpty) {
     if (checkpoint != null) {
-      try {
-        await storage.saveMagicFocus(null,
-            expectedSessionId: checkpoint.sessionId);
-      } catch (_) {
-        if (messenger.mounted) {
-          messenger.showSnackBar(const SnackBar(
-              content: Text('Could not close the saved session.')));
-        }
-      }
+      await storage.saveMagicFocus(null,
+          expectedSessionId: checkpoint.sessionId);
     }
-    return;
+    throw StaleTaskReference();
   }
   final restored = active.indexWhere((step) => step.id == checkpoint?.itemId);
   if (restored > 0) active.insert(0, active.removeAt(restored));
@@ -103,16 +114,8 @@ Future<void> openSavedMagicFocus(
     expected = itemId == null ? null : sessionId;
   }
 
-  try {
-    await save(active.first.id, restored < 0 ? 0 : checkpoint!.elapsedSeconds,
-        checkpoint?.skippedIds ?? const []);
-  } catch (_) {
-    if (messenger.mounted) {
-      messenger.showSnackBar(const SnackBar(
-          content: Text('Could not open the focus session. Try again.')));
-    }
-    return;
-  }
+  await save(active.first.id, restored < 0 ? 0 : checkpoint!.elapsedSeconds,
+      checkpoint?.skippedIds ?? const []);
   if (!navigator.mounted) return;
   await navigator.push<void>(MaterialPageRoute(
     builder: (routeContext) => MagicFocusScreen(
@@ -130,22 +133,28 @@ Future<void> openSavedMagicFocus(
                   !canFocusTask(storage, current) ||
                   taskLeafSteps(taskSteps(current))
                       .any((step) => !step.isCompleted && !step.isCancelled)) {
-                throw StateError('The task still has unfinished work.');
+                throw StaleTaskReference();
               }
               return changeTaskCompletion(
                   routeContext, storage, current, current.dueDate, true);
             },
       onFinishStep: (step, minutes) async {
         final current = storage.findStoredTask(selected.id);
-        if (current == null) throw StateError('The task was removed.');
+        if (current == null) throw StaleTaskReference();
         if (all.isNotEmpty) {
           await storage.setTaskStepCompleted(current, step.id, true,
-              actualMinutes: minutes);
+              actualMinutes: minutes, expectedStep: step);
           return;
         }
         if (taskCompleted(current)) return;
-        if (!canFocusTask(storage, current) || taskSteps(current).isNotEmpty) {
-          throw StateError('The task changed during focus.');
+        if (!canFocusTask(storage, current) ||
+            taskSteps(current).isNotEmpty ||
+            current.task != selected.task ||
+            current.description != selected.description ||
+            current.dueDate != selected.dueDate ||
+            (current.magicEstimate?.likely ?? taskPlannedMinutes(current)) !=
+                step.minutes) {
+          throw StaleTaskReference();
         }
         if (!await changeTaskCompletion(
             routeContext, storage, current, current.dueDate, true)) {

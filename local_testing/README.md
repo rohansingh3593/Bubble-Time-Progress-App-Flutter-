@@ -32,6 +32,8 @@ Pop-Location
 
 The first launch seeds the platform’s QA database. Later launches retain changes. For Android, `-Headless` captures evidence without opening an emulator window, `-CaptureOnly` captures the current screen, and `stop_android.ps1` shuts down the dedicated emulator. Close the Chrome QA window before taking a headless screenshot or changing its database.
 
+From the repository root, `.\local_testing\scripts\android_common.ps1` also starts the Android QA launcher and accepts the same switches as `run_android.ps1`.
+
 Chrome watch mode rebuilds after you save a source, web, asset, or dependency file and refreshes the same QA window after a successful build. The page restarts and reloads the saved records from the same profile. If a build fails, the last successful build stays open while you correct the edit. Close the QA window to stop watching.
 
 An older installation may have a checkout in `workspace/momentum/`. That copy can be removed once you've verified the new setup. The QA data stays in the repository-root `artifacts/` folder.

@@ -13,6 +13,7 @@ import 'package:momentum/models/task_step.dart';
 import 'package:momentum/screens/magic_todo/magic_focus_screen.dart';
 import 'package:momentum/screens/magic_todo/magic_todo_screen.dart';
 import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/services/local_recovery.dart';
 import 'package:momentum/services/magic_todo.dart';
 import 'package:momentum/services/magic_model_tools.dart';
 import 'package:momentum/utils/task_time_utils.dart';
@@ -156,6 +157,30 @@ void main() {
     await tap(tester, find.text('Finish step'));
     expect(find.text('Session complete'), findsOneWidget);
     expect(find.textContaining('Could not save this subtask'), findsNothing);
+  });
+
+  test('a modified focus step and a deleted task fail with a stale reference',
+      () async {
+    final day = DateTime.now();
+    final step = TaskStep(name: 'Draft report', minutes: 10);
+    final task = Task(task: 'Report', dueDate: day, steps: [step]);
+    await storage.addTask(day, task);
+    await storage.mutateTaskByReference(
+      task,
+      (current) => current.copyWith(steps: [step.copyWith(minutes: 20)]),
+    );
+    await expectLater(
+      storage.setTaskStepCompleted(task, step.id, true, expectedStep: step),
+      throwsA(isA<StaleTaskReference>()),
+    );
+    expect(storage.findStoredTask(task.id)!.steps!.single.isCompleted, isFalse);
+    expect(await storage.deleteTaskByReference(task), isTrue);
+    await expectLater(
+      storage.mutateTaskByReference(
+          task, (current) => current.copyWith(done: true)),
+      throwsA(isA<StaleTaskReference>()),
+    );
+    expect(storage.findStoredTask(task.id), isNull);
   });
 
   test('five rule-based detail levels incorporate task notes', () async {

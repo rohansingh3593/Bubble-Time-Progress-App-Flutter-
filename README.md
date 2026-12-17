@@ -164,7 +164,7 @@ lib/
 git clone <your-repo-url>
 cd your-project
 flutter pub get
-flutter run
+flutter run -d chrome
 ```
 
 ---
@@ -236,24 +236,24 @@ FastAPI → WebSocket notification → other Flutter clients refresh via REST
 
 ### Windows plugin symlink error
 
-Run `Start-Process 'ms-settings:developers'` and enable **Developer Mode** in Windows Settings. Then rerun `.\script\activate.ps1`.
+Run `Start-Process 'ms-settings:developers'` and enable **Developer Mode** in Windows Settings. Then rerun `.\script\activate.ps1 -Windows`.
 
 ### Flutter cannot find a Visual Studio toolchain
 
 Install Visual Studio with the **Desktop development with C++** workload. Run `flutter doctor -v` to verify that Flutter detects the toolchain. [Flutter Windows setup guide](https://docs.flutter.dev/platform-integration/windows/setup)
 
-To test the app in Chrome, run `.\script\activate.ps1 -Chrome`. Flutter runs in a separate PowerShell window for hot reload and logs.
+Use `.\script\activate.ps1 -Windows` for the native Windows app. For Chrome, run `.\script\activate.ps1 -Chrome -RunInCurrentTerminal` to see the launch result and use hot reload in the same terminal.
 
 ### Windows `LNK1168` / `momentum.exe` cannot be opened for writing?
 - This means the previous Windows app process is still running and locking `build\windows\x64\runner\Debug\momentum.exe`.
 - Close the running Momentum/Bubble Time Progress window, or stop it from Task Manager.
-- If needed, run `taskkill /F /IM momentum.exe`, then run `flutter clean` and launch again with `flutter run -d windows`.
+- Rerun `.\script\activate.ps1 -Windows` after the previous process exits.
 
 ### Android Kotlin daemon `Could not close incremental caches`?
 - This is usually a stale Gradle/Kotlin daemon or corrupted generated cache, often under `build\image_picker_android\kotlin`.
-- Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`. The script restores dependencies, runs the Flutter tests, and opens the Windows app. After the Windows session closes, it tries to start a configured Android emulator.
+- Run `.\script\activate.ps1 -AndroidEmulator -RunInCurrentTerminal` for hot reload. Use `.\script\android_activate.ps1` for a clean safe debug build, verified install, and launch. Run `flutter doctor -v` and fix the first reported JDK, SDK, or Gradle error before retrying.
 
-The root-level `activate.ps1` forwards to `script/activate.ps1`.
+Run the tracked launchers in `script\` from the repository root. With no switches, `.\script\activate.ps1` restores packages, runs the Flutter tests, launches Chrome, and then attempts the optional Android launch. To prepare missing offline speech assets, run `python tool/prepare_voice_model.py` before launching.
 
 ### Clean local project files
 
@@ -285,7 +285,7 @@ from the backend's `.env`, with explicit command-line values taking precedence.
 Run the Flutter app with cloud sync pointed at your laptop LAN IP:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId <device-id> -Flavor safe
+powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId 'YOUR_ADB_SERIAL' -Flavor safe
 ```
 
 When enabled, task add/edit/complete/delete changes save to Hive first, then sync to FastAPI/MongoDB. Other clients pull `/tasks` and refresh when FastAPI broadcasts task WebSocket events.
@@ -296,12 +296,11 @@ Sparse legacy records preserve fields omitted from the response. An explicit emp
 
 ### Build an Android update
 
-Use the APK that is already distributed as the signing and version reference.
-Run `./pro.ps1 -InstalledApk <previous.apk> -KeystorePath <existing-keystore> -KeyAlias <alias>`.
-Pass `-KeystoreType JKS` for a JKS keystore. The script reads the version from
-`pubspec.yaml` unless overridden with `-BuildName` and `-BuildNumber`.
-It verifies the package ID and certificate, requires a higher version code,
-and writes the verified APK and checksum to a versioned release directory.
+For an installed production package, use the same signing identity and a higher build number.
+Configure `MOMENTUM_KEYSTORE_PATH`, `MOMENTUM_KEYSTORE_PASSWORD`, `MOMENTUM_KEY_ALIAS`, and
+`MOMENTUM_KEY_PASSWORD` in your local environment. Set `MOMENTUM_KEYSTORE_TYPE=JKS` for a JKS keystore.
+Run `flutter build apk --release --flavor safe` and verify the package ID, version code,
+and signing certificate against the installed APK before distribution.
 
 See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
 database snapshots, schema compatibility, and legacy cloud identity conflicts.
@@ -311,7 +310,7 @@ database snapshots, schema compatibility, and legacy cloud identity conflicts.
 ## 📱 Build APK
 
 ```bash
-flutter build apk
+flutter build apk --debug --flavor safe
 ```
 
 ---

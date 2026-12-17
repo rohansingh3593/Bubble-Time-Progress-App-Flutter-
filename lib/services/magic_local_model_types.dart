@@ -1,6 +1,7 @@
 class MagicModelException implements Exception {
-  const MagicModelException(this.message);
+  const MagicModelException(this.message, {this.canRetry = true});
   final String message;
+  final bool canRetry;
 
   @override
   String toString() => message;

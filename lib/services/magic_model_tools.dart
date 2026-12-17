@@ -52,8 +52,9 @@ String magicModelPrompt(MagicRequest request, MagicToolSettings settings) {
           'Ask a specific question there if critical criteria are missing. '
           'In next, explain when to choose one option or what to clarify first. '
           'Avoid inventing costs, equipment requirements or personal facts.',
-    MagicTool.estimate =>
-      throw ArgumentError('Estimate uses the planning range editor.'),
+    MagicTool.estimate => throw const MagicModelException(
+        'Use the planning range editor for Estimate.',
+        canRetry: false),
   };
   final input = switch (request.tool) {
     MagicTool.breakdown => {
@@ -85,7 +86,8 @@ String magicModelPrompt(MagicRequest request, MagicToolSettings settings) {
   // Preserve literal angle brackets as JSON escapes to prevent chat-turn injection.
   final data = jsonEncode(input).replaceAll('<', r'\u003c');
   if (utf8.encode(data).length > 6000) {
-    throw const MagicModelException('Use less input for local generation.');
+    throw const MagicModelException('Use less input for local generation.',
+        canRetry: false);
   }
   return '<|im_start|>system\n'
       'You are Momentum. Fill in the required JSON fields. Keep each value to one short sentence when possible. '
@@ -96,6 +98,10 @@ String magicModelPrompt(MagicRequest request, MagicToolSettings settings) {
 
 MagicSuggestion readMagicModelResult(
     String output, MagicRequest request, MagicToolSettings settings) {
+  if (output.trim().isEmpty) {
+    throw const MagicModelException(
+        'The local model returned an empty result. Try again with clearer input.');
+  }
   const placeholders = {
     'rewrite': 'edited message',
     'missing_context': 'what is ambiguous',

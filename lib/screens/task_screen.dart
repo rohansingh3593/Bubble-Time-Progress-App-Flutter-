@@ -25,6 +25,7 @@ class _TaskScreenState extends State<TaskScreen> {
   String _query = '';
   final _search = TextEditingController();
   final _filterScrollController = ScrollController();
+  bool _openingMagicTools = false;
   @override
   void initState() {
     super.initState();
@@ -52,21 +53,32 @@ class _TaskScreenState extends State<TaskScreen> {
       remove: () => widget.hiveService.deleteTaskByReference(task),
       restore: () => widget.hiveService.addTask(task.dueDate, task));
 
+  Future<void> _openMagicTools() async {
+    if (_openingMagicTools) return;
+    _openingMagicTools = true;
+    try {
+      await showMagicTodo(
+        context,
+        title: '',
+        notes: '',
+        savedSteps: const [],
+        minutes: 15,
+        allowBreakdown: false,
+        standalone: true,
+        recoverDraft: (storage: widget.hiveService, scope: 'language-tools'),
+      );
+    } finally {
+      _openingMagicTools = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Tasks'), actions: [
           IconButton(
             tooltip: 'Magic Todo language tools',
             icon: const Icon(Icons.auto_awesome_outlined),
-            onPressed: () => showMagicTodo(
-              context,
-              title: '',
-              notes: '',
-              savedSteps: const [],
-              minutes: 15,
-              allowBreakdown: false,
-              standalone: true,
-            ),
+            onPressed: _openMagicTools,
           ),
           IconButton(
               tooltip: 'Add by voice',

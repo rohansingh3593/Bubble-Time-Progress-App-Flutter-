@@ -4,7 +4,7 @@ import '../../constants/dashboard_themes.dart';
 import '../../services/hive_service.dart';
 import '../../widgets/dashboard_wallpaper_background.dart';
 
-class MagicTodoScaffold extends StatelessWidget {
+class MagicTodoScaffold extends StatefulWidget {
   const MagicTodoScaffold({
     super.key,
     required this.title,
@@ -19,31 +19,49 @@ class MagicTodoScaffold extends StatelessWidget {
   final Widget? footer;
 
   @override
+  State<MagicTodoScaffold> createState() => _MagicTodoScaffoldState();
+}
+
+class _MagicTodoScaffoldState extends State<MagicTodoScaffold> {
+  var _palette = DashboardPaletteType.forestGlow;
+  DashboardThemeStyle? _style;
+
+  @override
   Widget build(BuildContext context) {
     final storage = HiveService.instance;
-    final palette = storage.getDashboardPalette();
-    final style = DashboardThemeStyle.of(
-      storage.getDashboardTheme(),
-      palette: palette,
-    );
+    try {
+      final palette = storage.getDashboardPalette();
+      _style =
+          DashboardThemeStyle.of(storage.getDashboardTheme(), palette: palette);
+      _palette = palette;
+    } catch (_) {
+      // Keep the current wallpaper available while the checklist or save recovers.
+    }
     final scheme = Theme.of(context).colorScheme;
 
     return DashboardWallpaperBackground(
-      palette: palette,
-      style: style,
+      palette: _palette,
+      style: _style ??
+          DashboardThemeStyle.of(
+            Theme.of(context).brightness == Brightness.dark
+                ? DashboardThemeType.dark
+                : DashboardThemeType.light,
+            palette: _palette,
+          ),
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-          title: Text(title),
+          title: Text(widget.title),
           automaticallyImplyLeading: false,
-          leading: BackButton(onPressed: onBack),
+          leading: BackButton(onPressed: widget.onBack),
           backgroundColor: scheme.surface,
           foregroundColor: scheme.onSurface,
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
         ),
-        body: SafeArea(top: false, bottom: footer == null, child: body),
-        bottomNavigationBar: footer == null
+        body: SafeArea(
+            top: false, bottom: widget.footer == null, child: widget.body),
+        bottomNavigationBar: widget.footer == null
             ? null
             : Material(
                 color: scheme.surface,
@@ -54,7 +72,7 @@ class MagicTodoScaffold extends StatelessWidget {
                     heightFactor: 1,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1020),
-                      child: footer,
+                      child: widget.footer,
                     ),
                   ),
                 ),

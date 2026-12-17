@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,8 +9,10 @@ import '../../models/task_estimate.dart';
 import '../../utils/task_time_utils.dart';
 import 'magic_estimate_editor.dart';
 import '../../services/magic_todo.dart';
+import '../../services/hive_service.dart';
 import '../../services/magic_local_model.dart';
 import '../../services/magic_model_tools.dart';
+import '../../services/local_recovery.dart';
 import 'magic_dictation_dialog.dart';
 import 'magic_focus_screen.dart';
 import 'magic_todo_layout.dart';
@@ -28,7 +32,8 @@ Future<MagicTodoChange?> showMagicTodo(
   bool standalone = false,
   TaskEstimate? savedEstimate,
   TaskStep? breakdownTarget,
-  VoidCallback? onFocus,
+  ({HiveService storage, String scope})? recoverDraft,
+  Future<void> Function()? onFocus,
   Future<void> Function(MagicTodoChange change)? onApply,
 }) {
   FocusManager.instance.primaryFocus?.unfocus();
@@ -44,6 +49,7 @@ Future<MagicTodoChange?> showMagicTodo(
         standalone: standalone,
         savedEstimate: savedEstimate,
         breakdownTarget: breakdownTarget,
+        recoverDraft: recoverDraft,
         onFocus: onFocus,
         onApply: onApply,
       ),
@@ -64,6 +70,7 @@ class MagicTodoScreen extends StatefulWidget {
     this.standalone = false,
     this.savedEstimate,
     this.breakdownTarget,
+    this.recoverDraft,
     this.onFocus,
     this.onApply,
     this.generate,
@@ -78,7 +85,8 @@ class MagicTodoScreen extends StatefulWidget {
   final bool standalone;
   final TaskEstimate? savedEstimate;
   final TaskStep? breakdownTarget;
-  final VoidCallback? onFocus;
+  final ({HiveService storage, String scope})? recoverDraft;
+  final Future<void> Function()? onFocus;
   final Future<void> Function(MagicTodoChange change)? onApply;
   final Future<MagicSuggestion> Function(MagicRequest)? generate;
 
@@ -86,11 +94,14 @@ class MagicTodoScreen extends StatefulWidget {
   State<MagicTodoScreen> createState() => _MagicTodoScreenState();
 }
 
-class _MagicTodoScreenState extends State<MagicTodoScreen> {
+class _MagicTodoScreenState extends State<MagicTodoScreen>
+    with WidgetsBindingObserver {
   late final _title = TextEditingController(text: widget.title);
   final _context = TextEditingController();
   final _background = TextEditingController();
   final _result = TextEditingController();
+  final _toolInputs = <MagicTool, (String, String)>{};
+  Timer? _draftDebounce;
   final _keyboardFocus = FocusNode(debugLabel: 'Magic Todo shortcuts');
   final _taskNameFocus = FocusNode(debugLabel: 'Magic Todo task name');
   final _optionsFocus = FocusNode(debugLabel: 'Magic Todo decision options');
@@ -129,16 +140,23 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   bool _review = false;
   bool _loading = false;
   bool _saving = false;
+  bool _saveSlow = false;
+  Timer? _saveDeadline;
   bool _confirming = false;
+  bool _openingChild = false;
+  bool _retrySuggestion = false;
+  bool _stale = false;
 
   bool get _breakdown => _tool == MagicTool.breakdown;
   bool get _estimating => _tool == MagicTool.estimate;
   int get _nodeLimit => (50 - widget.savedSteps.length).clamp(0, 50);
   int get _initialDepth => widget.breakdownTarget == null
       ? 0
-      : taskStepTree(widget.savedSteps)
-              .firstWhere((node) => node.step.id == widget.breakdownTarget!.id)
-              .depth +
+      : (taskStepTree(widget.savedSteps)
+                  .where((node) => node.step.id == widget.breakdownTarget!.id)
+                  .firstOrNull
+                  ?.depth ??
+              0) +
           1;
 
   List<TaskStep> _previewSteps() =>
@@ -153,6 +171,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   bool get _canApply =>
       !_loading &&
       !_saving &&
+      !_stale &&
       !widget.standalone &&
       (_estimating
           ? _estimateDraft != null
@@ -160,7 +179,105 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
               (_breakdown ? _validSteps : _result.text.trim().isNotEmpty));
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.recoverDraft case final recovery?) {
+      try {
+        final draft = recovery.storage.magicInputDraft(recovery.scope);
+        final tool = MagicTool.values
+            .where((value) => value.name == draft?.tool)
+            .firstOrNull;
+        if (draft != null &&
+            tool != null &&
+            (widget.allowBreakdown || tool != MagicTool.breakdown)) {
+          _tool = tool;
+          if (widget.title.trim().isEmpty) _title.text = draft.title;
+          _context.text = draft.input;
+          _background.text = draft.background;
+          _notice =
+              'Your unsaved input was recovered. Review it before generating or applying.';
+        }
+      } catch (_) {
+        _notice =
+            'The previous draft could not be read. You can continue editing.';
+      }
+      _title.addListener(_queueDraftSave);
+      _context.addListener(_queueDraftSave);
+      _background.addListener(_queueDraftSave);
+    }
+  }
+
+  void _queueDraftSave() {
+    if (_saving || _confirming) return;
+    _draftDebounce?.cancel();
+    _draftDebounce = Timer(const Duration(milliseconds: 500), _checkpointInput);
+  }
+
+  Future<void> _checkpointInput() async {
+    final recovery = widget.recoverDraft;
+    if (recovery == null || !mounted) return;
+    try {
+      if (_title.text == widget.title &&
+          _context.text.trim().isEmpty &&
+          _background.text.trim().isEmpty) {
+        await recovery.storage.clearMagicInputDraft(recovery.scope);
+      } else {
+        await recovery.storage.saveMagicInputDraft(
+          recovery.scope,
+          tool: _tool.name,
+          title: _title.text,
+          input: _context.text,
+          background: _background.text,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _notice = localWriteMessage(error,
+            'Your input is open here. Momentum could not save it for recovery after closing.'));
+      }
+    }
+  }
+
+  Future<void> _clearInputCheckpoint() async {
+    _draftDebounce?.cancel();
+    if (widget.recoverDraft case final recovery?) {
+      try {
+        await recovery.storage
+            .clearMagicInputDraft(recovery.scope)
+            .timeout(const Duration(seconds: 5));
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'A copy of your draft may reappear. Check local storage and discard it again if needed.'),
+          ));
+        }
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      if (_loading) {
+        _cancelRequest(
+            'Suggestion paused when Momentum left the foreground. Your input is still here. Generate again when ready.');
+      }
+      if (_draftDebounce?.isActive == true) {
+        _draftDebounce!.cancel();
+        unawaited(_checkpointInput());
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _draftDebounce?.cancel();
+    _saveDeadline?.cancel();
     _title.dispose();
     _generation?.cancel();
     _context.dispose();
@@ -197,11 +314,13 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   }
 
   Future<void> _back() async {
-    if (_saving || _confirming || _importing) return;
+    if (_saving || _confirming || _importing || _openingChild) return;
     if (_review ||
         _estimateEdited ||
         _context.text.trim().isNotEmpty ||
         _background.text.trim().isNotEmpty ||
+        _toolInputs.values
+            .any((input) => input.$1.isNotEmpty || input.$2.isNotEmpty) ||
         _title.text.trim() != widget.title.trim()) {
       if (!await _confirmDiscard()) return;
     }
@@ -209,41 +328,66 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
       _generation?.cancel();
       _generation = null;
       _request++;
-      Navigator.pop(context);
+      _confirming = true;
+      try {
+        await _clearInputCheckpoint();
+        if (mounted) Navigator.pop(context);
+      } finally {
+        _confirming = false;
+      }
     }
   }
 
   Future<void> _select(MagicTool tool) async {
-    if (_tool == tool || _saving || _confirming || _importing) return;
+    if (_tool == tool ||
+        _saving ||
+        _confirming ||
+        _importing ||
+        _openingChild ||
+        _stale) {
+      return;
+    }
     if ((_review || _estimateEdited) && !await _confirmDiscard()) return;
     if (!mounted) return;
     _generation?.cancel();
     _generation = null;
     setState(() {
+      _toolInputs[_tool] = (_context.text, _background.text);
       _request++;
       _loading = false;
       _tool = tool;
       _steps.clear();
       _estimateDraft = null;
       _estimateEdited = false;
-      _context.text = tool == MagicTool.rewrite ? widget.title : '';
-      _background.clear();
+      final input = _toolInputs[tool];
+      _context.text =
+          input?.$1 ?? (tool == MagicTool.rewrite ? widget.title : '');
+      _background.text = input?.$2 ?? '';
       _replaceTitle = false;
       _result.clear();
       _review = false;
       _error = null;
+      _retrySuggestion = false;
       _notice = null;
       _inputError = null;
     });
   }
 
   Future<void> _generate() async {
-    if (_loading || _saving || _confirming || _importing) return;
+    if (_loading ||
+        _saving ||
+        _confirming ||
+        _importing ||
+        _openingChild ||
+        _stale) {
+      return;
+    }
     final title = widget.breakdownTarget?.name ?? _title.text.trim();
     final extra = _context.text.trim();
     final settings = _toolSettings;
     final options = magicOptions(extra);
     final issue = switch (_tool) {
+      MagicTool.estimate => 'Use the planning range editor for Estimate.',
       MagicTool.breakdown when title.isEmpty =>
         'Enter a task name to continue.',
       MagicTool.decide when options.length < 2 =>
@@ -269,10 +413,10 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
     _keyboardFocus.requestFocus();
     final request = ++_request;
     setState(() {
-      _review = false;
       _loading = true;
       _inputError = null;
       _error = null;
+      _retrySuggestion = false;
       _notice = null;
     });
     try {
@@ -285,9 +429,10 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
       );
       final MagicSuggestion suggestion;
       if (widget.generate case final generate?) {
-        suggestion = await generate(input);
+        suggestion = await generate(input).timeout(const Duration(seconds: 15));
       } else if (_breakdown && !_useModel) {
-        suggestion = await generateMagicSuggestion(input);
+        suggestion = await generateMagicSuggestion(input)
+            .timeout(const Duration(seconds: 15));
       } else {
         final generation = MagicLocalModel.instance.start(
             magicModelPrompt(input, settings),
@@ -301,6 +446,12 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
         }
       }
       if (!mounted || request != _request) return;
+      if (input.tool == MagicTool.breakdown
+          ? suggestion.steps.isEmpty
+          : suggestion.text.trim().isEmpty) {
+        throw const MagicModelException(
+            'The suggestion was empty. Try again with clearer input.');
+      }
       setState(() {
         _steps
           ..clear()
@@ -327,20 +478,25 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
       if (!mounted || request != _request) return;
       setState(() {
         _loading = false;
-        _error = error is MagicModelException
-            ? error.message
-            : 'Could not create a suggestion. Your input is still here.';
+        _retrySuggestion = error is! MagicModelException || error.canRetry;
+        _error = switch (error) {
+          MagicModelException() => error.message,
+          TimeoutException() =>
+            'The suggestion timed out. Your input is still here. Try again.',
+          _ => 'Could not create a suggestion. Your input is still here.',
+        };
       });
     }
   }
 
-  void _cancelRequest() {
+  void _cancelRequest([String message = 'Suggestion cancelled.']) {
+    if (!_loading) return;
     _generation?.cancel();
     _generation = null;
     setState(() {
       _request++;
       _loading = false;
-      _notice = 'Suggestion cancelled.';
+      _notice = message;
     });
   }
 
@@ -377,23 +533,42 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
     _keyboardFocus.requestFocus();
     setState(() {
       _saving = true;
+      _saveSlow = false;
       _error = null;
+      _retrySuggestion = false;
+    });
+    _saveDeadline = Timer(const Duration(seconds: 10), () {
+      setState(() {
+        _saveSlow = true;
+        _notice =
+            'Momentum is still checking whether the task was saved. Your preview is open.';
+      });
     });
     try {
       await widget.onApply?.call(change);
+      await _clearInputCheckpoint();
       if (mounted) Navigator.pop(context, change);
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = error is MagicApplyConflict
-            ? 'The task changed while this preview was open. Reopen Magic Todo to review the current task.'
-            : 'Could not apply your changes. Your preview is still here. Try Apply again.';
+        _saveSlow = false;
+        _notice = null;
+        _stale = error is MagicApplyConflict || error is StaleTaskReference;
+        _error = _stale
+            ? 'The task was removed or changed. Copy your preview if needed, then reopen Magic Todo from the latest task.'
+            : localWriteMessage(error,
+                'Could not apply your changes. Your preview is still here. Try Apply again.');
       });
+    } finally {
+      _saveDeadline?.cancel();
     }
   }
 
-  void _openFocus() {
+  Future<void> _openFocus() async {
+    if (_openingChild || _loading || _saving || _confirming || _importing) {
+      return;
+    }
     final title = _title.text.trim();
     if (title.isEmpty) {
       setState(() => _inputError = 'Enter a task name to continue.');
@@ -402,25 +577,30 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
     }
     final preview = _breakdown && _review && _validSteps;
     final openFocus = widget.onFocus;
-    if (!preview && openFocus != null) {
-      openFocus();
-      return;
+    _openingChild = true;
+    try {
+      if (!preview && openFocus != null) {
+        await openFocus();
+        return;
+      }
+      final steps = preview
+          ? taskLeafSteps(_previewSteps())
+          : widget.savedSteps
+              .where((step) => !step.isCompleted && !step.isCancelled)
+              .toList();
+      _keyboardFocus.requestFocus();
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => MagicFocusScreen(
+          title: title,
+          steps: steps.isEmpty
+              ? [TaskStep(name: title, minutes: widget.minutes)]
+              : steps,
+          isPreview: true,
+        ),
+      ));
+    } finally {
+      _openingChild = false;
     }
-    final steps = preview
-        ? taskLeafSteps(_previewSteps())
-        : widget.savedSteps
-            .where((step) => !step.isCompleted && !step.isCancelled)
-            .toList();
-    _keyboardFocus.requestFocus();
-    Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => MagicFocusScreen(
-        title: title,
-        steps: steps.isEmpty
-            ? [TaskStep(name: title, minutes: widget.minutes)]
-            : steps,
-        isPreview: true,
-      ),
-    ));
   }
 
   void _operate(_StepDraft step, _StepAction action) {
@@ -529,15 +709,20 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   }
 
   Future<void> _importModel() async {
+    if (_importing || _loading || _saving || _openingChild || _confirming) {
+      return;
+    }
     setState(() {
       _importing = true;
       _error = null;
+      _retrySuggestion = false;
       _notice = null;
     });
     try {
       final imported = await MagicLocalModel.instance.importModel();
-      if (mounted && imported) {
-        setState(() => _notice = 'Local model is ready.');
+      if (mounted) {
+        setState(() => _notice =
+            imported ? 'Local model is ready.' : 'Model import cancelled.');
       }
     } catch (error) {
       if (mounted) {
@@ -551,10 +736,20 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
   }
 
   Future<void> _dictate() async {
-    final result = await showMagicDictation(context);
-    if (!mounted || result == null || result.trim().isEmpty) return;
+    if (_openingChild || _loading || _saving || _importing || _confirming) {
+      return;
+    }
+    _openingChild = true;
+    final String? result;
+    try {
+      result = await showMagicDictation(context);
+    } finally {
+      _openingChild = false;
+    }
+    final transcript = result?.trim();
+    if (!mounted || transcript == null || transcript.isEmpty) return;
     setState(() {
-      _context.text = [_context.text.trim(), result.trim()]
+      _context.text = [_context.text.trim(), transcript]
           .where((part) => part.isNotEmpty)
           .join(_tool == MagicTool.decide ? '\n' : ' ');
       _inputError = null;
@@ -739,6 +934,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
               else
                 FilledButton.tonalIcon(
                   onPressed: !editEnabled ||
+                          _stale ||
                           modelUnavailableOnWeb ||
                           (_breakdown && _nodeLimit == 0)
                       ? null
@@ -788,7 +984,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
                 style:
                     TextStyle(color: error ? colors.error : colors.onSurface)),
           ),
-          if (error && !_review) ...[
+          if (error && _retrySuggestion && !_loading && !_importing) ...[
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: _generate,
@@ -796,9 +992,34 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
               label: const Text('Retry suggestion'),
             ),
           ],
+          if (error && _stale && _review)
+            TextButton.icon(
+              onPressed: () => _copyResult(_breakdown
+                  ? _steps
+                      .map((step) => [step.name, step.description]
+                          .where((part) => part.isNotEmpty)
+                          .join('\n'))
+                      .join('\n\n')
+                  : _result.text.trim()),
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy preview'),
+            ),
         ],
       ),
     );
+  }
+
+  Future<void> _copyResult(String value) async {
+    final messenger = ScaffoldMessenger.of(context);
+    var message = 'Result copied.';
+    try {
+      await Clipboard.setData(ClipboardData(text: value));
+    } catch (_) {
+      message = 'Could not copy the result. Your preview is still open.';
+    }
+    if (messenger.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   Widget _textPreview(TextTheme text) => MagicPanel(
@@ -842,14 +1063,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
             TextButton.icon(
               onPressed: _result.text.trim().isEmpty
                   ? null
-                  : () async {
-                      await Clipboard.setData(
-                          ClipboardData(text: _result.text.trim()));
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Result copied.')));
-                      }
-                    },
+                  : () => _copyResult(_result.text.trim()),
               icon: const Icon(Icons.copy),
               label: const Text('Copy result'),
             ),
@@ -1052,7 +1266,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen> {
           onPressed: _canApply ? _apply : null,
           icon: const Icon(Icons.check),
           label: Text(_saving
-              ? 'Applying…'
+              ? (_saveSlow ? 'Save pending' : 'Applying…')
               : widget.onApply == null
                   ? 'Apply to draft'
                   : 'Apply to task'),

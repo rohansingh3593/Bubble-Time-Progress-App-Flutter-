@@ -40,6 +40,48 @@ void main() {
     await directory.delete(recursive: true);
   }
 
+  test('invalid write acknowledgement retains local edits and reconciles before replay',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    cloud.invalidWriteAcknowledgement = true;
+    final task = Task(id: 'uncertain-create', task: 'Local draft', dueDate: _day);
+    await first.addTask(_day, task);
+    await first.pullCloudTasks();
+    expect(first.cloudSyncState.value, CloudSyncState.failed);
+    expect(first.cloudSyncError, contains('invalid sync data'));
+    expect(_saved(first).single.id, task.id);
+    expect(cloud.successfulWrites, [task.id]);
+    expect(Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
+        isTrue);
+
+    cloud.invalidWriteAcknowledgement = false;
+    await first.connectCloudSync(_token);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(cloud.successfulWrites, [task.id]);
+    expect(Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
+        isFalse);
+  });
+
+  test('invalid optional cloud configuration leaves local storage available',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final invalid = HiveService.forTesting(
+        boxName: 'invalid_cloud',
+        apiBaseUrl: '/relative',
+        webSocketUrl: 'ws://127.0.0.1');
+    await invalid.init();
+    await expectLater(
+      invalid.connectCloudSync(_token),
+      throwsA(isA<CloudSyncException>().having(
+          (error) => error.message, 'message', contains('endpoints are invalid'))),
+    );
+    await invalid.addTask(_day, Task(task: 'Saved without sync', dueDate: _day));
+    expect(_saved(invalid), hasLength(1));
+  });
+
   test('restart replays a local date move to the linked cloud account', () async {
     await initialize();
     addTearDown(cleanUp);
@@ -632,6 +674,7 @@ class _ControlledCloud {
   final sockets = <WebSocket>{};
   final rows = <String, Map<String, dynamic>>{};
   bool unavailable = false;
+  bool invalidWriteAcknowledgement = false;
   bool completeSnapshot = true;
   int snapshotStatus = 200;
   String snapshotOwner = 'fixture-owner';
@@ -741,7 +784,7 @@ class _ControlledCloud {
         // canonical data through GET instead of decoding this patch as a Task.
         notify(request.method == 'PUT' ? 'task_completed' : 'task_updated',
             {'task_id': id, ...body});
-        data = {'task': rows[id]!};
+        data = invalidWriteAcknowledgement ? {'unexpected': true} : {'task': rows[id]!};
       }
     }
     response.write(jsonEncode(data));
