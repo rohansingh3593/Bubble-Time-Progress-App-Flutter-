@@ -344,20 +344,30 @@ jobs:
           repository: ggml-org/llama.cpp
           ref: ${{ env.LLAMA_REVISION }}
           path: .dart_tool/ci-llama
+          sparse-checkout: |
+            /*
+            !/ui/
+          sparse-checkout-cone-mode: false
           persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/qwen2.5-1.5b-instruct-q4_k_m.gguf
+          key: gguf-6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
       - name: Run the GGUF through the real Flutter bridge
         shell: bash
         run: |
           mkdir -p ci-results
-          gguf="$RUNNER_TEMP/qwen2.5-0.5b-instruct-q4_k_m.gguf"
-          curl --fail --silent --show-error --location --max-time 360 \
-            https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf \
-            -o "$gguf"
-          echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  $gguf" | sha256sum -c -
+          gguf="$RUNNER_TEMP/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+          if [[ ! -f $gguf ]]; then
+            curl --fail --silent --show-error --location --max-time 480 \
+              https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+              -o "$gguf"
+          fi
+          echo "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  $gguf" | sha256sum -c -
           source_dir=$(cygpath -m "$PWD/.dart_tool/ci-llama")
           build_dir=$(cygpath -m "$RUNNER_TEMP/momentum-native")
           cmake -S native/magic_todo -B "$build_dir" -G 'Visual Studio 17 2022' -A x64 \
-            "-DMOMENTUM_LLAMA_SOURCE=$source_dir" | tee ci-results/native-configure.log
+            "-DMOMENTUM_LLAMA_SOURCE=$source_dir" -DMOMENTUM_MAGIC_X86_AVX2=ON | tee ci-results/native-configure.log
           cmake --build "$build_dir" --config Release --parallel 4 --target momentum_magic_llm \
             | tee ci-results/native-compile.log
           flutter test --no-pub -d windows --machine \

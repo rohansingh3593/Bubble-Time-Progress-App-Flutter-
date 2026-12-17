@@ -105,7 +105,7 @@ void main() {
     );
     expect(tester.widget<FilledButton>(parentButton).onPressed, isNull);
     await tap(find.widgetWithText(CheckboxListTile, 'Outline the main points'));
-    expect(find.text('1 of 4 subtasks complete'), findsOneWidget);
+    await waitFor(find.text('1 of 4 subtasks complete'));
     await tap(find.text('Focus'));
     await tap(find.text('Finish step'));
     await waitFor(find.text('Finalize the deliverable'));
@@ -128,11 +128,15 @@ void main() {
     expect(storage.magicFocusCheckpoint, isNull);
     await tap(
         find.widgetWithText(CheckboxListTile, 'Finalize the deliverable'));
+    await waitFor(find.text('3 of 4 subtasks complete'));
     await tap(find.widgetWithText(CheckboxListTile, 'Send the approved brief'));
+    await waitFor(find.text('4 of 4 subtasks complete'));
     expect(tasks().single.done, isFalse);
     await tap(parentButton);
+    await waitFor(find.text('Reopen task'));
     expect(tasks().single.done, isTrue);
     await tap(find.text('Reopen task'));
+    await waitFor(find.text('Complete task'));
     expect(tasks().single.done, isFalse);
     await tap(find.text('Edit task'));
     await input(find.widgetWithText(TextField, 'Task Name *'), updatedName);
@@ -140,6 +144,7 @@ void main() {
     await waitFor(find.text(updatedName));
     expect(tasks().single.done, isFalse);
     await tap(find.widgetWithText(CheckboxListTile, 'Send the approved brief'));
+    await waitFor(find.text('3 of 4 subtasks complete'));
     expect(tasks().single.steps!.last.completedAt, isNull);
     await tap(find.byTooltip('Back'));
 

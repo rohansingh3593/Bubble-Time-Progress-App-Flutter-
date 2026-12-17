@@ -68,8 +68,13 @@ void main() {
       final clock = Stopwatch()..start();
       final generation = model.start(magicModelPrompt(request, settings),
           grammar: magicModelGrammar(request, settings));
-      final result =
-          readMagicModelResult(await generation.result, request, settings);
+      final output = await generation.result;
+      final MagicSuggestion result;
+      try {
+        result = readMagicModelResult(output, request, settings);
+      } on MagicModelException catch (error) {
+        fail('${tool.label} failed for the synthetic fixture: $error\n$output');
+      }
       debugPrint(
           'MAGIC_PERF ${tool.label} generation_ms=${clock.elapsedMilliseconds}');
       switch (tool) {
