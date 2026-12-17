@@ -87,7 +87,7 @@ class StreakView extends StatelessWidget {
                   today: stats.today,
                 ),
                 SizedBox(height: 14),
-                _YearProgressPanel(stats: stats),
+                _YearProgressPanel(stats: stats, style: style),
                 SizedBox(height: 14),
                 _ActivityHeatmap(stats: stats),
                 SizedBox(height: 14),
@@ -861,13 +861,14 @@ class _HeroStreakCard extends StatelessWidget {
   }
 
   Future<void> _showEditUsernameDialog(BuildContext context) async {
-    final controller = TextEditingController(text: profile.username);
+    var draft = profile.username;
     final username = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Update profile username'),
-        content: TextField(
-          controller: controller,
+        content: TextFormField(
+          initialValue: draft,
+          onChanged: (value) => draft = value,
           autofocus: true,
           decoration:
               InputDecoration(labelText: 'Username', hintText: 'Rohan Singh'),
@@ -876,12 +877,11 @@ class _HeroStreakCard extends StatelessWidget {
           TextButton(
               onPressed: () => Navigator.pop(context), child: Text('Cancel')),
           ElevatedButton(
-              onPressed: () => Navigator.pop(context, controller.text.trim()),
+              onPressed: () => Navigator.pop(context, draft.trim()),
               child: Text('Save')),
         ],
       ),
     );
-    controller.dispose();
     if (username != null && username.trim().isNotEmpty) {
       await onUsernameChanged(username.trim());
     }
@@ -1005,12 +1005,12 @@ class _ProgressTile extends StatelessWidget {
 
 class _YearProgressPanel extends StatelessWidget {
   final _JourneyStats stats;
+  final DashboardThemeStyle style;
 
-  const _YearProgressPanel({required this.stats});
+  const _YearProgressPanel({required this.stats, required this.style});
 
   @override
   Widget build(BuildContext context) {
-    final style = _streakThemeStyle(HiveService.instance);
     return Container(
       padding: EdgeInsets.all(18),
       decoration: _panelDecoration(context),
@@ -2997,13 +2997,13 @@ class _TaskPerformanceDetailView extends StatelessWidget {
   }
 
   Future<void> _addNote(BuildContext context, _HabitTracker habit) async {
-    final controller = TextEditingController();
+    var noteText = '';
     final note = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Add note for ${habit.title}'),
         content: TextField(
-          controller: controller,
+          onChanged: (value) => noteText = value,
           autofocus: true,
           minLines: 3,
           maxLines: 5,
@@ -3016,13 +3016,11 @@ class _TaskPerformanceDetailView extends StatelessWidget {
           TextButton(
               onPressed: () => Navigator.pop(context), child: Text('Cancel')),
           ElevatedButton(
-              onPressed: () => Navigator.pop(context, controller.text.trim()),
+              onPressed: () => Navigator.pop(context, noteText.trim()),
               child: Text('Save')),
         ],
       ),
     );
-    controller.dispose();
-
     if (note == null || note.isEmpty) return;
     await hiveService.saveJourneyEntry(
       JourneyEntry(
@@ -3747,7 +3745,11 @@ class _TaskInfoRow extends StatelessWidget {
                   style: TextStyle(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                       fontWeight: FontWeight.w800))),
-          Text(value, style: TextStyle(fontWeight: FontWeight.w600)),
+          Expanded(
+            child: Text(value,
+                textAlign: TextAlign.end,
+                style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
         ],
       ),
     );

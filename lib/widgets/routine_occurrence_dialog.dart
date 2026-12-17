@@ -239,37 +239,42 @@ Future<RoutineOccurrenceAction?> showRoutineOccurrenceDialog({
                                           selectedOptionIds[instruction.id]
                                                   ?.contains(option.id) ??
                                               false;
-                                      return CheckboxListTile(
-                                        value: checked,
-                                        dense: true,
-                                        title: Text(
-                                            '${option.name} +${option.bonusPoints} ${option.emoji}'),
-                                        subtitle: option.description.isEmpty
-                                            ? Text(
-                                                '${option.pointsEarned} Points')
-                                            : Text(
-                                                '${option.pointsEarned} Points • ${option.description}'),
-                                        onChanged: instructionChoicesEnabled
-                                            ? (value) => setDialogState(() {
-                                                  final selected =
-                                                      selectedOptionIds
-                                                          .putIfAbsent(
-                                                              instruction.id,
-                                                              () => <String>{});
-                                                  if (value == true) {
-                                                    selected.add(option.id);
-                                                  } else {
-                                                    selected.remove(option.id);
-                                                  }
-                                                  selectedStatuses[
-                                                      instruction.id] = selected
-                                                          .isEmpty
-                                                      ? InstructionHistoryEntry
-                                                          .statusMissed
-                                                      : InstructionHistoryEntry
-                                                          .statusFollowed;
-                                                })
-                                            : null,
+                                      return Material(
+                                        type: MaterialType.transparency,
+                                        child: CheckboxListTile(
+                                          value: checked,
+                                          dense: true,
+                                          title: Text(
+                                              '${option.name} +${option.bonusPoints} ${option.emoji}'),
+                                          subtitle: option.description.isEmpty
+                                              ? Text(
+                                                  '${option.pointsEarned} Points')
+                                              : Text(
+                                                  '${option.pointsEarned} Points • ${option.description}'),
+                                          onChanged: instructionChoicesEnabled
+                                              ? (value) => setDialogState(() {
+                                                    final selected =
+                                                        selectedOptionIds
+                                                            .putIfAbsent(
+                                                                instruction.id,
+                                                                () =>
+                                                                    <String>{});
+                                                    if (value == true) {
+                                                      selected.add(option.id);
+                                                    } else {
+                                                      selected
+                                                          .remove(option.id);
+                                                    }
+                                                    selectedStatuses[instruction
+                                                        .id] = selected
+                                                            .isEmpty
+                                                        ? InstructionHistoryEntry
+                                                            .statusMissed
+                                                        : InstructionHistoryEntry
+                                                            .statusFollowed;
+                                                  })
+                                              : null,
+                                        ),
                                       );
                                     }).toList(),
                                   )
@@ -609,10 +614,12 @@ Future<void> _saveLinkedInstructionStatuses(
             InstructionHistoryEntry.statusNotApplicable
         : InstructionHistoryEntry.statusMissed;
     final isLevelStatus = rawStatus.startsWith('level:');
-    final selectedOptions = instruction.options
-        .where((option) => (selectedOptionIds[instruction.id] ?? <String>{})
-            .contains(option.id))
-        .toList();
+    final selectedOptions = occurrenceCompleted
+        ? instruction.options
+            .where((option) =>
+                selectedOptionIds[instruction.id]?.contains(option.id) ?? false)
+            .toList()
+        : const <InstructionOption>[];
     final isOptionStatus = selectedOptions.isNotEmpty;
     final level = isLevelStatus
         ? instruction.levels.firstWhere(

@@ -70,5 +70,7 @@ fi
 clear_safe_install
 run_test magic-todo integration_test/magic_todo_journey_test.dart
 clear_safe_install
+run_test journey-persistence integration_test/journey_persistence_test.dart
+clear_safe_install
 run_test voice integration_test/voice_assistant/voice_assistant_integration_test.dart
 exit "$result"

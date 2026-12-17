@@ -25,7 +25,7 @@ flowchart LR
 | Determine validation scope | Ubuntu 24.04 | 1 minute | Scope outputs |
 | Workflow validation | Ubuntu 24.04 | 1 minute | actionlint, wrapper validation and local reference check |
 | Flutter analysis and generated code | Ubuntu 24.04 | 3–7 minutes | Analyzer, formatter comparison and generated file diff |
-| `host-tests` | Windows 2022 | 3–7 minutes | Flutter JSONL, LCOV and scoped coverage JSON |
+| `host-tests` | Windows 2022 | 3–7 minutes | Flutter JSONL, LCOV, application and Magic Todo totals, and per-file instrumentation inventory |
 | Backend and recovery tests | Ubuntu 24.04 | 2–5 minutes | JUnit XML, including the disposable Mongo test |
 | PowerShell and launch guards | Windows 2022 | 1–3 minutes | Script parse and guard outcomes |
 | Security and Python lint | Ubuntu 24.04 | 2–6 minutes | Redacted Gitleaks, Bandit diagnostics, Python, Dart and llama.cpp advisory reports |
@@ -41,13 +41,28 @@ flowchart LR
 
 - Require **Repository quality gate** from GitHub Actions in the `develop` and `main` rulesets after a successful PR run establishes the context. `host-tests` and `android-acceptance` keep their previous names. Remove individual platform job requirements when switching to the consolidated gate so a scoped skip is evaluated by that gate. Require an up-to-date merge ref or use a merge queue. Require review for `.github/**`, `tool/ci/**` and dependency lock changes. Scheduled and manual workflows become available after the workflow reaches the default branch.
 - Flutter jobs resolve the committed pub lock using an exact SDK. Regenerate the Python CI lock with `uv pip compile --python-version 3.12 --universal --generate-hashes --no-header --output-file backend/requirements-ci.txt backend/requirements-ci.in`. Windows and Linux use the same generated lock. Python lint enforces parsing and definite undefined-name errors. The Dart formatter prints all drift and rejects unformatted files outside the measured baseline list. Remove a baseline entry when that file is formatted.
-- Magic Todo requires 90% lines and 95% branches over the existing six-file scope. The branch threshold has 2.67 percentage points of headroom from run #38. Application coverage uses the emitted `lib/` records and has its own totals. LCOV cannot account for files absent from instrumentation. The ordinary Flutter suite has one opt-in native speech test, which runs with the speech fixture in the performance job.
+- The ordinary Flutter suite has one opt-in native speech test, which runs with the speech fixture in the performance job.
 - The Mongo test uses a unique database name on a loopback-only service and drops it after execution. Hive tests use temporary directories. For version rollback to a build with an older adapter, use the verified isolated snapshot restore in [storage upgrade and rollback](STORAGE_UPGRADE_AND_ROLLBACK.md).
 - Android installs only `com.example.momentum.dev` on the job emulator after verifying package, launcher, debuggable flag, release version, checksums and required native libraries across three ABIs. The emulator can exercise recorder start, cancel, navigation and reopen. Operator speech scenarios in `voice_assistant_device_test.dart` still require a physical audio test session.
 - The web smoke test uses locked Playwright Core to launch the runner's installed Chrome through DevTools pipes and report its version. It runs the release build with a fresh browser context, waits for Flutter's first frame, and captures browser errors. With Chrome installed, run `npm ci --prefix tool/ci/web` and `node tool/ci/web/smoke.mjs` after compiling the web build.
 - The Windows runtime test downloads the publisher's Apache-2.0 Qwen 1.5B fixture at an immutable revision and verifies the SHA-256 the app already accepts, including on cache hits. The smaller 0.5B fixture did not consistently produce valid results for the existing acceptance cases. CI compiles the C++ bridge with the x64 AVX2 option in Release mode against pinned llama.cpp v1.2.0, then loads that DLL from the Flutter integration test. The security job requires that OSV return no known advisory for that exact revision. Generations use an imported model in temporary application storage.
 - Performance records 25 samples per storage metric at 100, 1,000, 5,000 and 10,000 tasks, plus 12 native speech decodes. Compare reports with `python tool/ci/report_performance.py current.log --baseline previous.json` on matching runner, SDK and workload. Both median and p95 must exceed the baseline by 50% and 500 μs for the comparison to fail. The workflow gates sample completeness and correctness. Retain several hosted reports before choosing a timing baseline. Dedicated instrumentation is still needed for peak memory, live synchronization and native model token throughput on hosted runners.
 - Manual signing preflight creates a reference APK and disposable keystore in the runner, exercises `pro.ps1`, verifies the candidate and retains only public metadata. Production signing continues through `pro.ps1` with the real installed reference APK and key in a protected release environment. The workflow publishes no APK and has no production credentials. The protected signing process should verify production certificate compatibility and version monotonicity using the actual distribution reference.
+
+## Flutter coverage gates
+
+The required `host-tests` job collects line and branch coverage in the same Flutter test run. It uses two workers to reduce contention between Windows widget and storage tests. It enforces the application floors in `APP_LINE_COVERAGE_FLOOR` and `APP_BRANCH_COVERAGE_FLOOR` in `checks.yml`. Raise each floor as a passing full-suite run on the pinned CI SDK verifies higher coverage. The target floors are 85% line and 80% branch. Keep each floor at or below its verified unrounded percentage. Magic Todo uses its original covered fractions, 366/369 lines and 126/129 branches, as percentage floors over the existing six-file scope. They display as 99.19% and 97.67%.
+
+The `flutter-test-results` artifact contains `ci-results/flutter.jsonl`, `coverage/lcov.info`, and `ci-results/coverage.json`. The JSON report includes gate floors, per-source hit and total counts, omitted Dart files, and instrumented sources with no branch records. A branchless file can legitimately emit no branch records. Files with no LCOV record have no measured executable-line or branch denominator. Inspect the instrumentation inventory alongside the totals when comparing runs. Android, native runtime, browser startup and backend jobs publish their own evidence.
+
+See the test inventory, measured milestones and device results in the [QA coverage report](QA_COVERAGE.md).
+
+Run the host suite and compare it against the final application targets.
+
+```sh
+flutter test --no-pub --concurrency=2 --coverage --branch-coverage --machine
+python tool/check_magic_todo_coverage.py coverage/lcov.info --minimum-app-line 85 --minimum-app-branch 80 --json coverage/coverage.json
+```
 
 ## Local commands
 

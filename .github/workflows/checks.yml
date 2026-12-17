@@ -90,6 +90,10 @@ jobs:
     name: host-tests
     runs-on: windows-2022
     timeout-minutes: 15
+    env:
+      # Raise these floors as verified coverage increases toward 85% line / 80% branch.
+      APP_LINE_COVERAGE_FLOOR: '85'
+      APP_BRANCH_COVERAGE_FLOOR: '72'
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -104,11 +108,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p ci-results
-          flutter test --no-pub --coverage --branch-coverage --machine | tee ci-results/flutter.jsonl
+          flutter test --no-pub --concurrency=2 --coverage --branch-coverage --machine | tee ci-results/flutter.jsonl
       - name: Validate and summarize coverage
         shell: bash
         run: |
-          python tool/check_magic_todo_coverage.py coverage/lcov.info --json ci-results/coverage.json \
+          python tool/check_magic_todo_coverage.py coverage/lcov.info \
+            --minimum-app-line "$APP_LINE_COVERAGE_FLOOR" \
+            --minimum-app-branch "$APP_BRANCH_COVERAGE_FLOOR" \
+            --json ci-results/coverage.json \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

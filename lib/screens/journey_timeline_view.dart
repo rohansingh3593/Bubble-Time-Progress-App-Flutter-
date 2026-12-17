@@ -513,8 +513,10 @@ class _JourneyChip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: color),
           SizedBox(width: 5),
-          Text(label,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          Flexible(
+            child: Text(label,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          ),
         ],
       ),
     );
