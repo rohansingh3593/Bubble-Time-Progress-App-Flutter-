@@ -28,6 +28,7 @@ concurrency:
 env:
   FLUTTER_VERSION: '3.50.3'
   PYTHON_VERSION: '3.12'
+  LLAMA_REVISION: 7b923e60af99239b876f33c192b736623ab573cf # v1.2.0
 
 jobs:
   scope:
@@ -200,6 +201,15 @@ jobs:
           bash tool/ci/install_linux_tool.sh osv-scanner
           "$RUNNER_TEMP/osv-scanner" scan source -L pubspec.lock --format json \
             > ci-results/dart-audit.json
+      - name: Audit the pinned llama.cpp revision
+        if: '!cancelled()'
+        run: |
+          mkdir -p ci-results
+          query=$(jq -cn --arg commit "$LLAMA_REVISION" '{commit: $commit}')
+          curl --fail --silent --show-error --max-time 30 --json "$query" https://api.osv.dev/v1/query \
+            | jq --arg commit "$LLAMA_REVISION" '{component: "llama.cpp", commit: $commit, advisories: [.vulns[]?.id]}' \
+            | tee ci-results/native-audit.json
+          jq -e '.advisories == []' ci-results/native-audit.json
       - name: Inspect Python sources for security findings
         if: '!cancelled()'
         run: |
@@ -256,6 +266,16 @@ jobs:
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
+      - name: Provide a silent virtual microphone for lifecycle tests
+        if: needs.scope.outputs.microphone == 'true'
+        run: |
+          if ! command -v pulseaudio || ! command -v pactl; then
+            sudo apt-get -qq update
+            sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          fi
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=momentum_test
+          pactl set-default-source momentum_test.monitor
       - uses: ReactiveCircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
         env:
           RUN_MIC_LIFECYCLE: ${{ needs.scope.outputs.microphone }}
@@ -322,7 +342,7 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           repository: ggml-org/llama.cpp
-          ref: 418dea39cea85d3496c8b04a118c3b17f3940ad8 # b8146
+          ref: ${{ env.LLAMA_REVISION }}
           path: .dart_tool/ci-llama
           persist-credentials: false
       - name: Run the GGUF through the real Flutter bridge
@@ -334,16 +354,21 @@ jobs:
             https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf \
             -o "$gguf"
           echo "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  $gguf" | sha256sum -c -
-          MOMENTUM_LLAMA_SOURCE="$(cygpath -m "$PWD/.dart_tool/ci-llama")"
-          export MOMENTUM_LLAMA_SOURCE
+          source_dir=$(cygpath -m "$PWD/.dart_tool/ci-llama")
+          build_dir=$(cygpath -m "$RUNNER_TEMP/momentum-native")
+          cmake -S native/magic_todo -B "$build_dir" -G 'Visual Studio 17 2022' -A x64 \
+            "-DMOMENTUM_LLAMA_SOURCE=$source_dir" | tee ci-results/native-configure.log
+          cmake --build "$build_dir" --config Release --parallel 4 --target momentum_magic_llm \
+            | tee ci-results/native-compile.log
           flutter test --no-pub -d windows --machine \
+            --dart-define="MOMENTUM_MAGIC_LIBRARY=$build_dir/Release/momentum_magic_llm.dll" \
             --dart-define="MOMENTUM_MAGIC_TEST_MODEL=$(cygpath -m "$gguf")" \
             integration_test/magic_todo_native_test.dart | tee ci-results/native.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: native-runtime-results
-          path: ci-results/native.jsonl
+          path: ci-results/
           retention-days: 14
 
   performance:

@@ -101,8 +101,8 @@ def main():
             coverage for path, coverage in sources.items()
             if path == filename or path.endswith("/" + filename)
         ]
-        if len(matches) != 1 or not matches[0][0]:
-            parser.error(f"expected one LCOV entry with line data for {filename}")
+        if len(matches) != 1 or not all(matches[0]):
+            parser.error(f"expected one LCOV entry with line and branch data for {filename}")
         lines, branches = matches[0]
         business.append(matches[0])
         print(f"{filename}  lines {sum(lines.values())}/{len(lines)}"

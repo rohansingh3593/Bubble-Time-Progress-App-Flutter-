@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.19)
 project(momentum_magic_todo LANGUAGES C CXX)
 
 if(NOT IS_DIRECTORY "${MOMENTUM_LLAMA_SOURCE}")
-  message(FATAL_ERROR "Point MOMENTUM_LLAMA_SOURCE to reviewed llama.cpp sources (b8146 verified in Android QA).")
+  message(FATAL_ERROR "Point MOMENTUM_LLAMA_SOURCE to the llama.cpp revision pinned in the repository checks workflow.")
 endif()
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)

@@ -330,9 +330,9 @@ Explain, and Decide require a build with the native bridge and a supported GGUF 
 For Android, build [the bridge](native/magic_todo/CMakeLists.txt) with the Android NDK for each distributed ABI
 and set `MOMENTUM_MAGIC_ANDROID_LIBS` to the directory containing the ABI subdirectories and their
 `libmomentum_magic_llm.so` files. On Windows, set `MOMENTUM_LLAMA_SOURCE` to the reviewed llama.cpp source
-directory before configuring the build. Android QA tested with llama.cpp `b8146`. For distribution, use a
-source revision with current security fixes and verify the packaged bridge, model import, and generation on
-each target ABI. [llama.cpp security advisories](https://github.com/ggml-org/llama.cpp/security/advisories)
+directory before configuring the build. Use the audited llama.cpp revision pinned in the repository checks
+workflow and verify the packaged bridge, model import, and generation on each target ABI before distribution.
+[Repository checks](docs/CI.md) · [llama.cpp security advisories](https://github.com/ggml-org/llama.cpp/security/advisories)
 
 ---
 

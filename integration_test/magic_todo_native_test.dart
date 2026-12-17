@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:momentum/services/magic_local_model_native.dart';
@@ -64,10 +65,13 @@ void main() {
         background:
             tool == MagicTool.decide ? 'Two time zones, ten minutes' : '',
       );
+      final clock = Stopwatch()..start();
       final generation = model.start(magicModelPrompt(request, settings),
           grammar: magicModelGrammar(request, settings));
       final result =
           readMagicModelResult(await generation.result, request, settings);
+      debugPrint(
+          'MAGIC_PERF ${tool.label} generation_ms=${clock.elapsedMilliseconds}');
       switch (tool) {
         case MagicTool.breakdown:
           expect(result.steps, hasLength(2));

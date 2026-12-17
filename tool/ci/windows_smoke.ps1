@@ -24,15 +24,15 @@ public static class MomentumSmokeWindow {
 }
 '@
 $exe = (Resolve-Path -LiteralPath 'build/windows/x64/runner/Release/momentum.exe').Path
+$clock = [Diagnostics.Stopwatch]::StartNew()
 $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -WindowStyle Hidden
 try {
     if (!$process.WaitForInputIdle(15000)) { throw 'Momentum did not activate the Windows message loop.' }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
         $process.Refresh()
         if ($process.HasExited) { throw "Momentum exited with $($process.ExitCode)." }
         if ([MomentumSmokeWindow]::Exists($process.Id) -and $process.Responding) {
-            'Momentum opened a responsive Windows window.'
+            "Momentum opened a responsive Windows window in $($clock.ElapsedMilliseconds) ms with a working set of $($process.WorkingSet64) bytes."
             return
         }
         Start-Sleep -Milliseconds 200
