@@ -195,13 +195,13 @@ jobs:
           uvx --python "$PYTHON_VERSION" pip-audit@2.10.1 --require-hashes \
             -r backend/requirements-ci.txt --progress-spinner off \
             --format json --output ci-results/python-audit.json
-      - name: Audit Dart lockfile
+      - name: Audit Dart and web tooling lockfiles
         if: '!cancelled()'
         run: |
           mkdir -p ci-results
           bash tool/ci/install_linux_tool.sh osv-scanner
-          "$RUNNER_TEMP/osv-scanner" scan source -L pubspec.lock --format json \
-            > ci-results/dart-audit.json
+          "$RUNNER_TEMP/osv-scanner" scan source -L pubspec.lock -L tool/ci/web/package-lock.json --format json \
+            > ci-results/dart-and-web-audit.json
       - name: Audit the pinned llama.cpp revision
         if: '!cancelled()'
         run: |
@@ -309,7 +309,16 @@ jobs:
         with:
           version: ${{ env.FLUTTER_VERSION }}
       - run: flutter build web --no-pub --release --no-web-resources-cdn
-      - run: node tool/ci/web_smoke.mjs
+      - run: npm ci --prefix tool/ci/web --ignore-scripts --no-audit --no-fund
+      - run: |
+          mkdir -p ci-results/web
+          node tool/ci/web/smoke.mjs 2>&1 | tee ci-results/web/startup.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: web-startup-results
+          path: ci-results/web/
+          retention-days: 7
 
   windows:
     name: Windows release build and startup

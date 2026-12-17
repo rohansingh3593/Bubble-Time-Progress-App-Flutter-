@@ -46,14 +46,14 @@ void main() {
       if (settle) await tester.pumpAndSettle();
     }
 
-    Future<void> waitFor(Finder finder) async {
+    Future<void> waitFor(Finder finder, {int count = 1}) async {
       final clock = Stopwatch()..start();
-      while (finder.evaluate().isEmpty &&
+      while (finder.evaluate().length != count &&
           clock.elapsed < const Duration(seconds: 15)) {
         await tester.pump(const Duration(milliseconds: 100));
       }
-      expect(finder, findsOneWidget);
       await tester.pumpAndSettle();
+      expect(finder, findsNWidgets(count));
     }
 
     Future<void> input(Finder finder, String value) async {
@@ -139,9 +139,12 @@ void main() {
     await waitFor(find.text('Complete task'));
     expect(tasks().single.done, isFalse);
     await tap(find.text('Edit task'));
-    await input(find.widgetWithText(TextField, 'Task Name *'), updatedName);
+    final editor = find.widgetWithText(TextField, 'Task Name *');
+    await input(editor, updatedName);
     await tap(find.widgetWithText(ElevatedButton, 'Save task'));
+    await waitFor(editor, count: 0);
     await waitFor(find.text(updatedName));
+    expect(tasks().single.task, updatedName);
     expect(tasks().single.done, isFalse);
     await tap(find.widgetWithText(CheckboxListTile, 'Send the approved brief'));
     await waitFor(find.text('3 of 4 subtasks complete'));

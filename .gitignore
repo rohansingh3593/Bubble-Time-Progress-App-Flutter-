@@ -72,6 +72,7 @@ __pycache__/
 /screenshots/manual/
 /examine/
 /ci-results/
+/tool/ci/web/node_modules/
 
 # Recreated and verified by tool/prepare_voice_model.py before packaging.
 /assets/offline_voice/*.onnx

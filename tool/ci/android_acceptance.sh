@@ -42,11 +42,13 @@ result=0
 run_test() {
   local report=$1
   shift
-  if ! flutter test --no-pub -d "$device" --flavor safe --machine "$@" | redact_vm_service | tee "$out/$report.jsonl"; then
+  if ! flutter test --no-pub -d "$device" --flavor safe --machine "$@" | redact_vm_service | tee "$out/$report.log"; then
     adb -s "$device" logcat -d -t 3000 | redact_vm_service > "$out/$report-logcat.txt" || true
     adb -s "$device" exec-out screencap -p > "$out/$report-failure.png" || true
     result=1
   fi
+  jq -cR 'fromjson? | objects' "$out/$report.log" > "$out/$report.jsonl"
+  test -s "$out/$report.jsonl"
 }
 
 if [[ ${RUN_MIC_LIFECYCLE:-false} == true ]]; then
