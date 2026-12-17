@@ -1,0 +1,16 @@
+name: Set up locked Flutter dependencies
+description: Install the workflow's Flutter SDK and resolve the tracked pub lockfile.
+inputs:
+  version:
+    description: Exact Flutter version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      with:
+        channel: stable
+        flutter-version: ${{ inputs.version }}
+        cache: true
+    - shell: bash
+      run: flutter pub get --enforce-lockfile

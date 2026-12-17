@@ -1,13 +1,17 @@
 import asyncio
 import hashlib
 import json
+import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from fastapi import WebSocketDisconnect
+from fastapi.testclient import TestClient
+from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError
 
 import main
@@ -340,6 +344,49 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await request(headers, "PUT", "/tasks/schedule", changes))[0], 422)
             broadcast.assert_not_awaited()
             self.assertEqual(await request(headers), (200, [saved]))
+
+
+@unittest.skipUnless(os.getenv("MOMENTUM_TEST_MONGO") == "1", "requires disposable MongoDB")
+class MongoSyncTests(unittest.TestCase):
+    def test_rest_and_websocket_use_real_mongo_isolation_and_revisions(self):
+        # Use a unique database on the job's loopback service. The application's
+        # database configuration and any local credentials are irrelevant here.
+        port = int(os.getenv("MOMENTUM_TEST_MONGO_PORT", "27017"))
+        with AsyncIOMotorClient("127.0.0.1", port, serverSelectionTimeoutMS=3000) as mongo:
+            database = mongo[f"momentum_ci_{uuid4().hex}"]
+            alice = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+            bob = {"Authorization": f"Bearer {BOB_TOKEN}"}
+            task = {"task_id": "shared", "entity_id": "alice-id", "title": "Alice task"}
+            with (
+                patch.object(main, "tasks_collection", database.tasks),
+                patch.object(main, "token_digests", TEST_DIGESTS),
+                patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
+                TestClient(main.app) as client,
+            ):
+                try:
+                    self.assertEqual(client.get("/tasks").status_code, 401)
+                    self.assertEqual(client.post("/tasks", headers=alice, content="{").status_code, 422)
+                    with client.websocket_connect("/ws") as socket:
+                        socket.send_json({"event": "authenticate", "token": ALICE_TOKEN})
+                        self.assertEqual(socket.receive_json()["event"], "authenticated")
+                        response = client.post("/tasks", headers=alice, json=task)
+                        self.assertEqual(response.status_code, 200)
+                        original = response.json()["task"]
+                        self.assertEqual(socket.receive_json()["data"], original)
+                    self.assertEqual(client.get("/tasks", headers=bob).json(), [])
+                    self.assertEqual(client.put("/tasks/shared", headers=bob, json={"title": "Other"}).status_code, 404)
+                    revision = {"expected_updated_at": original["updated_at"]}
+                    self.assertEqual(client.put("/tasks/shared", headers=alice, params=revision,
+                                                json={"title": "Revised"}).status_code, 200)
+                    self.assertEqual(client.put("/tasks/shared", headers=alice, params=revision,
+                                                json={"title": "Stale"}).status_code, 409)
+                    self.assertEqual(client.post("/tasks", headers=alice,
+                                                 json={**task, "entity_id": "different"}).status_code, 409)
+                    self.assertEqual(client.post("/tasks", headers=bob,
+                                                 json={**task, "entity_id": "bob-id"}).status_code, 200)
+                    self.assertEqual([row["title"] for row in client.get("/tasks", headers=alice).json()], ["Revised"])
+                finally:
+                    client.portal.call(mongo.drop_database, database.name)
 
 
 if __name__ == "__main__":

@@ -36,14 +36,17 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     archive = CACHE / 'whisper-base.tar.bz2'
     manifest_path = DEST / 'manifest.json'
-    expected = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
-    if not archive.exists() or (expected and sha256(archive) != expected['archive_sha256']):
+    if not manifest_path.is_file():
+        raise ValueError('The tracked model manifest is required.')
+    expected = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if not archive.exists() or sha256(archive) != expected['archive_sha256']:
         print('Downloading multilingual model for bundling (~208 MB).', flush=True)
         with tempfile.TemporaryDirectory(dir=CACHE) as staging:
             partial = Path(staging) / archive.name
-            with urllib.request.urlopen(URL, timeout=120) as source, partial.open('wb') as target:
+            # URL is a fixed HTTPS publisher release and the download is pinned below.
+            with urllib.request.urlopen(URL, timeout=120) as source, partial.open('wb') as target:  # nosec B310
                 shutil.copyfileobj(source, target)
-            if expected and sha256(partial) != expected['archive_sha256']:
+            if sha256(partial) != expected['archive_sha256']:
                 raise ValueError('The downloaded model failed verification. Try again later.')
             partial.replace(archive)
     archive_hash = sha256(archive)
@@ -72,7 +75,7 @@ def unpack(archive, staging, expected, archive_hash):
             found[target.name] = {'bytes': target.stat().st_size, 'sha256': sha256(target)}
     if set(found) != set(FILES.values()):
         raise ValueError('The model archive is incomplete.')
-    if expected and expected['files'] != found:
+    if expected['files'] != found:
         raise ValueError('The model files did not match the pinned checksums.')
     manifest = staging / 'manifest.json'
     manifest.write_text(json.dumps({

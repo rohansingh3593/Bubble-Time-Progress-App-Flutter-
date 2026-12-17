@@ -1,0 +1,53 @@
+# Repository checks
+
+Pull requests always run workflow validation, Flutter analysis and adapter generation, Flutter host tests, backend tests against synthetic data and disposable MongoDB, PowerShell guards, and security checks. Android, Windows, web, native Magic Todo, and performance run when the tested pull request tree changes their inputs. Merge queues, weekly schedules, and manual runs exercise the platform jobs. Pushes to `develop` and `main` run the independent host checks after merge. Feature branch pushes use the pull request run for validation.
+
+```mermaid
+flowchart LR
+  Event --> Scope
+  Event --> Fast[Workflow, code quality, Flutter tests, backend, PowerShell, security]
+  Scope --> Android[Android safe APK, launch and journeys]
+  Scope --> Desktop[Windows and web builds and startup]
+  Scope --> Native[Windows GGUF runtime]
+  Scope --> Performance[Windows workload and speech benchmarks]
+  Scope --> Release[Manual Android signing preflight]
+  Scope --> Gate[Repository quality gate]
+  Fast --> Gate
+  Android --> Gate
+  Desktop --> Gate
+  Native --> Gate
+  Performance --> Gate
+  Release --> Gate
+```
+
+| Job | Runner | Typical time estimate | Evidence |
+|---|---|---:|---|
+| Determine validation scope | Ubuntu 24.04 | 1 minute | Scope outputs |
+| Workflow validation | Ubuntu 24.04 | 1 minute | actionlint, wrapper validation and local reference check |
+| Flutter analysis and generated code | Ubuntu 24.04 | 3–7 minutes | Analyzer, formatter comparison and generated file diff |
+| `host-tests` | Windows 2022 | 3–7 minutes | Flutter JSONL, LCOV and scoped coverage JSON |
+| Backend and recovery tests | Ubuntu 24.04 | 2–5 minutes | JUnit XML, including the disposable Mongo test |
+| PowerShell and launch guards | Windows 2022 | 1–3 minutes | Script parse and guard outcomes |
+| Security and Python lint | Ubuntu 24.04 | 2–6 minutes | Redacted Gitleaks, Bandit diagnostics, Python and Dart advisory reports |
+| `android-acceptance` | Ubuntu 24.04 | 9–18 minutes | Safe APK metadata and checksum, install and launch logs, Flutter JSONL, failure logcat and screenshots |
+| Web release and Chrome startup | Ubuntu 24.04 | 3–8 minutes | Release compilation and first-frame timing |
+| Windows release build and startup | Windows 2022 | 4–12 minutes | Release compilation and runner window check |
+| Windows native Magic Todo runtime | Windows 2022 | 7–20 minutes | Checksummed GGUF import, rejection and five generation cases |
+| Windows synthetic performance and native speech | Windows 2022 | 3–9 minutes | Raw samples, median and p95 across four task volumes and offline decoding |
+| Android release preflight | Windows 2022 | 10–25 minutes | Production-shaped APK metadata and checksum from a disposable certificate |
+| Repository quality gate | Ubuntu 24.04 | Under 1 minute | Expected and actual result for every upstream job |
+
+## Validation policy
+
+- Require **Repository quality gate** from GitHub Actions in the `develop` and `main` rulesets after a successful PR run establishes the context. `host-tests` and `android-acceptance` keep their previous names. Remove individual platform job requirements when switching to the consolidated gate so a scoped skip is evaluated by that gate. Require an up-to-date merge ref or use a merge queue. Require review for `.github/**`, `tool/ci/**` and dependency lock changes. Scheduled and manual workflows become available after the workflow reaches the default branch.
+- Flutter jobs resolve the committed pub lock using an exact SDK. Regenerate the Python CI lock with `uv pip compile --python-version 3.12 --universal --generate-hashes --no-header --output-file backend/requirements-ci.txt backend/requirements-ci.in`. Windows and Linux use the same generated lock. Python lint enforces parsing and definite undefined-name errors. The Dart formatter prints all drift and rejects unformatted files outside the measured baseline list. Remove a baseline entry when that file is formatted.
+- Magic Todo requires 90% lines and 95% branches over the existing six-file scope. The branch threshold has 2.67 percentage points of headroom from run #38. Application coverage uses the emitted `lib/` records and has its own totals. LCOV cannot account for files absent from instrumentation. The ordinary Flutter suite has one opt-in native speech test, which runs with the speech fixture in the performance job.
+- The Mongo test uses a unique database name on a loopback-only service and drops it after execution. Hive tests use temporary directories. For version rollback to a build with an older adapter, use the verified isolated snapshot restore in [storage upgrade and rollback](STORAGE_UPGRADE_AND_ROLLBACK.md).
+- Android installs only `com.example.momentum.dev` on the job emulator after verifying package, launcher, debuggable flag, release version, checksums and required native libraries across three ABIs. The emulator can exercise recorder start, cancel, navigation and reopen. Operator speech scenarios in `voice_assistant_device_test.dart` still require a physical audio test session.
+- The Windows runtime test downloads the publisher's Apache-2.0 Qwen 0.5B fixture at an immutable revision and verifies the same SHA-256 the app already accepts. It compiles the existing b8146 C++ bridge. Generations use an imported model in temporary application storage.
+- Performance records 25 samples per storage metric at 100, 1,000, 5,000 and 10,000 tasks, plus 12 native speech decodes. Compare reports with `python tool/ci/report_performance.py current.log --baseline previous.json` on matching runner, SDK and workload. Both median and p95 must exceed the baseline by 50% and 500 μs for the comparison to fail. The workflow gates sample completeness and correctness. Retain several hosted reports before choosing a timing baseline. Dedicated instrumentation is still needed for peak memory, live synchronization and native model token throughput on hosted runners.
+- Manual signing preflight creates a reference APK and disposable keystore in the runner, exercises `pro.ps1`, verifies the candidate and retains only public metadata. Production signing continues through `pro.ps1` with the real installed reference APK and key in a protected release environment. The workflow publishes no APK and has no production credentials. The protected signing process should verify production certificate compatibility and version monotonicity using the actual distribution reference.
+
+## Local commands
+
+Run `flutter pub get --enforce-lockfile`, `flutter analyze --no-pub`, `flutter test --no-pub --coverage --branch-coverage --machine` and `python tool/check_magic_todo_coverage.py coverage/lcov.info`. Use a clean checkout for the whole-tree analyzer and generator. Run `powershell -File tool/ci/test_powershell.ps1` for script syntax, cleanup and launch guards. Run the backend suite with `python -m pytest -q backend/test_sync.py tools/data_recovery/test_recover.py tool/ci/test_coverage.py` after installing the locked requirements. Setting `MOMENTUM_TEST_MONGO=1` enables the live Mongo scenario against its temporary loopback service. Set `MOMENTUM_TEST_MONGO_PORT` for a dedicated local service port.

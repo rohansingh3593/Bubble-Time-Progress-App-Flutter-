@@ -14,8 +14,9 @@ import 'magic_local_model_types.dart';
 import 'local_recovery.dart';
 
 class MagicLocalModel {
-  MagicLocalModel._()
-      : _modelOverride = null,
+  MagicLocalModel._({File? storage})
+      : _modelOverride = storage,
+        _hasTestWorker = false,
         _worker = _runWorker,
         _cancelWorker = _cancelNative,
         _deadline = const Duration(minutes: 2);
@@ -27,12 +28,18 @@ class MagicLocalModel {
     required void Function(int) cancel,
     Duration timeout = const Duration(minutes: 2),
   })  : _modelOverride = model,
+        _hasTestWorker = true,
         _worker = worker,
         _cancelWorker = cancel,
         _deadline = timeout;
 
+  @visibleForTesting
+  MagicLocalModel.withNativeTestStorage(File storage)
+      : this._(storage: storage);
+
   static final instance = MagicLocalModel._();
   final File? _modelOverride;
+  final bool _hasTestWorker;
   final Future<String> Function((String, String, String, int)) _worker;
   final void Function(int) _cancelWorker;
   final Duration _deadline;
@@ -81,7 +88,7 @@ class MagicLocalModel {
   }
 
   bool get runtimeAvailable {
-    if (_modelOverride != null) return true;
+    if (_hasTestWorker) return true;
     try {
       final library = _library();
       library.lookup<NativeFunction<Void Function(Int64)>>(
@@ -93,7 +100,7 @@ class MagicLocalModel {
     }
   }
 
-  Future<bool> importModel() async {
+  Future<bool> importModel({XFile? selectedFile}) async {
     if (!runtimeAvailable) throw noRuntime;
     if (_importing || _running) {
       throw const MagicModelException('Wait for the current model operation.');
@@ -101,9 +108,10 @@ class MagicLocalModel {
     _importing = true;
     File? partial;
     try {
-      final selected = await openFile(acceptedTypeGroups: const [
-        XTypeGroup(label: 'Qwen GGUF model', extensions: ['gguf']),
-      ]);
+      final selected = selectedFile ??
+          await openFile(acceptedTypeGroups: const [
+            XTypeGroup(label: 'Qwen GGUF model', extensions: ['gguf']),
+          ]);
       if (selected == null) return false;
       final bytes = await selected.length();
       if (bytes < 400000000 || bytes > 1200000000) {
@@ -193,7 +201,7 @@ class MagicLocalModel {
             testModelPath == null ? await _model() : File(testModelPath);
         if (!await model.exists()) throw noModel;
         // Only the injected test worker can run with an unverified fixture.
-        if (testModelPath == null || _modelOverride == null) {
+        if (testModelPath == null || !_hasTestWorker) {
           final stat = await model.stat();
           final stamp = (model.path, stat.size, stat.modified);
           if (stamp != _verifiedModel) {

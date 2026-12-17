@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:momentum/services/magic_local_model.dart';
@@ -10,10 +11,20 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   const modelPath = String.fromEnvironment('MOMENTUM_MAGIC_TEST_MODEL');
+  late Directory storage;
+  late MagicLocalModel model;
+  setUpAll(() async {
+    expect(modelPath, isNotEmpty, reason: 'Supply MOMENTUM_MAGIC_TEST_MODEL');
+    storage = await Directory.systemTemp.createTemp('magic_native_');
+    addTearDown(() => storage.delete(recursive: true));
+    model = MagicLocalModel.withNativeTestStorage(
+        File('${storage.path}${Platform.pathSeparator}magic-todo.gguf'));
+    expect(model.runtimeAvailable, isTrue);
+    expect(await model.importModel(selectedFile: XFile(modelPath)), isTrue);
+  });
+
   testWidgets('native bridge rejects an unverified model fixture',
       (tester) async {
-    final model = MagicLocalModel.instance;
-    expect(model.runtimeAvailable, isTrue);
     final directory = await Directory.systemTemp.createTemp('magic_model_');
     addTearDown(() => directory.delete(recursive: true));
     final file = await File('${directory.path}/unverified.gguf')
@@ -25,7 +36,9 @@ void main() {
       throwsA(isA<MagicModelException>().having((error) => error.message,
           'message', contains('incomplete or corrupt'))),
     );
-  }, skip: modelPath.isEmpty);
+    await expectLater(model.importModel(selectedFile: XFile(file.path)),
+        throwsA(isA<MagicModelException>()));
+  });
 
   const cases = [
     (MagicTool.breakdown, 'Prepare a five-minute talk on container gardening'),
@@ -37,8 +50,6 @@ void main() {
   for (final (tool, input) in cases) {
     testWidgets('local GGUF through Flutter bridge: ${tool.label}',
         (tester) async {
-      final model = MagicLocalModel.instance;
-      expect(model.runtimeAvailable, isTrue);
       final request = (
         title: input,
         notes: '',
@@ -53,8 +64,7 @@ void main() {
             tool == MagicTool.decide ? 'Two time zones, ten minutes' : '',
       );
       final generation = model.start(magicModelPrompt(request, settings),
-          grammar: magicModelGrammar(request, settings),
-          testModelPath: modelPath);
+          grammar: magicModelGrammar(request, settings));
       final result =
           readMagicModelResult(await generation.result, request, settings);
       switch (tool) {
@@ -82,6 +92,6 @@ void main() {
         case MagicTool.estimate:
           fail('Estimate uses the planning range editor.');
       }
-    }, skip: modelPath.isEmpty);
+    });
   }
 }

@@ -1,3 +1,5 @@
+import 'package:file_selector/file_selector.dart';
+
 import 'magic_local_model_types.dart';
 
 class MagicLocalModel {
@@ -10,7 +12,7 @@ class MagicLocalModel {
 
   bool get runtimeAvailable => false;
 
-  Future<bool> importModel() async => throw noRuntime;
+  Future<bool> importModel({XFile? selectedFile}) async => throw noRuntime;
 
   LocalMagicGeneration start(String prompt,
           {required String grammar, String? testModelPath}) =>
