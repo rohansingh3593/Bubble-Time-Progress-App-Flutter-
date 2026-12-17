@@ -92,3 +92,6 @@ finally {
         Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+# Expected failures from the mock Flutter command leave LASTEXITCODE nonzero.
+exit 0

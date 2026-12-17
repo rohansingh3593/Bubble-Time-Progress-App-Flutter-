@@ -296,11 +296,19 @@ Sparse legacy records preserve fields omitted from the response. An explicit emp
 
 ### Build an Android update
 
-For an installed production package, use the same signing identity and a higher build number.
-Configure `MOMENTUM_KEYSTORE_PATH`, `MOMENTUM_KEYSTORE_PASSWORD`, `MOMENTUM_KEY_ALIAS`, and
-`MOMENTUM_KEY_PASSWORD` in your local environment. Set `MOMENTUM_KEYSTORE_TYPE=JKS` for a JKS keystore.
-Run `flutter build apk --release --flavor safe` and verify the package ID, version code,
-and signing certificate against the installed APK before distribution.
+Prepare the verified speech assets with `python tool/prepare_voice_model.py`.
+Use the APK already distributed to users as the package, version, and signing reference.
+Run `./pro.ps1 -InstalledApk 'previous.apk' -KeystorePath 'existing-keystore' -KeyAlias 'alias' -BuildNumber 3`,
+replacing `3` with a build number higher than the reference APK's version code.
+Use `-KeystoreType JKS` for JKS. The script validates the configured signing key, runs analysis and tests,
+builds the safe release APK, and verifies its package, version and signing certificate before writing the
+APK and SHA-256 checksum to the release directory.
+
+For a direct build, configure `MOMENTUM_KEYSTORE_PATH`, `MOMENTUM_KEYSTORE_PASSWORD`,
+`MOMENTUM_KEY_ALIAS`, and `MOMENTUM_KEY_PASSWORD` in the local environment. Set
+`MOMENTUM_KEYSTORE_TYPE=JKS` for JKS. Run `flutter build apk --release --flavor safe --build-number YOUR_NEXT_BUILD_NUMBER`
+with the selected numeric build number. Compare `aapt dump badging` and `apksigner verify --print-certs`
+for the new APK and the distributed APK before handing over the artifact.
 
 See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
 database snapshots, schema compatibility, and legacy cloud identity conflicts.
@@ -310,8 +318,21 @@ database snapshots, schema compatibility, and legacy cloud identity conflicts.
 ## 📱 Build APK
 
 ```bash
+python tool/prepare_voice_model.py
+flutter pub get
 flutter build apk --debug --flavor safe
 ```
+
+The safe debug package is `com.example.momentum.dev`. Release and profile builds use `com.example.momentum`.
+Verify the APK's package before device QA and use a disposable emulator for profile benchmarks.
+Magic Todo uses the built-in offline breakdown without the optional language runtime. Rewrite, Tone,
+Explain, and Decide require a build with the native bridge and a supported GGUF model imported on the device.
+For Android, build [the bridge](native/magic_todo/CMakeLists.txt) with the Android NDK for each distributed ABI
+and set `MOMENTUM_MAGIC_ANDROID_LIBS` to the directory containing the ABI subdirectories and their
+`libmomentum_magic_llm.so` files. On Windows, set `MOMENTUM_LLAMA_SOURCE` to the reviewed llama.cpp source
+directory before configuring the build. Android QA tested with llama.cpp `b8146`. For distribution, use a
+source revision with current security fixes and verify the packaged bridge, model import, and generation on
+each target ABI. [llama.cpp security advisories](https://github.com/ggml-org/llama.cpp/security/advisories)
 
 ---
 

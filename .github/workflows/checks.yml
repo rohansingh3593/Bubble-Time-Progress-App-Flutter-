@@ -47,6 +47,11 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare verified offline speech assets
+        run: python tool/prepare_voice_model.py
       - run: flutter pub get
       - name: Enable KVM for the Android emulator
         run: |

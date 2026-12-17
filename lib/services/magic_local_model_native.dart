@@ -72,7 +72,7 @@ class MagicLocalModel {
   int _nextId = 0;
   bool _running = false;
   bool _importing = false;
-  (int, DateTime)? _verifiedModel;
+  (String, int, DateTime)? _verifiedModel;
 
   Future<File> _model() async {
     if (_modelOverride case final model?) return model;
@@ -183,14 +183,19 @@ class MagicLocalModel {
       }
     }
 
+    var deadline = Timer(const Duration(minutes: 5), () {
+      interrupt(const MagicModelException(
+          'Checking the local model timed out. Re-import the model and try again.'));
+    });
     Future<String> run() async {
       try {
         final model =
             testModelPath == null ? await _model() : File(testModelPath);
         if (!await model.exists()) throw noModel;
-        if (testModelPath == null) {
+        // Only the injected test worker can run with an unverified fixture.
+        if (testModelPath == null || _modelOverride == null) {
           final stat = await model.stat();
-          final stamp = (stat.size, stat.modified);
+          final stamp = (model.path, stat.size, stat.modified);
           if (stamp != _verifiedModel) {
             if (stat.size < 400000000 || stat.size > 1200000000) {
               throw _corruptModel;
@@ -206,6 +211,11 @@ class MagicLocalModel {
           }
         }
         if (cancelled) throw _cancelled;
+        deadline.cancel();
+        deadline = Timer(_deadline, () {
+          interrupt(const MagicModelException(
+              'Local generation timed out. Try shorter input.'));
+        });
         return await _worker((model.path, prompt, grammar, id));
       } on MagicModelException {
         rethrow;
@@ -217,12 +227,8 @@ class MagicLocalModel {
       }
     }
 
-    final timer = Timer(_deadline, () {
-      interrupt(const MagicModelException(
-          'Local generation timed out. Try shorter input.'));
-    });
-    final result =
-        Future.any([run(), interruption.future]).whenComplete(timer.cancel);
+    final result = Future.any([run(), interruption.future])
+        .whenComplete(() => deadline.cancel());
     return LocalMagicGeneration(result, () => interrupt(_cancelled));
   }
 }

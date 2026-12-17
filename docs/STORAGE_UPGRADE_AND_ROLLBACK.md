@@ -1,6 +1,6 @@
 # Momentum storage upgrade and rollback
 
-Momentum uses the existing Hive `tasksBox`. Schema 5 adds a recurring-series ID at field 19 and keeps the existing type IDs and fields. Old routines retain their existing grouping because their records lack an explicit series ID. Field 17 stores steps as Hive lists and maps, and the reader also accepts the objects written by schema 3.
+Momentum uses the existing Hive `tasksBox`. Schema 5 adds a recurring-series ID at field 19 and a local Magic Todo estimate at field 20 while retaining the existing type IDs and fields. Records without a series ID are grouped by normalized title, category, and recurrence. Field 17 stores steps as Hive lists and maps, including optional parent IDs. The reader also accepts the step objects written by schema 3.
 
 ## Upgrade
 
@@ -12,7 +12,7 @@ Native backups sit next to the box, for example `tasksbox.hive.before-schema-1.b
 
 ## Rollback and recovery
 
-- Use a schema 5-compatible rollback build to preserve changes made after the upgrade, including distinct same-name routine series. Android still requires a compatible version code and signing identity. To use a schema 4 build, restore the schema 4 snapshot into isolated storage.
+- Use a schema 5-compatible rollback build to preserve changes made after the upgrade, including nested steps, estimates, focus and draft data, and distinct same-name routine series. Android still requires a compatible version code and signing identity. To use a schema 4 build, restore the schema 4 snapshot into isolated storage. Keep the upgraded database as a separate copy for changes made after the snapshot.
 - To recover a native snapshot, keep the current database intact. Copy the backup as `tasksbox.hive` into a **new, empty** Hive data directory and verify the copy byte-for-byte against the backup. Open that directory with an app build that supports the snapshot's original schema and check representative tasks, notes, and settings. A schema 3 snapshot still needs a build with the schema 3 step adapter. The snapshot contains data as of the migration, so keep the current app data for changes made later.
 - Use a separate browser profile or origin for a browser restore. Copy the entries of the verified backup box into the isolated target box using a compatible Momentum build, omitting the `__momentum_backup_verified__` marker. Keep the original profile and both source boxes intact.
 - A production restore into the installed app's private sandbox requires a platform-supported restore or distribution procedure. The rehearsal uses isolated data and a separate target directory.

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:momentum/services/magic_local_model.dart';
@@ -8,6 +10,23 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   const modelPath = String.fromEnvironment('MOMENTUM_MAGIC_TEST_MODEL');
+  testWidgets('native bridge rejects an unverified model fixture',
+      (tester) async {
+    final model = MagicLocalModel.instance;
+    expect(model.runtimeAvailable, isTrue);
+    final directory = await Directory.systemTemp.createTemp('magic_model_');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = await File('${directory.path}/unverified.gguf')
+        .writeAsString('Unverified integration fixture');
+    final generation = model.start('Test',
+        grammar: 'root ::= "test"', testModelPath: file.path);
+    await expectLater(
+      generation.result,
+      throwsA(isA<MagicModelException>().having((error) => error.message,
+          'message', contains('incomplete or corrupt'))),
+    );
+  }, skip: modelPath.isEmpty);
+
   const cases = [
     (MagicTool.breakdown, 'Prepare a five-minute talk on container gardening'),
     (MagicTool.rewrite, 'Send me the USD 42 by Friday, okay?'),
