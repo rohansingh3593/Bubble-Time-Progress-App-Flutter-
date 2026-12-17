@@ -1,0 +1,15 @@
+{
+  "fixture_id": "58b11d7b912a3d13b69f8a618903f2265e3b1cb6",
+  "android": {
+    "avd_name": "Momentum_Local_QA_58b11d7",
+    "image": "system-images;android-37.0;google_apis_playstore;x86_64",
+    "port": 5580,
+    "flavor": "safe",
+    "package": "com.example.momentum.dev",
+    "activity": "com.example.momentum.MainActivity",
+    "sdk": ""
+  },
+  "windows": {
+    "runner": "momentum.exe"
+  }
+}

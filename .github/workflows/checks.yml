@@ -1,0 +1,494 @@
+name: Repository checks
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [develop, main]
+  schedule:
+    - cron: '27 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      release_preflight:
+        description: Validate a production-shaped APK with disposable signing credentials
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+  PYTHON_VERSION: '3.12'
+  LLAMA_REVISION: 7b923e60af99239b876f33c192b736623ab573cf # v1.2.0
+  GGUF_SHA256: 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
+
+jobs:
+  scope:
+    name: Determine validation scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.scope.outputs.android }}
+      desktop_web: ${{ steps.scope.outputs.desktop_web }}
+      native: ${{ steps.scope.outputs.native }}
+      microphone: ${{ steps.scope.outputs.microphone }}
+      performance: ${{ steps.scope.outputs.performance }}
+      release: ${{ steps.scope.outputs.release }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          RELEASE_PREFLIGHT: ${{ inputs.release_preflight }}
+        run: python3 tool/ci/check_scope.py
+
+  workflow:
+    name: Workflow validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - run: bash tool/ci/install_linux_tool.sh actionlint
+      - run: '"$RUNNER_TEMP/actionlint" -color'
+      - uses: gradle/actions/wrapper-validation@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+      - run: bash -n tool/ci/android_acceptance.sh && bash -n tool/ci/install_linux_tool.sh
+      - run: python3 tool/ci/check_workflow_paths.py
+
+  code-quality:
+    name: Flutter analysis and generated code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - run: flutter analyze --no-pub
+      - run: python3 tool/ci/check_dart_format.py
+      - name: Regenerate and check tracked Hive adapters
+        run: |
+          dart run build_runner build --delete-conflicting-outputs
+          git diff --exit-code
+          test -z "$(git ls-files --others --exclude-standard -- 'lib/**/*.g.dart')"
+
+  host-tests:
+    name: host-tests
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Flutter unit, widget, and storage regression tests
+        shell: bash
+        run: |
+          mkdir -p ci-results
+          flutter test --no-pub --coverage --branch-coverage --machine | tee ci-results/flutter.jsonl
+      - name: Validate and summarize coverage
+        shell: bash
+        run: |
+          python tool/check_magic_todo_coverage.py coverage/lcov.info --json ci-results/coverage.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: flutter-test-results
+          path: |
+            ci-results/flutter.jsonl
+            ci-results/coverage.json
+            coverage/lcov.info
+          retention-days: 14
+
+  backend:
+    name: Backend and recovery tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      mongo:
+        image: mongo:8.0.18@sha256:ea2d3389d685f1cbd41cbad8c9d0fb1a7448ede26263cde4e5e61aa9050d7783
+        ports:
+          - 127.0.0.1:27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      MONGO_URL: mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000
+      MONGO_DATABASE: momentum_ci_unit
+      MOMENTUM_TEST_MONGO: '1'
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements-ci.txt
+      - run: python -m pip install --require-hashes -r backend/requirements-ci.txt
+      - run: |
+          python -m pytest -q backend/test_sync.py tools/data_recovery/test_recover.py \
+            tool/ci/test_coverage.py --junitxml=ci-results/backend.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: backend-test-results
+          path: ci-results/backend.xml
+          retention-days: 14
+
+  powershell:
+    name: PowerShell and launch guards
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: .\tool\ci\test_powershell.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: powershell-results
+          path: ci-results/powershell.log
+          retention-days: 14
+
+  security:
+    name: Security and Python lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: '0.13.17'
+          enable-cache: false
+      - name: Inspect Python sources for correctness
+        run: uvx --python "$PYTHON_VERSION" ruff@0.17.7 check --select E9,F63,F7,F82 backend tool tools/data_recovery
+      - name: Audit Python lockfile
+        if: '!cancelled()'
+        run: |
+          mkdir -p ci-results
+          uvx --python "$PYTHON_VERSION" pip-audit@2.10.1 --require-hashes \
+            -r backend/requirements-ci.txt --progress-spinner off \
+            --format json --output ci-results/python-audit.json
+      - name: Audit Dart and web tooling lockfiles
+        if: '!cancelled()'
+        run: |
+          mkdir -p ci-results
+          bash tool/ci/install_linux_tool.sh osv-scanner
+          "$RUNNER_TEMP/osv-scanner" scan source -L pubspec.lock -L tool/ci/web/package-lock.json --format json \
+            > ci-results/dart-and-web-audit.json
+      - name: Audit the pinned llama.cpp revision
+        if: '!cancelled()'
+        run: |
+          mkdir -p ci-results
+          query=$(jq -cn --arg commit "$LLAMA_REVISION" '{commit: $commit}')
+          curl --fail --silent --show-error --max-time 30 --json "$query" https://api.osv.dev/v1/query \
+            | jq --arg commit "$LLAMA_REVISION" '{component: "llama.cpp", commit: $commit, advisories: [.vulns[]?.id]}' \
+            | tee ci-results/native-audit.json
+          jq -e '.advisories == []' ci-results/native-audit.json
+      - name: Inspect Python sources for security findings
+        if: '!cancelled()'
+        run: |
+          mkdir -p ci-results
+          uvx --python "$PYTHON_VERSION" bandit@1.9.4 -r backend tool tools/data_recovery \
+            -ll -f custom --msg-template '{relpath}:{line}: {test_id} {severity} {confidence}' \
+            | tee ci-results/bandit.txt
+      - name: Scan reachable history for secrets
+        if: '!cancelled()'
+        run: |
+          mkdir -p ci-results
+          bash tool/ci/install_linux_tool.sh gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --report-format json \
+            --report-path ci-results/gitleaks.json 2>&1 | tee ci-results/gitleaks.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: security-results
+          path: ci-results/
+          retention-days: 14
+
+  android-acceptance:
+    name: android-acceptance
+    needs: scope
+    if: needs.scope.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .dart_tool/voice_model/whisper-base.tar.bz2
+          key: voice-model-${{ hashFiles('assets/offline_voice/manifest.json') }}
+      - run: python3 tool/prepare_voice_model.py
+      - name: Compile and inspect the safe APK
+        run: |
+          mkdir -p ci-results/android
+          flutter build apk --no-pub --debug --flavor safe \
+            --target-platform android-arm,android-arm64,android-x64 | tee ci-results/android/build.log
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          "$(dirname "$aapt")/apksigner" verify build/app/outputs/flutter-apk/app-safe-debug.apk
+          python3 tool/ci/verify_apk.py build/app/outputs/flutter-apk/app-safe-debug.apk "$aapt" \
+            | tee ci-results/android/apk.json
+      - name: Enable KVM for the Android emulator
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Provide a silent virtual microphone for lifecycle tests
+        if: needs.scope.outputs.microphone == 'true'
+        run: |
+          if ! command -v pulseaudio || ! command -v pactl; then
+            sudo apt-get -qq update
+            sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          fi
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=momentum_test
+          pactl set-default-source momentum_test.monitor
+      - uses: ReactiveCircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+        env:
+          RUN_MIC_LIFECYCLE: ${{ needs.scope.outputs.microphone }}
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          script: bash tool/ci/android_acceptance.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: android-results
+          path: ci-results/android/
+          retention-days: 7
+
+  web:
+    name: Web release and Chrome startup
+    needs: scope
+    if: needs.scope.outputs.desktop_web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - run: flutter build web --no-pub --release --no-web-resources-cdn
+      - run: npm ci --prefix tool/ci/web --ignore-scripts --no-audit --no-fund
+      - run: |
+          mkdir -p ci-results/web
+          node tool/ci/web/smoke.mjs 2>&1 | tee ci-results/web/startup.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: web-startup-results
+          path: ci-results/web/
+          retention-days: 7
+
+  windows:
+    name: Windows release build and startup
+    needs: scope
+    if: needs.scope.outputs.desktop_web == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - run: flutter build windows --no-pub --release
+      - shell: powershell
+        run: .\tool\ci\windows_smoke.ps1
+
+  native:
+    name: Windows native Magic Todo runtime
+    needs: scope
+    if: needs.scope.outputs.native == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ env.LLAMA_REVISION }}
+          path: .dart_tool/ci-llama
+          sparse-checkout: |
+            /*
+            !/ui/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/qwen2.5-1.5b-instruct-q4_k_m.gguf
+          key: gguf-${{ env.GGUF_SHA256 }}
+      - name: Run the GGUF through the real Flutter bridge
+        shell: bash
+        run: |
+          mkdir -p ci-results
+          gguf="$RUNNER_TEMP/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+          if [[ ! -f $gguf ]]; then
+            curl --fail --silent --show-error --location --max-time 480 \
+              https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+              -o "$gguf"
+          fi
+          echo "$GGUF_SHA256  $gguf" | sha256sum -c -
+          source_dir=$(cygpath -m "$PWD/.dart_tool/ci-llama")
+          build_dir=$(cygpath -m "$RUNNER_TEMP/momentum-native")
+          cmake -S native/magic_todo -B "$build_dir" -G 'Visual Studio 17 2022' -A x64 \
+            "-DMOMENTUM_LLAMA_SOURCE=$source_dir" -DMOMENTUM_MAGIC_X86_AVX2=ON | tee ci-results/native-configure.log
+          cmake --build "$build_dir" --config Release --parallel 4 --target momentum_magic_llm \
+            | tee ci-results/native-compile.log
+          flutter test --no-pub -d windows --machine \
+            --dart-define="MOMENTUM_MAGIC_LIBRARY=$build_dir/Release/momentum_magic_llm.dll" \
+            --dart-define="MOMENTUM_MAGIC_TEST_MODEL=$(cygpath -m "$gguf")" \
+            integration_test/magic_todo_native_test.dart | tee ci-results/native.jsonl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: native-runtime-results
+          path: ci-results/
+          retention-days: 14
+
+  performance:
+    name: Windows synthetic performance and native speech
+    needs: scope
+    if: needs.scope.outputs.performance == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .dart_tool/voice_model/whisper-base.tar.bz2
+          key: voice-model-${{ hashFiles('assets/offline_voice/manifest.json') }}
+      - run: python tool/prepare_voice_model.py
+      - shell: bash
+        run: |
+          mkdir -p ci-results
+          flutter test --no-pub --reporter expanded --dart-define=MAGIC_PERF_VOICE=true \
+            --dart-define=RUN_NATIVE_VOICE_TEST=true \
+            tool/performance/windows_host_test.dart test/offline_voice_native_test.dart \
+            | tee ci-results/performance.log
+          python tool/ci/report_performance.py ci-results/performance.log > ci-results/performance.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: performance-results
+          path: ci-results/
+          retention-days: 30
+
+  release-preflight:
+    name: Android release preflight with temporary signing
+    needs: scope
+    if: needs.scope.outputs.release == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python tool/prepare_voice_model.py
+      - shell: powershell
+        run: .\tool\ci\release_preflight.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success()
+        with:
+          name: release-preflight-metadata
+          path: ci-results/release.json
+          retention-days: 14
+
+  quality-gate:
+    name: Repository quality gate
+    if: always()
+    needs: [scope, workflow, code-quality, host-tests, backend, powershell, security, android-acceptance, web, windows, native, performance, release-preflight]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the expected result for every upstream job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          jobs = json.loads(os.environ['NEEDS'])
+          scope = jobs['scope']['outputs']
+          conditions = {'android-acceptance': 'android', 'web': 'desktop_web',
+                        'windows': 'desktop_web', 'native': 'native',
+                        'performance': 'performance', 'release-preflight': 'release'}
+          failures = []
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              print('| Job | Expected | Actual |\n|---|---|---|', file=summary)
+              for name, job in jobs.items():
+                  flag = scope.get(conditions.get(name))
+                  expected = 'skipped' if flag == 'false' else 'success'
+                  actual = job['result']
+                  print(f'| {name} | {expected} | {actual} |', file=summary)
+                  if actual != expected:
+                      failures.append(f'{name} expected {expected}, got {actual}')
+                  if name in conditions and flag not in ('true', 'false'):
+                      failures.append(f'{name} received no valid scope decision')
+          for failure in failures:
+              print(f'::error::{failure}')
+          raise SystemExit(bool(failures))
+          PY

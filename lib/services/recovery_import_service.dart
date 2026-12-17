@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:hive/hive.dart';
 import '../models/task_model.dart';
 import '../models/journal_entry.dart';
+import 'hive_service.dart';
 
 /// Only reviewed tasks and journals are materialized in this first version.
 /// Other sections are archived until their model mappings are verified.
@@ -115,6 +116,7 @@ class RecoveryImportService {
         status: requiredText(row, 'status'),
         done: boolField(row, 'done'),
         repeatTask: boolField(row, 'repeatTask'),
+        preserveLegacySeries: true,
         repeatFrequency: row['repeatFrequency'] == null
             ? null
             : textField(row, 'repeatFrequency'),
@@ -163,6 +165,12 @@ class RecoveryImportService {
       throw const FormatException('No reviewed records');
     }
     writes[archiveKey] = [jsonEncode(records)];
+    for (final section in [records['tasks']!, records['journals']!]) {
+      for (final row in section) {
+        writes[HiveService.dirtyProductivityKey(requiredText(row, 'date'))] =
+            const [];
+      }
+    }
     return writes;
   }
 

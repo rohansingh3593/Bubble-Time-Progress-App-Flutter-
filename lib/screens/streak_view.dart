@@ -1519,7 +1519,7 @@ class _ProjectProgressItem {
   }
 
   static List<_ProjectPhaseItem> _phasesForTask(Task task) {
-    final steps = taskSteps(task);
+    final steps = taskLeafSteps(taskSteps(task));
     return [
       for (var i = 0; i < steps.length; i++)
         _ProjectPhaseItem(
@@ -2507,8 +2507,8 @@ class _HabitTracker {
       final date = _dateOnly(entry.key);
       for (final task in entry.value) {
         if (!_isHabitTask(task)) continue;
-        final key = task.task.trim().toLowerCase();
-        if (key.isEmpty) continue;
+        if (task.task.trim().isEmpty) continue;
+        final key = task.recurringSeriesKey;
         grouped
             .putIfAbsent(key, () => <MapEntry<DateTime, Task>>[])
             .add(MapEntry(date, task));
@@ -2843,7 +2843,7 @@ _HabitTracker _habitForTask(
   final habits =
       _HabitTracker.buildHabits(hiveService.getAllTasksByDate(), today);
   for (final habit in habits) {
-    if (habit.title.trim().toLowerCase() == task.task.trim().toLowerCase()) {
+    if (habit.template.recurringSeriesKey == task.recurringSeriesKey) {
       return habit;
     }
   }
@@ -2928,8 +2928,8 @@ class _TaskPerformanceDetailView extends StatelessWidget {
     final habits =
         _HabitTracker.buildHabits(hiveService.getAllTasksByDate(), today);
     for (final habit in habits) {
-      if (habit.title.trim().toLowerCase() ==
-          initialHabit.title.trim().toLowerCase()) {
+      if (habit.template.recurringSeriesKey ==
+          initialHabit.template.recurringSeriesKey) {
         return habit;
       }
     }

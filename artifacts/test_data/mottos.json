@@ -1,0 +1,56 @@
+[
+  {
+    "id": "qa-motto-00",
+    "title": "Finish the loop",
+    "quote": "Write down the result before starting the next thing.",
+    "createdAt": "2026-12-15",
+    "favorite": true,
+    "pinned": true,
+    "todaysMotto": true
+  },
+  {
+    "id": "qa-motto-01",
+    "title": "Make progress visible",
+    "quote": "Make the smallest useful change and verify it.",
+    "createdAt": "2026-12-14",
+    "favorite": false,
+    "pinned": false,
+    "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-02",
+    "title": "Protect focus",
+    "quote": "Leave time for the work you planned.",
+    "createdAt": "2026-12-13",
+    "favorite": true,
+    "pinned": false,
+    "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-03",
+    "title": "Recover deliberately",
+    "quote": "A real break is part of a sustainable day.",
+    "createdAt": "2026-12-12",
+    "favorite": false,
+    "pinned": false,
+    "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-04",
+    "title": "Keep learning",
+    "quote": "Capture one question worth investigating tomorrow.",
+    "createdAt": "2026-12-11",
+    "favorite": true,
+    "pinned": false,
+    "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-05",
+    "title": "Start simply",
+    "quote": "Choose an action you can start in two minutes.",
+    "createdAt": "2026-12-10",
+    "favorite": false,
+    "pinned": false,
+    "todaysMotto": false
+  }
+]

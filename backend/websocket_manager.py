@@ -20,7 +20,7 @@ class WebSocketManager:
     async def broadcast(self, user_id: str, message: dict):
         disconnected = []
 
-        for connection in self.active_connections.get(user_id, []):
+        for connection in tuple(self.active_connections.get(user_id, ())):
             try:
                 await connection.send_text(json.dumps(message))
             except Exception:

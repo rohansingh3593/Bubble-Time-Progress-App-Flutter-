@@ -6,9 +6,16 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
+
+import 'local_recovery.dart';
+
+class VoiceCaptureFailure extends StateError {
+  VoiceCaptureFailure(super.message);
+}
 
 abstract class VoiceCapture {
   /// Current microphone loudness, from silence (0) to full scale (1).
@@ -22,6 +29,8 @@ abstract class VoiceCapture {
 /// Microphone PCM and inference stay on this device. No network fallback.
 class OfflineVoiceService implements VoiceCapture {
   final _level = ValueNotifier<double>(0);
+  final _interrupted = ValueNotifier(false);
+  ValueListenable<bool> get interrupted => _interrupted;
   @override
   ValueListenable<double> get level => _level;
 
@@ -32,19 +41,24 @@ class OfflineVoiceService implements VoiceCapture {
   bool _disposed = false;
   bool _recording = false;
   int _generation = 0;
-  Object? _captureError;
+  Future<void>? _opening;
+  Future<void>? _stopping;
+  static Future<String>? _preparingModel;
+  static bool _transcribing = false;
   static const sampleRate = 16000;
   static const maxSeconds = 30;
 
-  Future<String> _prepareModel() async {
-    if (_modelPath != null) return _modelPath!;
+  static Future<String> _prepareModel() => _preparingModel ??=
+      _checkModel().whenComplete(() => _preparingModel = null);
+
+  static Future<String> _checkModel() async {
     Map<String, dynamic> manifest;
     try {
       manifest = jsonDecode(
               await rootBundle.loadString('assets/offline_voice/manifest.json'))
           as Map<String, dynamic>;
     } catch (_) {
-      throw StateError(
+      throw VoiceCaptureFailure(
           'This build does not include the offline speech model. Install a build with the model bundled, or type your command.');
     }
     final support = await getApplicationSupportDirectory();
@@ -58,41 +72,71 @@ class OfflineVoiceService implements VoiceCapture {
       'tokens.txt'
     ]) {
       final file = File('${directory.path}/$name');
-      final size = (files[name] as Map)['bytes'] as int;
-      if (await file.exists() && await file.length() == size) continue;
+      final descriptor = files[name] as Map;
+      final size = descriptor['bytes'] as int;
+      final hash = descriptor['sha256'] as String;
+      if (await file.exists() &&
+          await file.length() == size &&
+          (await sha256.bind(file.openRead()).first).toString() == hash) {
+        continue;
+      }
       final data = await rootBundle.load('assets/offline_voice/$name');
-      if (data.lengthInBytes != size) {
-        throw StateError(
+      final bytes =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      if (bytes.length != size || (await compute(_speechHash, bytes)) != hash) {
+        throw VoiceCaptureFailure(
             'The offline model is incomplete. Reinstall an app build that includes the model, or type your command.');
       }
       final temporary = File('${file.path}.partial');
-      await temporary.writeAsBytes(
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-          flush: true);
-      await temporary.rename(file.path);
+      try {
+        await temporary.writeAsBytes(bytes, flush: true);
+        await temporary.rename(file.path);
+      } finally {
+        try {
+          if (await temporary.exists()) await temporary.delete();
+        } catch (_) {
+          // The next preparation can overwrite this staging file.
+        }
+      }
     }
-    return _modelPath = directory.path;
+    return directory.path;
   }
 
   @override
-  Future<void> start() async {
+  Future<void> start() {
+    if (_opening != null || _stopping != null || _transcribing) {
+      throw VoiceCaptureFailure(
+          'Voice input is still finishing. Wait a moment or type your input.');
+    }
+    return _opening = _start().whenComplete(() => _opening = null);
+  }
+
+  Future<void> _start() async {
     final generation = ++_generation;
-    if (_disposed) throw StateError('Voice input has been closed.');
+    if (_disposed) throw VoiceCaptureFailure('Voice input has been closed.');
     if (!Platform.isAndroid && !Platform.isWindows) {
-      throw UnsupportedError(
+      throw VoiceCaptureFailure(
           'Offline voice input is available on Android and Windows.');
     }
     if (_recording) return;
     if (!await _recorder.hasPermission()) {
-      throw StateError(
+      throw VoiceCaptureFailure(
           'Microphone permission is needed. Enable it in device settings, or type your command.');
     }
     if (_disposed || generation != _generation) return;
-    await _prepareModel();
+    try {
+      _modelPath ??= await _prepareModel();
+    } on VoiceCaptureFailure {
+      rethrow;
+    } catch (error) {
+      throw VoiceCaptureFailure(isStorageFull(error)
+          ? storageFullMessage
+          : 'The offline speech model could not be prepared. Reinstall a build with the speech model, or type your input.');
+    }
     if (_disposed || generation != _generation) return;
     _audio.clear();
     _level.value = 0;
-    _captureError = null;
+    _interrupted.value = false;
     final stream = await _recorder.startStream(const RecordConfig(
       encoder: AudioEncoder.pcm16bits,
       sampleRate: sampleRate,
@@ -113,44 +157,76 @@ class OfflineVoiceService implements VoiceCapture {
       }
     }, onError: (Object error) {
       _level.value = 0;
-      _captureError = error;
+      _interrupted.value = true;
     }, onDone: () {
       _level.value = 0;
+      if (_recording) _interrupted.value = true;
     });
   }
 
   @override
   Future<String> stopAndTranscribe({String language = ''}) async {
     if (!_recording) return '';
+    final generation = _generation;
+    await _stopRecording();
+    if (_disposed || generation != _generation) return '';
+    if (_interrupted.value) {
+      _audio.clear();
+      throw VoiceCaptureFailure(
+          'The microphone was interrupted. Please record again.');
+    }
+    final pcm = _audio.takeBytes();
+    if (pcm.isEmpty) return '';
+    if (_transcribing) {
+      throw VoiceCaptureFailure(
+          'Voice input is still finishing. Wait a moment or type your input.');
+    }
+    _transcribing = true;
+    try {
+      return await compute(transcribeOfflinePcm, <String, Object>{
+        'path': _modelPath!,
+        'pcm': pcm,
+        'language': language,
+      })
+          .whenComplete(() => _transcribing = false)
+          .timeout(const Duration(seconds: 45));
+    } on TimeoutException {
+      throw VoiceCaptureFailure(
+          'Transcription timed out. Try a shorter recording or type your input.');
+    } catch (_) {
+      _modelPath = null;
+      throw VoiceCaptureFailure(
+          'The offline speech model could not transcribe. Try again or type your input.');
+    }
+  }
+
+  Future<void> _stopRecording() =>
+      _stopping ??= _stopRecorder().whenComplete(() => _stopping = null);
+
+  Future<void> _stopRecorder() async {
     _recording = false;
     try {
       await _recorder.stop();
+    } catch (_) {
+      try {
+        await _recorder.cancel();
+      } catch (_) {
+        // Disposal will make a final attempt to release the recorder.
+      }
+      throw VoiceCaptureFailure(
+          'The microphone stopped unexpectedly. Record again or type your input.');
     } finally {
       await _subscription?.cancel();
       _subscription = null;
       _level.value = 0;
     }
-    if (_captureError != null) {
-      _audio.clear();
-      throw StateError('The microphone was interrupted. Please record again.');
-    }
-    final pcm = _audio.takeBytes();
-    if (_disposed || pcm.isEmpty) return '';
-    return compute(transcribeOfflinePcm, <String, Object>{
-      'path': _modelPath!,
-      'pcm': pcm,
-      'language': language,
-    });
   }
 
   @override
   Future<void> cancel() async {
     _generation++;
     try {
-      if (_recording) {
-        _recording = false;
-        await _recorder.stop();
-      }
+      if (_recording || _stopping != null) await _stopRecording();
     } finally {
       await _subscription?.cancel();
       _subscription = null;
@@ -161,18 +237,26 @@ class OfflineVoiceService implements VoiceCapture {
 
   @override
   Future<void> dispose() async {
+    if (_disposed) return;
     _disposed = true;
     try {
       await cancel();
     } finally {
       try {
-        await _recorder.dispose();
+        try {
+          await _opening;
+        } finally {
+          await _recorder.dispose();
+        }
       } finally {
         _level.dispose();
+        _interrupted.dispose();
       }
     }
   }
 }
+
+String _speechHash(Uint8List bytes) => sha256.convert(bytes).toString();
 
 /// RMS loudness from the same PCM16 audio used for local transcription.
 /// Map -60..0 dBFS to 0..1 so ordinary speech remains visible.

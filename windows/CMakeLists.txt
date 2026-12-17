@@ -106,3 +106,11 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# Optional CPU-only runtime. Source and model are provisioned locally.
+if(DEFINED ENV{MOMENTUM_LLAMA_SOURCE} AND NOT "$ENV{MOMENTUM_LLAMA_SOURCE}" STREQUAL "")
+  set(MOMENTUM_LLAMA_SOURCE "$ENV{MOMENTUM_LLAMA_SOURCE}")
+  add_subdirectory("../native/magic_todo" "${CMAKE_BINARY_DIR}/magic_todo")
+  install(TARGETS momentum_magic_llm RUNTIME DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()

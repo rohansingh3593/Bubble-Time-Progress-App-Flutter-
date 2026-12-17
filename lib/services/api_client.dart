@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -22,42 +23,27 @@ class ApiClient {
       };
 
   Future<String> fetchOwner() async {
-    final response = await _httpClient.get(
-      Uri.parse('$baseUrl/sync/session'),
-      headers: _headers,
-    );
+    final response =
+        await _sendSyncRequest('GET', Uri.parse('$baseUrl/sync/session'));
     _ensureSuccess(response);
-    final owner = (jsonDecode(response.body) as Map)['user_id'];
+    final owner = _jsonObject(response)['user_id'];
     if (owner is! String || owner.trim().isEmpty) {
       throw const FormatException('The server did not return a sync owner.');
     }
     return owner;
   }
 
-  Future<List<Map<String, dynamic>>> fetchTasks() async {
-    final response = await _httpClient.get(
-      Uri.parse('$baseUrl/tasks'),
-      headers: _headers,
-    );
-    _ensureSuccess(response);
-    final decoded = jsonDecode(response.body) as List<dynamic>;
-    return decoded
-        .cast<Map>()
-        .map((item) => item.cast<String, dynamic>())
-        .toList();
-  }
-
   /// Legacy servers return a plain list. Only an explicitly complete,
   /// owner-verified response can be used to reconcile missing cloud tasks.
   Future<({List<dynamic> records, bool authoritative})> fetchTaskSnapshot(
       String owner) async {
-    final response = await _httpClient.get(
+    final response = await _sendSyncRequest(
+      'GET',
       Uri.parse('$baseUrl/tasks')
           .replace(queryParameters: {'snapshot': 'true'}),
-      headers: _headers,
     );
     _ensureSuccess(response);
-    final decoded = jsonDecode(response.body);
+    final decoded = _decodeJson(response);
     if (decoded is List) return (records: decoded, authoritative: false);
     if (decoded is! Map ||
         decoded['user_id'] != owner ||
@@ -75,40 +61,86 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> createTask(Task task) async {
-    final response = await _httpClient.post(
+    final response = await _sendSyncRequest(
+      'POST',
       Uri.parse('$baseUrl/tasks'),
-      headers: _headers,
-      body: jsonEncode(taskToPayload(task)),
+      body: taskToPayload(task),
     );
     _ensureSuccess(response);
-    return (jsonDecode(response.body) as Map).cast<String, dynamic>();
+    return _taskAcknowledgement(response, task);
   }
 
-  Future<Map<String, dynamic>> updateTask(Task task) async {
-    final taskId = taskCloudId(task);
-    final response = await _httpClient.put(
-      _taskUri(taskId),
-      headers: _headers,
-      body: jsonEncode(taskToPayload(task)
-        ..remove('task_id')
-        ..addAll({
-          'delegated_to': task.delegatedTo,
-          'repeat_frequency': task.repeatFrequency,
-          'hour_slot': task.hourSlot,
-          if (task.estimatedMinutes == 0) 'end_time': null,
-        })),
+  Future<Map<String, dynamic>> updateTask(
+    Task task,
+    Map<String, dynamic> changes, {
+    required String? expectedUpdatedAt,
+  }) async {
+    final response = await _sendSyncRequest(
+      'PUT',
+      _taskUri(taskCloudId(task)).replace(
+          queryParameters: {'expected_updated_at': expectedUpdatedAt ?? ''}),
+      body: {...changes, 'entity_id': task.id},
     );
     _ensureSuccess(response);
-    return (jsonDecode(response.body) as Map).cast<String, dynamic>();
+    return _taskAcknowledgement(response, task);
   }
 
   Future<void> deleteTask(Task task) async {
-    final response = await _httpClient.delete(
+    final response = await _sendSyncRequest(
+      'DELETE',
       _taskUri(taskCloudId(task))
           .replace(queryParameters: {'entity_id': task.id}),
-      headers: _headers,
     );
     _ensureSuccess(response);
+    if (response.statusCode != 204 &&
+        _jsonObject(response)['task_id'] != taskCloudId(task)) {
+      throw const FormatException('Invalid delete acknowledgement.');
+    }
+  }
+
+  Future<http.Response> _sendSyncRequest(
+    String method,
+    Uri uri, {
+    Map<String, dynamic>? body,
+  }) {
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(method, uri, abortTrigger: abort.future)
+      ..headers.addAll(_headers);
+    if (body != null) request.body = jsonEncode(body);
+
+    Future<http.Response> send() async =>
+        http.Response.fromStream(await _httpClient.send(request));
+
+    return send().timeout(const Duration(seconds: 8), onTimeout: () {
+      abort.complete();
+      throw TimeoutException('The sync request timed out.');
+    });
+  }
+
+  Map<String, dynamic> _taskAcknowledgement(http.Response response, Task task) {
+    final result = _jsonObject(response);
+    final saved = result['task'];
+    if (saved is! Map ||
+        saved['task_id'] != taskCloudId(task) ||
+        (saved['entity_id'] != null && saved['entity_id'] != task.id)) {
+      throw const FormatException('Invalid task write acknowledgement.');
+    }
+    return result;
+  }
+
+  static Map<String, dynamic> _jsonObject(http.Response response) {
+    final decoded = _decodeJson(response);
+    if (decoded is Map<String, dynamic>) return decoded;
+    throw const FormatException('The server did not return a JSON object.');
+  }
+
+  static Object? _decodeJson(http.Response response) {
+    // A parse error can embed the entire response in FormatException.source.
+    try {
+      return jsonDecode(response.body);
+    } on FormatException {
+      throw const FormatException('The server returned invalid JSON.');
+    }
   }
 
   Future<Map<String, dynamic>> updateTaskTime({
@@ -182,6 +214,7 @@ class ApiClient {
       'delegated_to': task.delegatedTo,
       'repeat_task': task.repeatTask,
       'repeat_frequency': task.repeatFrequency,
+      'recurring_series_id': task.recurringSeriesId,
       'urgent': task.urgent,
       'important': task.important,
       'estimated_minutes': task.estimatedMinutes,
@@ -194,6 +227,19 @@ class ApiClient {
       if (endTime != null) 'end_time': endTime,
     }..removeWhere((_, value) => value == null);
   }
+
+  static Map<String, dynamic> taskUpdateFields(Task task) =>
+      taskToPayload(task)
+        ..remove('task_id')
+        ..remove('entity_id')
+        ..remove('legacy_cloud_id')
+        ..addAll({
+          'delegated_to': task.delegatedTo,
+          'repeat_frequency': task.repeatFrequency,
+          'recurring_series_id': task.recurringSeriesId,
+          'hour_slot': task.hourSlot,
+          if (task.estimatedMinutes == 0) 'end_time': null,
+        });
 
   static String requiredTaskId(Map<String, dynamic> payload) {
     final id = payload['task_id'];
@@ -242,6 +288,7 @@ class ApiClient {
     return Task(
       id: localId,
       legacyCloudId: taskId == localId ? null : taskId,
+      magicEstimate: existing?.magicEstimate,
       steps: payload.containsKey('steps')
           ? _decodeSteps(field<List>('steps', const []))
           : existing?.steps,
@@ -255,6 +302,8 @@ class ApiClient {
       delegatedTo: field('delegated_to', existing?.delegatedTo),
       repeatTask: field('repeat_task', existing?.repeatTask ?? false),
       repeatFrequency: field('repeat_frequency', existing?.repeatFrequency),
+      recurringSeriesId: field('recurring_series_id', existing?.recurringSeriesId),
+      preserveLegacySeries: true,
       urgent: field('urgent', existing?.urgent ?? false),
       important: field('important', existing?.important ?? false),
       estimatedMinutes: duration,
@@ -364,16 +413,15 @@ class ApiClient {
 
   static void _ensureSuccess(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ApiException(response.statusCode, response.body);
+      throw ApiException(response.statusCode);
     }
   }
 }
 
 class ApiException implements Exception {
-  ApiException(this.statusCode, this.body);
+  ApiException(this.statusCode);
 
   final int statusCode;
-  final String body;
 
   @override
   String toString() => 'ApiException($statusCode)';

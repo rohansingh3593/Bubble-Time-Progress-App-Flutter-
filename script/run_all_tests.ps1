@@ -175,6 +175,8 @@ try {
         Invoke-TestSuite 'android-package-guard' $powerShell $arguments
         $arguments = $launcherArguments + @((Join-Path $projectRoot 'test/script_cleanup_test.ps1'))
         Invoke-TestSuite 'build-cleanup-guard' $powerShell $arguments
+        $arguments = $launcherArguments + @((Join-Path $projectRoot 'test/launch_reliability_test.ps1'))
+        Invoke-TestSuite 'launch-reliability' $powerShell $arguments
     }
 
     $backendPython = if ($isWindowsHost) { '.venv_backend/Scripts/python.exe' }

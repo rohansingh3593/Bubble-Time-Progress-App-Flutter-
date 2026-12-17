@@ -20,6 +20,8 @@ val momentumKeyAlias =
 val momentumKeyPassword =
     providers.environmentVariable("MOMENTUM_KEY_PASSWORD").orNull
 
+val magicAndroidLibraries = providers.environmentVariable("MOMENTUM_MAGIC_ANDROID_LIBS").orNull
+
 android {
     namespace = "com.example.momentum"
     compileSdk = flutter.compileSdkVersion
@@ -34,6 +36,10 @@ android {
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
         }
+    }
+
+    if (!magicAndroidLibraries.isNullOrBlank()) {
+        sourceSets.getByName("main").jniLibs.srcDir(magicAndroidLibraries)
     }
 
     defaultConfig {

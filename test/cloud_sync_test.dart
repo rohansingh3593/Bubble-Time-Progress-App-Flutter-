@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:momentum/models/task_estimate.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/screens/home_views.dart';
@@ -38,6 +39,153 @@ void main() {
     await cloud.close();
     await Hive.close();
     await directory.delete(recursive: true);
+  }
+
+  test('I03 optional sync replays a nested Magic Todo checklist once', () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    await second.connectCloudSync(_token);
+    const estimate = TaskEstimate(
+      low: 6,
+      likely: 9,
+      high: 12,
+      assumptions: 'Existing notes',
+      uncertainty: 'Review time',
+    );
+    final root = TaskStep(id: 'root', name: 'Prepare release');
+    final child = TaskStep(
+      id: 'child',
+      parentId: root.id,
+      name: 'Check the notes',
+      minutes: 9,
+    );
+    final task = Task(
+      id: 'magic-checklist',
+      task: 'Release checklist',
+      dueDate: _day,
+      steps: [root, child],
+      magicEstimate: estimate,
+    );
+    await first.addTask(_day, task);
+    await _until(() => _saved(second).length == 1);
+    expect(_saved(second).single.steps!.map((step) => step.toMap()),
+        task.steps!.map((step) => step.toMap()));
+    expect(_saved(second).single.magicEstimate, isNull,
+        reason: 'Estimate metadata is stored on the originating device.');
+
+    await first.disconnectCloudSync();
+    final local = _saved(first).single;
+    final updated = child.copyWith(
+      status: 'Completed',
+      actualMinutes: 7,
+      completedAt: _day,
+    );
+    await first.saveTaskChanges(local, local.copyWith(steps: [root, updated]));
+    await Hive.box<List>('client_a').close();
+    await first.init();
+    expect(_saved(first).single.magicEstimate?.toMap(), estimate.toMap());
+    expect(_saved(second).single.steps!.last.isCompleted, isFalse);
+    await first.connectCloudSync(_token);
+    await second.pullCloudTasks();
+    expect(_saved(second).single.id, task.id);
+    expect(_saved(second).single.steps!.map((step) => step.toMap()),
+        [root.toMap(), updated.toMap()]);
+    expect(cloud.successfulWrites, [task.id, task.id]);
+    expect(_saved(first).single.magicEstimate?.toMap(), estimate.toMap());
+  });
+
+  test('invalid write acknowledgement retains local edits and reconciles before replay',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    cloud.invalidWriteAcknowledgement = true;
+    final task = Task(id: 'uncertain-create', task: 'Local draft', dueDate: _day);
+    await first.addTask(_day, task);
+    await first.pullCloudTasks();
+    expect(first.cloudSyncState.value, CloudSyncState.failed);
+    expect(first.cloudSyncError, contains('invalid sync data'));
+    expect(_saved(first).single.id, task.id);
+    expect(cloud.successfulWrites, [task.id]);
+    expect(Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
+        isTrue);
+
+    cloud.invalidWriteAcknowledgement = false;
+    await first.connectCloudSync(_token);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(cloud.successfulWrites, [task.id]);
+    expect(Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
+        isFalse);
+  });
+
+  test('invalid optional cloud configuration leaves local storage available',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final invalid = HiveService.forTesting(
+        boxName: 'invalid_cloud',
+        apiBaseUrl: '/relative',
+        webSocketUrl: 'ws://127.0.0.1');
+    await invalid.init();
+    await expectLater(
+      invalid.connectCloudSync(_token),
+      throwsA(isA<CloudSyncException>().having(
+          (error) => error.message, 'message', contains('endpoints are invalid'))),
+    );
+    await invalid.addTask(_day, Task(task: 'Saved without sync', dueDate: _day));
+    expect(_saved(invalid), hasLength(1));
+  });
+
+  test('restart replays a local date move to the linked cloud account', () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final original = Task(id: 'restart-move', task: 'Move me', dueDate: _day);
+    cloud.rows[original.id] = ApiClient.taskToPayload(original);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final old = _saved(first).single;
+    final next = _day.add(const Duration(days: 1));
+    final oldKey = _day.toIso8601String().split('T').first;
+    final newKey = next.toIso8601String().split('T').first;
+    final box = Hive.box<List>('client_a');
+    await box.put('__pending_task_move__',
+        [oldKey, newKey, old.copyWith(dueDate: next), [oldKey], old]);
+    await box.close();
+
+    await first.init();
+    await first.connectCloudSync(_token);
+    expect(_saved(first).single.dueDate, next);
+    expect(ApiClient.taskFromPayload(cloud.rows[old.id]!).dueDate, next);
+    expect(cloud.successfulWrites, [old.id]);
+  });
+
+  for (final sameField in [false, true]) {
+    test('offline edit preserves a remote edit, same field = $sameField', () async {
+      await initialize();
+      addTearDown(cleanUp);
+      final task = Task(id: 'parallel-edits', task: 'Original title',
+          description: 'Original notes', dueDate: _day);
+      cloud.rows[task.id] = ApiClient.taskToPayload(task);
+      await first.connectCloudSync(_token);
+      await second.connectCloudSync(_token);
+      await first.disconnectCloudSync();
+
+      final off = _saved(first).single;
+      await first.saveTaskChanges(off, sameField
+          ? off.copyWith(task: 'Offline title')
+          : off.copyWith(description: 'Offline notes'));
+      final online = _saved(second).single;
+      await second.saveTaskChanges(online, online.copyWith(task: 'Remote title'));
+      await second.pullCloudTasks();
+
+      await first.connectCloudSync(_token);
+      expect(cloud.rows[task.id]!['title'], 'Remote title');
+      expect(cloud.rows[task.id]!['description'],
+          sameField ? 'Original notes' : 'Offline notes');
+      expect(first.cloudSyncIssueCount, sameField ? 1 : 0);
+      expect(_saved(first).single.task, sameField ? 'Offline title' : 'Remote title');
+    });
   }
 
   test('two clients replay date moves and partial completion notifications',
@@ -581,6 +729,7 @@ class _ControlledCloud {
   final sockets = <WebSocket>{};
   final rows = <String, Map<String, dynamic>>{};
   bool unavailable = false;
+  bool invalidWriteAcknowledgement = false;
   bool completeSnapshot = true;
   int snapshotStatus = 200;
   String snapshotOwner = 'fixture-owner';
@@ -690,7 +839,7 @@ class _ControlledCloud {
         // canonical data through GET instead of decoding this patch as a Task.
         notify(request.method == 'PUT' ? 'task_completed' : 'task_updated',
             {'task_id': id, ...body});
-        data = {'task': rows[id]!};
+        data = invalidWriteAcknowledgement ? {'unexpected': true} : {'task': rows[id]!};
       }
     }
     response.write(jsonEncode(data));

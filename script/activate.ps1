@@ -4,11 +4,14 @@ Starts Momentum on Windows, in Chrome, or on an Android emulator, or builds Andr
 
 .DESCRIPTION
 Run the examples from the repository root. The script resolves the root from its own location.
-With no switches, it restores dependencies, runs Flutter tests, and launches the Windows app.
-After the Windows run ends it attempts to launch the app on a configured Android emulator.
+With no switches, it restores dependencies, runs Flutter tests, and launches Chrome.
+After Chrome closes, it attempts to launch a configured Android emulator.
 
 .PARAMETER Chrome
 Opens an independent PowerShell window and runs Flutter on Chrome with hot reload.
+
+.PARAMETER Windows
+Runs the native Windows app in the current terminal.
 
 .PARAMETER AndroidEmulator
 Opens an independent PowerShell window, selects an AVD through Flutter, waits for Android
@@ -27,7 +30,7 @@ Optional 64-character SHA-256 fingerprint of the installed app's signing certifi
 Requires AndroidDebugKeystore. A mismatch stops the build before cleaning its outputs.
 
 .PARAMETER RunInCurrentTerminal
-Runs the Android emulator session in the calling terminal. Used internally by the launcher
+Runs the Chrome or Android emulator session in the calling terminal. Used internally by the launcher
 to keep the child terminal from opening another window.
 
 .EXAMPLE
@@ -58,6 +61,7 @@ launch requires Android SDK Platform-Tools. The Windows setup requires plugin sy
 [CmdletBinding()]
 param(
     [switch]$Chrome,
+    [switch]$Windows,
     [switch]$AndroidApks,
     [switch]$AndroidEmulator,
     [string]$AndroidDebugKeystore,
@@ -67,8 +71,8 @@ param(
     [switch]$RunInCurrentTerminal
 )
 
-if (@($Chrome, $AndroidApks, $AndroidEmulator).Where({ $_ }).Count -gt 1) {
-    throw 'Choose one of -Chrome, -AndroidApks, or -AndroidEmulator.'
+if (@($Chrome, $Windows, $AndroidApks, $AndroidEmulator).Where({ $_ }).Count -gt 1) {
+    throw 'Choose one of -Chrome, -Windows, -AndroidApks, or -AndroidEmulator.'
 }
 if ($PSBoundParameters.ContainsKey('AndroidDebugKeystore') -and
     [string]::IsNullOrWhiteSpace($AndroidDebugKeystore)) {
@@ -91,20 +95,21 @@ Write-Host "====================================="
 Write-Host "Environment setup Started."
 Write-Host "====================================="
 
-if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
-    throw 'Flutter must be on PATH to activate the app.'
+$projectRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).ProviderPath
+$ErrorActionPreference = 'Stop'
+try {
+    Import-Module -Name (Join-Path $PSScriptRoot 'LaunchChecks.psm1')
+    Assert-MomentumLaunchInputs -ProjectRoot $projectRoot -Android:($AndroidEmulator -or $AndroidApks) -Release:$AndroidApks
+}
+catch {
+    Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-$projectRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).ProviderPath
-
-if ($Chrome -or ($AndroidEmulator -and -not $RunInCurrentTerminal)) {
-    $terminalCommand = if ($Chrome) {
-        '$Host.UI.RawUI.WindowTitle = ''Momentum - Chrome''; flutter run -d chrome'
-    }
-    else {
-        $scriptPath = $PSCommandPath.Replace("'", "''")
-        '$Host.UI.RawUI.WindowTitle = ''Momentum - Android Emulator''; & ''{0}'' -AndroidEmulator -RunInCurrentTerminal' -f $scriptPath
-    }
+if (($Chrome -or $AndroidEmulator) -and -not $RunInCurrentTerminal) {
+    $mode = if ($Chrome) { '-Chrome' } else { '-AndroidEmulator' }
+    $scriptPath = $PSCommandPath.Replace("'", "''")
+    $terminalCommand = '& ''{0}'' {1} -RunInCurrentTerminal' -f $scriptPath, $mode
     $encodedCommand = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($terminalCommand))
     Start-Process -FilePath 'powershell.exe' `
         -ArgumentList @('-NoLogo', '-NoProfile', '-NoExit', '-EncodedCommand', $encodedCommand) `
@@ -265,12 +270,14 @@ function Start-AndroidEmulator {
 
 Push-Location -LiteralPath $projectRoot
 try {
+    $restoreHelp = 'Check Flutter and package access, then run flutter pub get and retry.'
+    $androidHelp = 'Run flutter doctor -v. Check the JDK, Android SDK, emulator, and offline voice assets, then retry.'
     if ($AndroidEmulator) {
         Set-RequestedFlutterJdk
         $androidDeviceId = Start-AndroidEmulator
         Write-Host "Running the app on Android device '$androidDeviceId'."
-        flutter run --flavor safe -d $androidDeviceId
-        exit $LASTEXITCODE
+        Invoke-MomentumFlutter @('run', '--flavor', 'safe', '-d', $androidDeviceId) 'Android launch' $androidHelp
+        return
     }
 
     if ($AndroidApks) {
@@ -312,8 +319,7 @@ try {
                 Write-Host "[run] Clean and build safe $buildMode APK"
                 Clear-AndroidBuildOutputs -ProjectRoot $projectRoot
                 $buildStartedUtc = [DateTime]::UtcNow
-                flutter build apk --flavor safe "--$buildMode"
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                Invoke-MomentumFlutter @('build', 'apk', '--flavor', 'safe', "--$buildMode") "Safe $buildMode APK build" 'Correct the reported toolchain, offline asset, or signing error and retry.'
 
                 $apk = Get-Item -LiteralPath (Join-Path $outputDirectory "app-safe-$buildMode.apk") -ErrorAction Stop
                 if ($apk.PSIsContainer -or $apk.Length -le 0 -or
@@ -338,28 +344,31 @@ try {
         return
     }
 
-    Assert-PluginSymlinkSupport
-
-    flutter pub get
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    flutter test --no-pub
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    flutter run -d windows
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($Windows) { Assert-PluginSymlinkSupport }
+    Invoke-MomentumFlutter @('pub', 'get') 'Flutter dependency restore' $restoreHelp
+    if (-not ($Chrome -or $Windows)) {
+        Invoke-MomentumFlutter @('test', '--no-pub') 'Flutter tests' 'Fix the first failed test before launching Momentum.'
+    }
+    $device = if ($Windows) { 'windows' } else { 'chrome' }
+    Invoke-MomentumFlutter @('run', '-d', $device, '--no-pub') "$device launch" 'Run flutter doctor -v and flutter devices. Check the toolchain and selected device.'
+    if ($Chrome -or $Windows) { return }
 
     try {
+        Assert-MomentumLaunchInputs -ProjectRoot $projectRoot -Android
+        Set-RequestedFlutterJdk
         $androidDeviceId = Start-AndroidEmulator
     }
     catch {
-        Write-Warning "Android run skipped. $($_.Exception.Message)"
+        Write-Warning "Optional Android launch skipped. $($_.Exception.Message) Retry explicitly with .\script\activate.ps1 -AndroidEmulator -RunInCurrentTerminal."
         return
     }
 
     Write-Host "Running the app on Android device '$androidDeviceId'."
-    flutter run --flavor safe -d $androidDeviceId
-    exit $LASTEXITCODE
+    Invoke-MomentumFlutter @('run', '--flavor', 'safe', '-d', $androidDeviceId) 'Android launch' $androidHelp
+}
+catch {
+    Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 finally {
     Pop-Location

@@ -1,6 +1,7 @@
 import 'package:hive/hive.dart';
 import '../utils/entity_id.dart';
 import 'task_step.dart';
+import 'task_estimate.dart';
 
 part 'task_adapter.dart';
 
@@ -65,6 +66,21 @@ class Task {
   @HiveField(18)
   final String? legacyCloudId;
 
+  @HiveField(19)
+  final String? recurringSeriesId;
+
+  @HiveField(20)
+  final TaskEstimate? magicEstimate;
+
+  String get recurringSeriesKey => recurringSeriesId == null
+      ? 'legacy:${task.trim().toLowerCase()}|${category.trim().toLowerCase()}|$normalizedRepeatFrequency'
+      : 'series:$recurringSeriesId';
+
+  String get normalizedRepeatFrequency {
+    final frequency = repeatFrequency?.trim().toLowerCase();
+    return frequency == null || frequency.isEmpty ? 'daily' : frequency;
+  }
+
   Task({
     required this.task,
     this.done = false,
@@ -85,8 +101,14 @@ class Task {
     String? id,
     List<TaskStep>? steps,
     this.legacyCloudId,
+    this.magicEstimate,
+    String? recurringSeriesId,
+    bool preserveLegacySeries = false,
   })  : dueDate = dueDate ?? DateTime.now(),
         id = id == null || id.isEmpty ? newEntityId() : id,
+        recurringSeriesId = repeatTask
+            ? recurringSeriesId ?? (preserveLegacySeries ? null : newEntityId())
+            : null,
         steps = steps == null ? null : List.unmodifiable(steps);
 
   Task copyWith({
@@ -109,12 +131,17 @@ class Task {
     String? id,
     List<TaskStep>? steps,
     String? legacyCloudId,
+    String? recurringSeriesId,
+    TaskEstimate? magicEstimate,
     bool clearLegacyCloudId = false,
     bool newOccurrence = false,
   }) {
     return Task(
       id: id ?? (newOccurrence ? newEntityId() : this.id),
       steps: steps ?? this.steps,
+      magicEstimate: magicEstimate ?? this.magicEstimate,
+      recurringSeriesId: recurringSeriesId ?? this.recurringSeriesId,
+      preserveLegacySeries: this.repeatTask && this.recurringSeriesId == null,
       legacyCloudId: clearLegacyCloudId
           ? null
           : legacyCloudId ?? (newOccurrence ? null : this.legacyCloudId),

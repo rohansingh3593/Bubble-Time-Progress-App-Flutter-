@@ -457,7 +457,7 @@ class _DashboardViewState extends State<DashboardView>
         continue;
       }
 
-      final key = _recurringDashboardKey(task);
+      final key = task.recurringSeriesKey;
       final existing = recurringByIdentity[key];
       if (existing == null) {
         recurringByIdentity[key] = task;
@@ -485,10 +485,6 @@ class _DashboardViewState extends State<DashboardView>
     }
 
     return [...oneTimeTasks, ...recurringByIdentity.values];
-  }
-
-  String _recurringDashboardKey(Task task) {
-    return '${task.task.trim().toLowerCase()}|${_normalizedRepeatFrequency(task)}';
   }
 
   void _openJournal() {
@@ -1681,7 +1677,7 @@ class _DashboardViewState extends State<DashboardView>
       if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency)) {
         continue;
       }
-      grouped.putIfAbsent(_recurringSeriesKey(task), () => <Task>[]).add(task);
+      grouped.putIfAbsent(task.recurringSeriesKey, () => <Task>[]).add(task);
     }
 
     final rows = <_DashboardTodayTask>[];
@@ -1798,7 +1794,7 @@ class _DashboardViewState extends State<DashboardView>
       if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency)) {
         continue;
       }
-      grouped.putIfAbsent(_recurringSeriesKey(task), () => <Task>[]).add(task);
+      grouped.putIfAbsent(task.recurringSeriesKey, () => <Task>[]).add(task);
     }
 
     final routines = <Task>[];
@@ -2035,9 +2031,7 @@ class _DashboardViewState extends State<DashboardView>
   bool _isSameRoutineSeries(Task a, Task b) {
     return a.repeatTask &&
         b.repeatTask &&
-        a.task.trim().toLowerCase() == b.task.trim().toLowerCase() &&
-        a.category.trim().toLowerCase() == b.category.trim().toLowerCase() &&
-        _normalizedRepeatFrequency(a) == _normalizedRepeatFrequency(b);
+        a.recurringSeriesKey == b.recurringSeriesKey;
   }
 
   DateTime _routineOccurrenceDateFor(Task task, DateTime date) {
@@ -2206,7 +2200,7 @@ class _DashboardViewState extends State<DashboardView>
     final grouped = <String, List<Task>>{};
     for (final task in tasks) {
       if (!task.repeatTask || task.routineEnabled) continue;
-      grouped.putIfAbsent(_recurringSeriesKey(task), () => <Task>[]).add(task);
+      grouped.putIfAbsent(task.recurringSeriesKey, () => <Task>[]).add(task);
     }
 
     final disabled = grouped.values.map((records) {
@@ -2224,10 +2218,6 @@ class _DashboardViewState extends State<DashboardView>
       ..sort((a, b) => b.lastUpdated.compareTo(a.lastUpdated));
 
     return disabled;
-  }
-
-  String _recurringSeriesKey(Task task) {
-    return '${task.task.trim().toLowerCase()}|${task.category.trim().toLowerCase()}|${_normalizedRepeatFrequency(task)}';
   }
 
   List<_TaskInsightItem> _buildTaskInsightItems(List<Task> tasks) {
@@ -2278,7 +2268,7 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   List<_TaskInsightPhase> _extractInsightPhases(Task task, int groupSize) {
-    final steps = taskSteps(task);
+    final steps = taskLeafSteps(taskSteps(task));
     if (steps.isNotEmpty) {
       return [
         for (var i = 0; i < steps.length; i++)
@@ -3318,7 +3308,7 @@ class _DashboardViewState extends State<DashboardView>
       'Projects / Phases',
       Column(
         children: projects.map((project) {
-          final phases = taskSteps(project);
+          final phases = taskLeafSteps(taskSteps(project));
           final completedPhases =
               phases.where((phase) => phase.isCompleted).length;
           final totalPhases = phases.isEmpty ? 1 : phases.length;

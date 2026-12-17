@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
+import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/services/recovery_import_service.dart';
 
 void main() {
@@ -12,7 +13,10 @@ void main() {
     Hive.init(dir.path);
     if (!Hive.isAdapterRegistered(0)) Hive.registerAdapter(TaskAdapter());
     if (!Hive.isAdapterRegistered(1)) Hive.registerAdapter(TaskStepAdapter());
-    final box = await Hive.openBox<List>('recovery_test');
+    final storage = HiveService.forTesting(
+        boxName: 'recovery_test', apiBaseUrl: '', webSocketUrl: '');
+    await storage.init();
+    final box = Hive.box<List>('recovery_test');
     try {
       await box.put('2026-01-01', [Task(task: 'Existing', dueDate: DateTime(2026, 1, 1))]);
       final sections = {for (final name in RecoveryImportService.sections) name: <Map>[]};
@@ -28,6 +32,8 @@ void main() {
       final service = RecoveryImportService(box);
       await service.importReviewed(input);
       expect(box.get('2026-01-01')!.whereType<Task>().map((t) => t.task), ['Existing', 'Recovered']);
+      await storage.refreshProductivitySnapshotsFromTasks(onlyMissing: true);
+      expect(storage.getLifetimeProductivityStats().totalPoints, greaterThan(0));
       expect(() => service.plan(input), throwsFormatException);
       expect(box.get('2026-01-01')!.length, 2);
     } finally {

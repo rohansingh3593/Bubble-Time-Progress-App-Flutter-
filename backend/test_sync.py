@@ -1,10 +1,18 @@
+import asyncio
 import hashlib
 import json
+import os
 import unittest
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from urllib.parse import urlencode
+from uuid import uuid4
 
 from fastapi import WebSocketDisconnect
+from fastapi.testclient import TestClient
+from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError
 
 import main
@@ -99,6 +107,61 @@ async def request(headers, method="GET", path="/tasks", body=None, query=b""):
 
 
 class SyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_task_metadata_and_revision_are_checked(self):
+        collection = TaskCollection()
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        task = {"task_id": "revision", "title": "Original", "category": "Work"}
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main, "datetime", wraps=datetime) as clock,
+        ):
+            instant = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+            clock.utcnow.return_value = instant.replace(tzinfo=None)
+            clock.now.return_value = instant
+            self.assertEqual((await request(headers, "POST", body={**task, "category": 42}))[0], 422)
+            status, created = await request(headers, "POST", body=task)
+            self.assertEqual(status, 200)
+            query = urlencode({"expected_updated_at": created["task"]["updated_at"]}).encode()
+            status, updated = await request(headers, "PUT", "/tasks/revision", {"title": "New"}, query)
+            self.assertEqual(status, 200)
+            self.assertEqual((await request(headers, "PUT", "/tasks/revision", {"title": "Stale"}, query))[0], 409)
+            self.assertEqual((await collection.find_one({"task_id": "revision"}))["title"], "New")
+
+            clock.now.return_value -= timedelta(seconds=1)
+            previous = updated["task"]["updated_at"]
+            for method, path, changes in (
+                ("PUT", "/tasks/revision", {"start_time": "09:00"}),
+                ("POST", "/tasks", {**task, "title": "Saved again"}),
+            ):
+                status, saved = await request(headers, method, path, changes)
+                self.assertEqual(status, 200)
+                current = saved["task"]["updated_at"]
+                self.assertGreater(datetime.fromisoformat(current), datetime.fromisoformat(previous))
+                query = urlencode({"expected_updated_at": previous}).encode()
+                self.assertEqual((await request(headers, "PUT", "/tasks/revision", {"title": "Stale"}, query))[0], 409)
+                previous = current
+
+    async def test_disconnect_during_broadcast_keeps_next_peer(self):
+        manager = main.WebSocketManager()
+        first_send = asyncio.Event()
+        proceed = asyncio.Event()
+
+        async def send(_message):
+            first_send.set()
+            await proceed.wait()
+
+        first = SimpleNamespace(send_text=AsyncMock(side_effect=send))
+        second = SimpleNamespace(send_text=AsyncMock())
+        manager.connect("alice", first)
+        manager.connect("alice", second)
+        broadcast = asyncio.create_task(manager.broadcast("alice", {"event": "task_updated"}))
+        await asyncio.wait_for(first_send.wait(), 2)
+        manager.disconnect("alice", first)
+        proceed.set()
+        await asyncio.wait_for(broadcast, 2)
+        second.send_text.assert_awaited_once()
+
     async def test_owner_backfill_is_idempotent_and_preserves_existing_owners(self):
         collection = TaskCollection()
         with (
@@ -192,6 +255,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_or_missing_update_does_not_broadcast(self):
         headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
         collection = TaskCollection()
+        collection.rows.append({"_id": "3", "task_id": "owned", "user_id": "alice"})
         with (
             patch.object(main, "tasks_collection", collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
@@ -210,7 +274,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(collection, "find_one_and_update",
                               side_effect=RuntimeError("fixture write failure")):
                 with self.assertRaisesRegex(RuntimeError, "fixture write failure"):
-                    await request(headers, "PUT", "/tasks/legacy", {"done": True})
+                    await request(headers, "PUT", "/tasks/owned", {"done": True})
             broadcast.assert_not_awaited()
 
     async def test_complete_snapshot_is_opt_in_and_owner_scoped(self):
@@ -281,6 +345,49 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await request(headers, "PUT", "/tasks/schedule", changes))[0], 422)
             broadcast.assert_not_awaited()
             self.assertEqual(await request(headers), (200, [saved]))
+
+
+@unittest.skipUnless(os.getenv("MOMENTUM_TEST_MONGO") == "1", "requires disposable MongoDB")
+class MongoSyncTests(unittest.TestCase):
+    def test_rest_and_websocket_use_real_mongo_isolation_and_revisions(self):
+        # Use a unique database on the job's loopback service. The application's
+        # database configuration and any local credentials are irrelevant here.
+        port = int(os.getenv("MOMENTUM_TEST_MONGO_PORT", "27017"))
+        with closing(AsyncIOMotorClient("127.0.0.1", port, serverSelectionTimeoutMS=3000)) as mongo:
+            database = mongo[f"momentum_ci_{uuid4().hex}"]
+            alice = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+            bob = {"Authorization": f"Bearer {BOB_TOKEN}"}
+            task = {"task_id": "shared", "entity_id": "alice-id", "title": "Alice task"}
+            with (
+                patch.object(main, "tasks_collection", database.tasks),
+                patch.object(main, "token_digests", TEST_DIGESTS),
+                patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
+                TestClient(main.app) as client,
+            ):
+                try:
+                    self.assertEqual(client.get("/tasks").status_code, 401)
+                    self.assertEqual(client.post("/tasks", headers=alice, content="{").status_code, 422)
+                    with client.websocket_connect("/ws") as socket:
+                        socket.send_json({"event": "authenticate", "token": ALICE_TOKEN})
+                        self.assertEqual(socket.receive_json()["event"], "authenticated")
+                        response = client.post("/tasks", headers=alice, json=task)
+                        self.assertEqual(response.status_code, 200)
+                        original = response.json()["task"]
+                        self.assertEqual(socket.receive_json()["data"], original)
+                    self.assertEqual(client.get("/tasks", headers=bob).json(), [])
+                    self.assertEqual(client.put("/tasks/shared", headers=bob, json={"title": "Other"}).status_code, 404)
+                    revision = {"expected_updated_at": original["updated_at"]}
+                    self.assertEqual(client.put("/tasks/shared", headers=alice, params=revision,
+                                                json={"title": "Revised"}).status_code, 200)
+                    self.assertEqual(client.put("/tasks/shared", headers=alice, params=revision,
+                                                json={"title": "Stale"}).status_code, 409)
+                    self.assertEqual(client.post("/tasks", headers=alice,
+                                                 json={**task, "entity_id": "different"}).status_code, 409)
+                    self.assertEqual(client.post("/tasks", headers=bob,
+                                                 json={**task, "entity_id": "bob-id"}).status_code, 200)
+                    self.assertEqual([row["title"] for row in client.get("/tasks", headers=alice).json()], ["Revised"])
+                finally:
+                    client.portal.call(mongo.drop_database, database.name)
 
 
 if __name__ == "__main__":

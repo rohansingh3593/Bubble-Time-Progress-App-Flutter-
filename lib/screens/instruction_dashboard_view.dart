@@ -36,6 +36,7 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
         title: const Text('Instructions'),
       ),
       floatingActionButton: FloatingActionButton.extended(
+        key: const ValueKey('add-instruction'),
         onPressed: () => _showInstructionForm(),
         icon: Icon(Icons.add_task_outlined),
         label: const Text('Add instruction'),
@@ -1055,7 +1056,7 @@ class _InstructionDashboardViewState extends State<InstructionDashboardView> {
       }
     }
     if (option == null || option.isRoutine) return <String>[];
-    return taskSteps(option.task)
+    return taskLeafSteps(taskSteps(option.task))
         .map((phase) => phase.name)
         .where((name) => name.trim().isNotEmpty)
         .toList();

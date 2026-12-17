@@ -231,7 +231,7 @@ class _DayViewState extends State<DayView> {
       a.year == b.year && a.month == b.month && a.day == b.day;
 
   String _taskOccurrenceKey(Task task) {
-    return '${task.task.trim().toLowerCase()}|${task.category.trim().toLowerCase()}|${task.repeatFrequency?.trim().toLowerCase() ?? ''}';
+    return task.recurringSeriesKey;
   }
 
   bool _routineOccursOnDay(Task task, DateTime day) {
@@ -1456,7 +1456,7 @@ class _DayViewState extends State<DayView> {
   }
 
   String _taskSubtitle(Task task) {
-    final phases = taskSteps(task);
+    final phases = taskLeafSteps(taskSteps(task));
     if (!task.repeatTask && phases.isNotEmpty) {
       final completed = phases.where((phase) => phase.isCompleted).length;
       TaskPhaseInfo? nextPhase;

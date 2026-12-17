@@ -10,5 +10,9 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             visible_nodes('<hierarchy><node package="other" text="private"/></hierarchy>')
 
+    def test_capture_rejects_document_type(self):
+        with self.assertRaisesRegex(ValueError, "document type"):
+            visible_nodes(b'<!DOCTYPE hierarchy><hierarchy/>')
+
 if __name__ == "__main__":
     unittest.main()

@@ -50,6 +50,22 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('an existing routine can be paused from its editor', (tester) async {
+    final routine = Task(task: 'Daily reading', dueDate: day,
+        repeatTask: true, repeatFrequency: 'Daily', estimatedMinutes: 10);
+    Task? saved;
+    await openEditor(tester, routine, (task) => saved = task);
+    final repeat = find.widgetWithText(SwitchListTile, 'Repeat task');
+    expect(tester.widget<SwitchListTile>(repeat).onChanged, isNull);
+    final enabled = find.widgetWithText(SwitchListTile, 'Enable in Streak');
+    await tester.ensureVisible(enabled);
+    await tester.tap(enabled);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Save Task'));
+    await tester.pumpAndSettle();
+    expect(saved?.repeatTask, isTrue);
+    expect(saved?.routineEnabled, isFalse);
+  });
   testWidgets('voice fills a new task and waits for the form to save',
       (tester) async {
     Task? result;

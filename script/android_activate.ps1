@@ -48,7 +48,7 @@ Requires Windows PowerShell 5.1 or later, Flutter, Android SDK Platform-Tools, B
 and an Android emulator. Creating an AVD also requires Android SDK Command-line Tools.
 The SDK is selected from ANDROID_HOME, ANDROID_SDK_ROOT, or the local Android SDK folder.
 Use FLUTTER_JDK_DIR to select a JDK. The script saves that JDK choice to Flutter's user settings.
-The build log is flutter_android_build.log in the repository root.
+Build diagnostics appear in the calling terminal.
 #>
 
 [CmdletBinding()]
@@ -65,6 +65,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Import-Module -Name (Join-Path $PSScriptRoot 'AndroidBuild.psm1') -ErrorAction Stop
 Import-Module -Name (Join-Path $PSScriptRoot 'VoiceAndroidQa.psm1') -ErrorAction Stop
+Import-Module -Name (Join-Path $PSScriptRoot 'LaunchChecks.psm1') -ErrorAction Stop
 
 # ---------------- CONFIGURATION ----------------
 
@@ -346,7 +347,7 @@ function Repair-OrphanAvd {
 
     if ($running.Count -gt 0) {
         $running |
-            Select-Object ProcessId, Name, CommandLine |
+            Select-Object ProcessId, Name |
             Format-Table -AutoSize |
             Out-Host
 
@@ -528,51 +529,11 @@ function Test-AndroidBoot {
 # ---------------- FLUTTER BUILD ----------------
 
 function Build-SafeApk {
-    param(
-        [string]$EntryPoint,
-        [string]$LogPath
-    )
+    param([string]$EntryPoint)
 
     Section 'Build Latest Safe Debug APK'
-
-    Write-Host "[RUN] Building from $EntryPoint" -ForegroundColor Cyan
-
-    # PowerShell 5.1 native stderr may be interpreted as
-    # an error record with ErrorActionPreference=Stop.
-    $previousPreference = $ErrorActionPreference
-
-    try {
-        $ErrorActionPreference = 'Continue'
-
-        & flutter build apk `
-            --debug `
-            --flavor safe `
-            --target $EntryPoint `
-            --no-pub `
-            -v 2>&1 |
-            Tee-Object -FilePath $LogPath |
-            Out-Host
-
-        $buildExit = $LASTEXITCODE
-    }
-    finally {
-        $ErrorActionPreference = $previousPreference
-    }
-
-    if ($buildExit -ne 0) {
-        Write-Host '[ERROR] Flutter build failed.' -ForegroundColor Red
-
-        if (Test-Path -LiteralPath $LogPath) {
-            Write-Host '[DIAGNOSTIC] Last build log lines:'
-
-            Get-Content -LiteralPath $LogPath -Tail 60 |
-                Out-Host
-        }
-
-        throw "APK build failed. Log: $LogPath"
-    }
-
-    Write-Host '[OK] Flutter build command succeeded.' -ForegroundColor Green
+    $buildArguments = @('build', 'apk', '--debug', '--flavor', 'safe', '--target', $EntryPoint, '--no-pub')
+    Invoke-MomentumFlutter $buildArguments 'Safe debug APK build' 'Run flutter doctor -v. Correct the first reported SDK, Gradle, or offline asset error and retry.'
 }
 
 # ---------------- MAIN SCRIPT ----------------
@@ -587,19 +548,8 @@ try {
         throw "Invalid emulator name: $desiredAvd"
     }
 
-    if (-not (Test-Path -LiteralPath 'pubspec.yaml' -PathType Leaf)) {
-        throw 'pubspec.yaml not found.'
-    }
-
-    if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
-        throw 'Flutter not available in PATH.'
-    }
-
+    Assert-MomentumLaunchInputs -ProjectRoot $projectRoot -EntryPoint $entryPoint -Android
     $mainFile = Join-Path $projectRoot $entryPoint
-
-    if (-not (Test-Path -LiteralPath $mainFile -PathType Leaf)) {
-        throw "Flutter entry point missing: $mainFile"
-    }
 
     $sdk = Get-SdkRoot
 
@@ -709,24 +659,19 @@ try {
 
     Clear-AndroidBuildOutputs -ProjectRoot $projectRoot
 
-    & flutter pub get
-    Check-Exit 'flutter pub get'
+    Invoke-MomentumFlutter @('pub', 'get') 'Flutter dependency restore' 'Check package access, then run flutter pub get and retry.'
 
     if (-not $skipTests) {
         Section 'Flutter Tests'
 
-        & flutter test
-        Check-Exit 'flutter test'
+        Invoke-MomentumFlutter @('test', '--no-pub') 'Flutter tests' 'Fix the first failed test before installing Momentum.'
     }
 
     # -------- STEP 7 --------
 
     $buildStartedUtc = [DateTime]::UtcNow
 
-    $logPath = Join-Path $projectRoot `
-        'flutter_android_build.log'
-
-    Build-SafeApk $entryPoint $logPath
+    Build-SafeApk $entryPoint
 
     # -------- STEP 8 --------
 
@@ -840,7 +785,9 @@ try {
         }
     }
     $installation = Invoke-VerifiedVoiceAndroidOperation @operation
-    if ($installation.Exit -ne 0) { throw "Installing the development APK failed (exit $($installation.Exit))." }
+    if ($installation.Exit -ne 0) {
+        throw "Installing the development APK failed (exit $($installation.Exit)). Check emulator storage and the installed debug signing identity, then retry."
+    }
 
     Write-Host '[OK] Updated APK installed.' -ForegroundColor Green
 
@@ -876,6 +823,11 @@ try {
     }
 
     Start-Sleep -Seconds 3
+
+    $appPid = @(& $adb -s $currentDevice shell pidof $packageName)
+    if ($LASTEXITCODE -ne 0 -or ($appPid -join ' ') -notmatch '^\s*\d+(\s+\d+)*\s*$') {
+        throw 'Momentum did not stay running after launch. Check emulator storage and reopen the app before retrying deployment.'
+    }
 
     $appInfo = @(
         & $adb -s $currentDevice shell dumpsys package $packageName

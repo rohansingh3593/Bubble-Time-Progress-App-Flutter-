@@ -1,0 +1,332 @@
+[
+  {
+    "taskId": "qa-task-000",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": true
+    }
+  },
+  {
+    "taskId": "qa-task-001",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-002",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-003",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-004",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": true
+    }
+  },
+  {
+    "taskId": "qa-task-005",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-006",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-007",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-008",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": true
+    }
+  },
+  {
+    "taskId": "qa-task-009",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-010",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-011",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-012",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": true
+    }
+  },
+  {
+    "taskId": "qa-task-013",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-014",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-015",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-016",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": true
+    }
+  },
+  {
+    "taskId": "qa-task-017",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-018",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-019",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-020",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": true
+    }
+  },
+  {
+    "taskId": "qa-task-021",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-022",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-023",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-024",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": true
+    }
+  },
+  {
+    "taskId": "qa-task-025",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-026",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-027",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  },
+  {
+    "taskId": "qa-task-028",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": true
+    }
+  },
+  {
+    "taskId": "qa-task-029",
+    "estimate": {
+      "low": 35,
+      "likely": 65,
+      "high": 110,
+      "assumptions": "Use existing local notes and one review pass.",
+      "uncertainty": "A failed check may need a second pass.",
+      "overridden": false
+    }
+  }
+]

@@ -17,10 +17,6 @@ class SyncService {
   StreamSubscription<dynamic>? _subscription;
   bool isConnected = false;
 
-  Stream<Map<String, dynamic>>? get events => _channel?.stream.map(
-        (message) => jsonDecode(message as String) as Map<String, dynamic>,
-      );
-
   Future<void> connect({
     void Function(String event, Map<String, dynamic> data)? onEvent,
     void Function()? onDisconnected,
@@ -61,24 +57,6 @@ class SyncService {
     if (!await authenticated.future.timeout(const Duration(seconds: 8))) {
       throw StateError('Live synchronization authentication failed.');
     }
-  }
-
-  Future<void> updateTaskTime({
-    required String taskId,
-    required String title,
-    required String startTime,
-    required String endTime,
-  }) async {
-    await _apiClient.updateTaskTime(
-      taskId: taskId,
-      title: title,
-      startTime: startTime,
-      endTime: endTime,
-    );
-  }
-
-  Future<void> completeTask(String taskId) async {
-    await _apiClient.completeTask(taskId);
   }
 
   Future<void> dispose() async {

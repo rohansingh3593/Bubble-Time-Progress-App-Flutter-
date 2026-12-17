@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,24 @@ import 'package:momentum/screens/day_view.dart';
 import 'package:momentum/screens/task_screen.dart';
 import 'package:momentum/widgets/quick_add_task_dialog.dart';
 import 'package:momentum/widgets/task_row.dart';
+
+class _ObservedTaskStorage extends HiveService {
+  _ObservedTaskStorage()
+      : super.forTesting(boxName: 'tasksBox', apiBaseUrl: '', webSocketUrl: '');
+
+  final saved = Completer<void>();
+
+  @override
+  Future<void> saveTaskChanges(Task original, Task updated) async {
+    try {
+      await super.saveTaskChanges(original, updated);
+      saved.complete();
+    } catch (error, stack) {
+      saved.completeError(error, stack);
+      rethrow;
+    }
+  }
+}
 
 void main() {
   final service = HiveService.instance;
@@ -174,29 +193,36 @@ void main() {
   testWidgets(
       'move-to-today keeps identity and schedule and clears the overdue bucket',
       (tester) async {
+    late _ObservedTaskStorage storage;
     final today = DateUtils.dateOnly(DateTime.now());
     final task = scheduled('Move this task', '09:35',
         date: today.subtract(const Duration(days: 1)));
-    await tester.runAsync(() => service.addTask(task.dueDate, task));
+    await tester.runAsync(() async {
+      storage = _ObservedTaskStorage();
+      await storage.init();
+      await storage.addTask(task.dueDate, task);
+    });
     await mount(
         tester,
         TaskScreen(
-            date: today, hiveService: service, initialFilter: 'Overdue'));
+            date: today, hiveService: storage, initialFilter: 'Overdue'));
     await tester.runAsync(
         () => tester.tap(find.byTooltip('Actions for Move this task')));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text('Move to today'));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      // The busy indicator continuously schedules frames until the Hive write
+      // completes. Wait in real time before pumping the route animations.
+      await storage.saved.future.timeout(const Duration(seconds: 5));
     });
     await tester.pumpAndSettle();
     expect(find.byType(TaskRow), findsNothing);
-    expect(service.getTasksForDate(task.dueDate).where((t) => t.id == task.id),
+    expect(storage.getTasksForDate(task.dueDate).where((t) => t.id == task.id),
         isEmpty);
     final moved =
-        service.getTasksForDate(today).singleWhere((t) => t.id == task.id);
+        storage.getTasksForDate(today).singleWhere((t) => t.id == task.id);
     expect(moved.description, task.description);
-    expect(service.getTaskScheduledStartMinutes(moved), 575);
+    expect(storage.getTaskScheduledStartMinutes(moved), 575);
     await finish(tester);
   });
 

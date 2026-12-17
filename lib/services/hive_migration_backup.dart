@@ -13,6 +13,12 @@ class HiveMigrationException implements Exception {
   final String message;
 }
 
+class HiveSchemaVersionException extends HiveMigrationException {
+  const HiveSchemaVersionException()
+      : super(
+            'This database requires a compatible Momentum version. Keep your app data and open it with that version.');
+}
+
 /// Create a verified snapshot before any migration writes to the source box.
 Future<void> backupBeforeMigration(Box<List> source, int schema) async {
   if (source.isEmpty) return;

@@ -47,6 +47,7 @@ class _MotivationMottoDashboardViewState
     return Scaffold(
       appBar: AppBar(title: const Text('Motivation')),
       floatingActionButton: FloatingActionButton.extended(
+        key: const ValueKey('add-motivation-motto'),
         onPressed: () => _showMottoEditor(),
         icon: const Icon(Icons.add),
         label: const Text('Add quote'),

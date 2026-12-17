@@ -1,0 +1,110 @@
+[
+  {
+    "id": "qa-journey-00",
+    "date": "2026-12-15",
+    "type": "Reflection",
+    "title": "Reflection on ship the python api pagination endpoint",
+    "description": "The API tests caught a page-boundary bug. I split implementation and review so the next handoff has a small, reproducible example.",
+    "relatedTaskName": "Ship the Python API pagination endpoint",
+    "colorValue": 4280191205
+  },
+  {
+    "id": "qa-journey-01",
+    "date": "2026-12-10",
+    "type": "Reflection",
+    "title": "Reflection on prepare for the technical interview",
+    "description": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon.",
+    "relatedTaskName": "Prepare for the technical interview",
+    "colorValue": 4278225275
+  },
+  {
+    "id": "qa-journey-02",
+    "date": "2026-12-05",
+    "type": "Reflection",
+    "title": "Reflection on study machine learning for 60 minutes",
+    "description": "The classifier looked good until I compared recall by group. Tomorrow I will rerun the exercise with a balanced sample.",
+    "relatedTaskName": "Study machine learning for 60 minutes",
+    "colorValue": 4286470082
+  },
+  {
+    "id": "qa-journey-03",
+    "date": "2026-11-30",
+    "type": "Reflection",
+    "title": "Reflection on review weekly productivity",
+    "description": "I started two tasks without finishing either. I will choose one deliverable early and leave messages until after lunch.",
+    "relatedTaskName": "Review weekly productivity",
+    "colorValue": 4293880832
+  },
+  {
+    "id": "qa-journey-04",
+    "date": "2026-11-25",
+    "type": "Reflection",
+    "title": "Reflection on prepare a balanced freezer meal plan",
+    "description": "I found recurring expenses I can trim without changing my savings plan. I will review the new budget after the next statement.",
+    "relatedTaskName": "Prepare a balanced freezer meal plan",
+    "colorValue": 4282622023
+  },
+  {
+    "id": "qa-journey-05",
+    "date": "2026-11-20",
+    "type": "Reflection",
+    "title": "Reflection on prepare a coding meetup workshop",
+    "description": "The Flutter checklist was clearer after I wrote down the expected result for every step. I will keep that format for the Android pass.",
+    "relatedTaskName": "Prepare a coding meetup workshop",
+    "colorValue": 4290910299
+  },
+  {
+    "id": "qa-journey-06",
+    "date": "2026-11-15",
+    "type": "Reflection",
+    "title": "Reflection on replace the flaky export test",
+    "description": "Quiet day. I read a chapter and took a walk.",
+    "relatedTaskName": "Replace the flaky export test",
+    "colorValue": 4280191205
+  },
+  {
+    "id": "qa-journey-07",
+    "date": "2026-11-10",
+    "type": "Reflection",
+    "title": "Reflection on update the flutter portfolio case study",
+    "description": "Explaining the failing test during pairing made it easier to see where our assumptions differed.",
+    "relatedTaskName": "Update the Flutter portfolio case study",
+    "colorValue": 4278225275
+  },
+  {
+    "id": "qa-journey-08",
+    "date": "2026-11-05",
+    "type": "Reflection",
+    "title": "Reflection on improve the evening sleep routine",
+    "description": "Interruptions broke my focus block. I left a short note so I can resume quickly tomorrow.",
+    "relatedTaskName": "Improve the evening sleep routine",
+    "colorValue": 4286470082
+  },
+  {
+    "id": "qa-journey-09",
+    "date": "2026-10-31",
+    "type": "Reflection",
+    "title": "Reflection on prepare the balcony herb garden",
+    "description": "I set aside time to write a reflection, but the first sentence was the most useful. Next week I will keep the routine light.",
+    "relatedTaskName": "Prepare the balcony herb garden",
+    "colorValue": 4293880832
+  },
+  {
+    "id": "qa-journey-10",
+    "date": "2026-10-26",
+    "type": "Reflection",
+    "title": "Reflection on outline the engineering newsletter",
+    "description": "The API tests caught a page-boundary bug. I split implementation and review so the next handoff has a small, reproducible example.",
+    "relatedTaskName": "Outline the engineering newsletter",
+    "colorValue": 4282622023
+  },
+  {
+    "id": "qa-journey-11",
+    "date": "2026-10-21",
+    "type": "Reflection",
+    "title": "Reflection on write the monthly project update",
+    "description": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon.",
+    "relatedTaskName": "Write the monthly project update",
+    "colorValue": 4290910299
+  }
+]
