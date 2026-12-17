@@ -211,8 +211,10 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                 body: ValueListenableBuilder(
                     valueListenable: widget.service.getBoxListenable(),
                     builder: (context, _, __) {
+                      final history = widget.service.getAllTasksByDate();
                       final tasks = widget.service
-                          .getMasterTaskOccurrencesForDate(_day)
+                          .getMasterTaskOccurrencesForDate(_day,
+                              taskHistory: history)
                           .where((t) =>
                               t.status != 'Cancelled' &&
                               (t.repeatTask ||
@@ -225,9 +227,7 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                                 .compareTo(widget.service
                                         .getTaskScheduledStartMinutes(b) ??
                                     1440));
-                      final overdue = widget.service
-                          .getAllTasksByDate()
-                          .values
+                      final overdue = history.values
                           .expand((tasks) => tasks)
                           .where((t) =>
                               !t.repeatTask &&

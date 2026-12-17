@@ -863,7 +863,10 @@ class HiveService {
 
   Iterable<String> get _taskDateKeys => _box.keys
       .whereType<String>()
-      .where((key) => DateTime.tryParse(key) != null);
+      .where((key) => _parseTaskDateKey(key) != null);
+
+  DateTime? _parseTaskDateKey(String key) =>
+      key.startsWith('__') ? null : DateTime.tryParse(key);
 
   Set<String> get _legacyCloudConflicts =>
       (_box.get(_legacyCloudConflictsKey) ?? []).cast<String>().toSet();
@@ -923,9 +926,10 @@ class HiveService {
   List<Task> getMasterTaskOccurrencesForDate(
     DateTime date, {
     bool includeDisabled = false,
+    Map<DateTime, List<Task>>? taskHistory,
   }) {
     final day = DateTime(date.year, date.month, date.day);
-    final allTasks = getAllTasksByDate();
+    final allTasks = taskHistory ?? getAllTasksByDate();
     final exact = allTasks[day] ?? const <Task>[];
     final result = <Task>[];
     final recurringKeys = <String>{};
@@ -1932,11 +1936,13 @@ class HiveService {
     final normalizedUpdated = _withNormalizedTaskName(updated);
 
     for (final key in _box.keys) {
-      if (key is! String || DateTime.tryParse(key) == null) continue;
+      if (key is! String) continue;
+      final changedDate = _parseTaskDateKey(key);
+      if (changedDate == null) continue;
 
       final rawList = _box.get(key);
       if (rawList == null) continue;
-      final tasks = rawList.cast<Task>().toList();
+      final tasks = rawList.cast<Task>();
 
       for (int i = 0; i < tasks.length; i++) {
         final candidate = tasks[i];
@@ -1948,12 +1954,12 @@ class HiveService {
             await _recordTaskMove([key], moved, previous: candidate);
             return true;
           }
-          tasks[i] = normalizedUpdated.copyWith(
+          final updatedTasks = tasks.toList();
+          updatedTasks[i] = normalizedUpdated.copyWith(
               id: candidate.id, legacyCloudId: candidate.legacyCloudId);
-          await _writeTaskBuckets({key: tasks}, queuedIds: {candidate.id});
-          final changedDate = DateTime.parse(key);
+          await _writeTaskBuckets({key: updatedTasks}, queuedIds: {candidate.id});
           await recalculateProductivitySnapshotForDate(changedDate);
-          await _handleRecurringIfNeeded(updated: tasks[i]);
+          await _handleRecurringIfNeeded(updated: updatedTasks[i]);
           return true;
         }
       }
@@ -2698,6 +2704,7 @@ class HiveService {
       List<InstructionRule>? instructions}) {
     final day = DateTime(date.year, date.month, date.day);
     final tasks = getTasksForDate(day);
+    late final taskHistory = getAllTasksByDate().values;
     var bothMinutes = 0;
     var importantMinutes = 0;
     var urgentMinutes = 0;
@@ -2790,7 +2797,7 @@ class HiveService {
           if (!_isDailyJournalTask(task)) routineCompletions++;
           final occurrence = _currentOccurrenceDate(task.repeatFrequency, day);
           final streak = routineStreaks == null
-              ? _routineCompletionStreakForDate(task, day)
+              ? _routineCompletionStreakForDate(task, day, () => taskHistory)
               : routineStreaks[task.recurringSeriesKey]?[occurrence] ?? 0;
           taskBonusPoints = _streakBonusForLength(streak);
           if (taskBonusPoints > 0) {
@@ -3054,7 +3061,8 @@ class HiveService {
     return bonuses[streakLength] ?? 0;
   }
 
-  int _routineCompletionStreakForDate(Task task, DateTime date) {
+  int _routineCompletionStreakForDate(
+      Task task, DateTime date, Iterable<List<Task>> Function() taskHistory) {
     if (!task.repeatTask || !_isCompletedTask(task)) return 0;
     final frequency = _normalizedRepeatFrequency(task.repeatFrequency);
     final stepDays = frequency == 'daily'
@@ -3065,8 +3073,8 @@ class HiveService {
     if (stepDays == 0) return 0;
 
     final completedOccurrences = <DateTime>{};
-    for (final entry in getAllTasksByDate().entries) {
-      for (final candidate in entry.value) {
+    for (final tasks in taskHistory()) {
+      for (final candidate in tasks) {
         if (_isSameRecurringSeriesIdentity(candidate, task) &&
             _isCompletedTask(candidate)) {
           final occurrence = _currentOccurrenceDate(
@@ -3310,7 +3318,7 @@ class HiveService {
     for (final key in _box.keys) {
       if (key is! String) continue;
 
-      final parsedDate = DateTime.tryParse(key);
+      final parsedDate = _parseTaskDateKey(key);
       if (parsedDate == null) continue;
 
       final tasks = _box.get(key);

@@ -1,0 +1,5 @@
+<|im_start|>system
+You are Momentum. Return a single concise JSON object. Rewrite the input professionally, keeping amounts and deadlines. Return {"rewrite":"edited message"}.<|im_end|>
+<|im_start|>user
+{"text":"Send me the $42 by Friday, okay?","tone":"Professional","strength":2}<|im_end|>
+<|im_start|>assistant
