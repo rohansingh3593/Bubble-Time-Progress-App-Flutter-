@@ -7,11 +7,15 @@ out=ci-results/android
 apk=build/app/outputs/flutter-apk/app-safe-debug.apk
 mkdir -p "$out"
 
+redact_vm_service() {
+  sed -E 's#((https?|wss?)://(127\.0\.0\.1|0\.0\.0\.0|localhost):[0-9]+/)[a-zA-Z0-9_=+%-]+/#\1[redacted]/#g'
+}
+
 finish() {
   status=$?
   trap - EXIT
   if (( status != 0 )); then
-    adb -s "$device" logcat -d -t 3000 > "$out/logcat.txt" || true
+    adb -s "$device" logcat -d -t 3000 | redact_vm_service > "$out/logcat.txt" || true
     adb -s "$device" exec-out screencap -p > "$out/failure.png" || true
   fi
   adb -s "$device" shell am force-stop "$package" || true
@@ -38,8 +42,8 @@ result=0
 run_test() {
   local report=$1
   shift
-  if ! flutter test --no-pub -d "$device" --flavor safe --machine "$@" | tee "$out/$report.jsonl"; then
-    adb -s "$device" logcat -d -t 3000 > "$out/$report-logcat.txt" || true
+  if ! flutter test --no-pub -d "$device" --flavor safe --machine "$@" | redact_vm_service | tee "$out/$report.jsonl"; then
+    adb -s "$device" logcat -d -t 3000 | redact_vm_service > "$out/$report-logcat.txt" || true
     adb -s "$device" exec-out screencap -p > "$out/$report-failure.png" || true
     result=1
   fi
@@ -56,8 +60,8 @@ if [[ ${RUN_MIC_LIFECYCLE:-false} == true ]]; then
   adb -s "$device" install -r -g "$apk"
   if ! flutter drive --no-pub --debug -d "$device" --flavor safe \
     --driver integration_test/voice_assistant/driver.dart --target "$lifecycle" \
-    --use-application-binary "$apk" --screenshot "$out" | tee "$out/microphone.log"; then
-    adb -s "$device" logcat -d -t 3000 > "$out/microphone-logcat.txt" || true
+    --use-application-binary "$apk" --screenshot "$out" 2>&1 | redact_vm_service | tee "$out/microphone.log"; then
+    adb -s "$device" logcat -d -t 3000 | redact_vm_service > "$out/microphone-logcat.txt" || true
     result=1
   fi
 fi

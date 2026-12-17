@@ -1,0 +1,2 @@
+# Public Qwen GGUF SHA-256 previously used as a cache key in checks.yml.
+c8ea89b8311ce40856d0e620900799fe818df0a6:.github/workflows/checks.yml:generic-api-key:355

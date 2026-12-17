@@ -29,6 +29,7 @@ env:
   FLUTTER_VERSION: '3.50.3'
   PYTHON_VERSION: '3.12'
   LLAMA_REVISION: 7b923e60af99239b876f33c192b736623ab573cf # v1.2.0
+  GGUF_SHA256: 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
 
 jobs:
   scope:
@@ -222,7 +223,8 @@ jobs:
         run: |
           mkdir -p ci-results
           bash tool/ci/install_linux_tool.sh gitleaks
-          "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner 2>&1 | tee ci-results/gitleaks.txt
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --report-format json \
+            --report-path ci-results/gitleaks.json 2>&1 | tee ci-results/gitleaks.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -352,7 +354,7 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/qwen2.5-1.5b-instruct-q4_k_m.gguf
-          key: gguf-6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e
+          key: gguf-${{ env.GGUF_SHA256 }}
       - name: Run the GGUF through the real Flutter bridge
         shell: bash
         run: |
@@ -363,7 +365,7 @@ jobs:
               https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf \
               -o "$gguf"
           fi
-          echo "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  $gguf" | sha256sum -c -
+          echo "$GGUF_SHA256  $gguf" | sha256sum -c -
           source_dir=$(cygpath -m "$PWD/.dart_tool/ci-llama")
           build_dir=$(cygpath -m "$RUNNER_TEMP/momentum-native")
           cmake -S native/magic_todo -B "$build_dir" -G 'Visual Studio 17 2022' -A x64 \
