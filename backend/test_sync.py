@@ -346,6 +346,184 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             broadcast.assert_not_awaited()
             self.assertEqual(await request(headers), (200, [saved]))
 
+    async def test_sync_session_rejects_bad_credentials_and_ignores_owner_header(self):
+        with patch.object(main, "token_digests", TEST_DIGESTS):
+            self.assertEqual(await request([], path="/"), (200, {"status": "Backend running"}))
+            for value in (b"", b"Basic " + BOB_TOKEN.encode(), b"Bearer " + b"x" * 31,
+                          b"Bearer " + b"x" * 513, b"Bearer unknown-token" + b"x" * 32):
+                with self.subTest(value=value):
+                    status, error = await request(
+                        [(b"authorization", value), (b"x-user-id", b"bob")],
+                        path="/sync/session",
+                    )
+                    self.assertEqual(status, 401)
+                    self.assertEqual(error["detail"], "A valid sync token is required.")
+            self.assertEqual(await request([
+                (b"authorization", f"bEaReR {ALICE_TOKEN}".encode()),
+                (b"x-user-id", b"bob"),
+            ], path="/sync/session"), (200, {"user_id": "alice"}))
+
+    async def test_schedule_boundaries_and_invalid_mutations_leave_last_committed_state(self):
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        collection = TaskCollection()
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            task = {
+                "task_id": "midnight", "title": "Leap day",
+                "due_date": "2028-02-29T23:59:00+05:30",
+                "start_time": "23:59", "end_time": "00:00", "estimated_minutes": 1,
+                "steps": [{"id": "one", "name": "Smallest valid step", "minutes": 1}],
+                "user_id": "bob", "_id": "client-controlled",
+            }
+            status, response = await request(headers, "POST", body=task)
+            self.assertEqual(status, 200)
+            saved = response["task"]
+            self.assertEqual(saved["user_id"], "alice")
+            self.assertNotEqual(saved["_id"], task["_id"])
+            for field in ("start_time", "end_time", "estimated_minutes", "due_date", "steps"):
+                self.assertEqual(saved[field], task[field])
+
+            broadcast.reset_mock()
+            for changes in (
+                {"start_time": "24:00"}, {"end_time": "00:60"},
+                {"due_date": "2027-02-29T00:00:00"}, {"estimated_minutes": True},
+                {"estimated_minutes": -1}, {"entity_id": " "},
+                {"steps": [{"id": "one", "name": "Invalid", "minutes": 0}]},
+                {"steps": [{"id": "one", "name": " "}]}, {"steps": {}},
+            ):
+                with self.subTest(changes=changes):
+                    self.assertEqual(
+                        (await request(headers, "PUT", "/tasks/midnight", changes))[0], 422,
+                    )
+            self.assertEqual(await request(headers), (200, [saved]))
+            broadcast.assert_not_awaited()
+
+            status, response = await request(headers, "PUT", "/tasks/midnight", {"end_time": None})
+            self.assertEqual(status, 200)
+            self.assertEqual(response["task"]["estimated_minutes"], 0)
+            self.assertIsNone(response["task"]["end_time"])
+
+    async def test_concurrent_update_retries_with_new_revision_and_broadcasts_once(self):
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        collection = TaskCollection()
+        update = collection.find_one_and_update
+        competing_revision = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(
+            tzinfo=None,
+        ).isoformat()
+        attempted_revisions = []
+
+        async def race(query, changes, *, return_document):
+            attempted_revisions.append(query["updated_at"])
+            if len(attempted_revisions) == 1:
+                row = await collection.find_one(query)
+                self.assertIsNotNone(row)
+                await update(query, {"$set": {
+                    "description": "Peer notes", "updated_at": competing_revision,
+                }}, return_document=return_document)
+            return await update(query, changes, return_document=return_document)
+
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(collection, "find_one_and_update", side_effect=race) as writes,
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            status, response = await request(headers, "POST", body={
+                "task_id": "racing", "title": "Before", "description": "Original notes",
+            })
+            self.assertEqual(status, 200)
+            original_revision = response["task"]["updated_at"]
+            broadcast.reset_mock()
+
+            status, response = await request(headers, "PUT", "/tasks/racing", {"title": "After"})
+            self.assertEqual(status, 200)
+            saved = response["task"]
+            self.assertEqual(attempted_revisions, [original_revision, competing_revision])
+            self.assertEqual(saved["description"], "Peer notes")
+            self.assertEqual(saved["title"], "After")
+            self.assertGreater(datetime.fromisoformat(saved["updated_at"]),
+                               datetime.fromisoformat(competing_revision))
+            broadcast.assert_awaited_once_with("alice", {
+                "event": "task_updated", "user_id": "alice", "data": saved,
+            })
+
+            writes.reset_mock(side_effect=True)
+            writes.return_value = None
+            broadcast.reset_mock()
+            status, error = await request(headers, "PUT", "/tasks/racing", {"title": "Lost"})
+            self.assertEqual(status, 409)
+            self.assertIn("Retry", error["detail"])
+            self.assertEqual(writes.await_count, 3)
+            self.assertEqual(await request(headers), (200, [saved]))
+            broadcast.assert_not_awaited()
+
+    async def test_delete_is_owner_scoped_and_failed_retries_do_not_publish(self):
+        alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        bob = [(b"authorization", f"Bearer {BOB_TOKEN}".encode())]
+        with (
+            patch.object(main, "tasks_collection", TaskCollection()),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            self.assertEqual((await request(alice, "POST", body={
+                "task_id": "shared", "entity_id": "alice-entity", "title": "Alice's task",
+            }))[0], 200)
+            self.assertEqual((await request(bob, "POST", body={
+                "task_id": "shared", "entity_id": "bob-entity", "title": "Bob's task",
+            }))[0], 200)
+            broadcast.reset_mock()
+            self.assertEqual((await request(
+                alice, "DELETE", "/tasks/shared", query=b"entity_id=bob-entity",
+            ))[0], 409)
+            self.assertEqual(await request(
+                alice, "DELETE", "/tasks/shared", query=b"entity_id=alice-entity",
+            ), (200, {"message": "Task deleted", "task_id": "shared"}))
+            self.assertEqual((await request(alice, "DELETE", "/tasks/shared"))[0], 404)
+            self.assertEqual(await request(alice), (200, []))
+            self.assertIn("shared", [row["task_id"] for row in (await request(bob))[1]])
+            broadcast.assert_awaited_once()
+            owner, event = broadcast.await_args.args
+            self.assertEqual((owner, event["event"]), ("alice", "task_deleted"))
+            self.assertEqual(event["data"]["task_id"], "shared")
+            self.assertEqual(event["data"]["user_id"], "alice")
+            datetime.fromisoformat(event["data"]["updated_at"])
+
+    async def test_owner_migration_fails_with_actionable_error_on_key_collision(self):
+        collection = TaskCollection()
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "unknown"}),
+            patch.object(collection, "update_many", side_effect=DuplicateKeyError("fixture conflict")) as backfill,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "configured sync owner"):
+                await main.configure_database_indexes()
+            backfill.assert_not_awaited()
+
+            os.environ["MOMENTUM_LEGACY_TASK_OWNER"] = "alice"
+            with self.assertRaisesRegex(RuntimeError, "Reconcile the records"):
+                await main.configure_database_indexes()
+            backfill.assert_awaited_once_with({"user_id": None}, {"$set": {"user_id": "alice"}})
+            self.assertIsNone((await collection.find_one({"task_id": "legacy"})).get("user_id"))
+
+    async def test_websocket_protocol_cleans_up_after_invalid_message(self):
+        socket = SimpleNamespace(
+            accept=AsyncMock(), close=AsyncMock(), send_json=AsyncMock(), send_text=AsyncMock(),
+            receive_json=AsyncMock(return_value={"event": "authenticate", "token": ALICE_TOKEN}),
+            receive_text=AsyncMock(side_effect=['{"event":"ping"}', '{"event":"delete_task"}']),
+        )
+        manager = main.WebSocketManager()
+        with patch.object(main, "token_digests", TEST_DIGESTS), patch.object(main, "manager", manager):
+            await main.websocket_endpoint(socket)
+        socket.send_json.assert_awaited_once_with({"event": "authenticated", "data": {}})
+        socket.send_text.assert_awaited_once()
+        self.assertEqual(json.loads(socket.send_text.await_args.args[0]), {"event": "pong", "data": {}})
+        socket.close.assert_awaited_once_with(code=1008)
+        self.assertEqual(manager.active_connections, {})
+
 
 @unittest.skipUnless(os.getenv("MOMENTUM_TEST_MONGO") == "1", "requires disposable MongoDB")
 class MongoSyncTests(unittest.TestCase):

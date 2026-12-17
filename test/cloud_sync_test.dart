@@ -41,6 +41,129 @@ void main() {
     await directory.delete(recursive: true);
   }
 
+  test('an account switch cannot read or upload with a linked database',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final remote = Task(id: 'original-owner', task: 'Linked task', dueDate: _day);
+    cloud.rows[remote.id] = ApiClient.taskToPayload(remote);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final local = _saved(first).single;
+    await first.saveTaskChanges(local, local.copyWith(description: 'Offline edit'));
+    await Hive.box<List>('client_a').close();
+    await first.init();
+    final readsBeforeSwitch = cloud.getRequests;
+
+    cloud.sessionOwner = 'different-owner';
+    await expectLater(
+      first.connectCloudSync(_token),
+      throwsA(isA<CloudSyncException>().having(
+        (error) => error.message, 'message', contains('another sync account'),
+      )),
+    );
+    expect(first.cloudSyncState.value, CloudSyncState.failed);
+    expect(cloud.getRequests, readsBeforeSwitch);
+    expect(cloud.successfulWrites, isEmpty);
+    expect(_saved(first).single.description, 'Offline edit');
+    expect(cloud.sockets, isEmpty);
+
+    cloud.sessionOwner = 'fixture-owner';
+    await first.connectCloudSync(_token);
+    expect(cloud.rows[remote.id]!['description'], 'Offline edit');
+    expect(cloud.successfulWrites, [remote.id]);
+  });
+
+  test('expired credentials and rate limiting preserve pending edits',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final offline = Task(id: 'pending', task: 'Created offline', dueDate: _day);
+    await first.addTask(_day, offline);
+    final readsBeforeFailures = cloud.getRequests;
+
+    await expectLater(
+      first.connectCloudSync('expired-fixture-token'),
+      throwsA(isA<CloudSyncException>().having(
+        (error) => error.message, 'message', contains('rejected the token'),
+      )),
+    );
+    expect(cloud.getRequests, readsBeforeFailures);
+    cloud.snapshotStatus = 429;
+    await expectLater(
+      first.connectCloudSync(_token),
+      throwsA(isA<CloudSyncException>().having(
+        (error) => error.message, 'message', contains('limiting sync requests'),
+      )),
+    );
+    expect(cloud.getRequests, readsBeforeFailures + 1);
+    expect(_saved(first).single.id, offline.id);
+    expect(cloud.successfulWrites, isEmpty);
+
+    cloud.snapshotStatus = 200;
+    await first.connectCloudSync(_token);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(cloud.rows[offline.id]!['title'], offline.task);
+    expect(cloud.successfulWrites, [offline.id]);
+  });
+
+  test('a newer local edit survives acknowledgement of an in-flight update',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = Task(id: 'concurrent', task: 'Before', dueDate: _day);
+    cloud.rows[task.id] = ApiClient.taskToPayload(task);
+    await first.connectCloudSync(_token);
+    final original = _saved(first).single;
+    final requestArrived = cloud.nextWriteArrived = Completer<void>();
+    final release = cloud.releaseNextWrite = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    await first.saveTaskChanges(original, original.copyWith(task: 'First edit'));
+    final pull = first.pullCloudTasks();
+    await requestArrived.future.timeout(const Duration(seconds: 5));
+    final newer = _saved(first).single;
+    await first.saveTaskChanges(
+      newer, newer.copyWith(description: 'Second edit during upload'),
+    );
+    release.complete();
+    await pull;
+    await first.pullCloudTasks();
+    await second.connectCloudSync(_token);
+
+    expect(cloud.successfulWrites, [task.id, task.id]);
+    expect(_saved(second).single.task, 'First edit');
+    expect(_saved(second).single.description, 'Second edit during upload');
+    await first.disconnectCloudSync();
+    await Hive.box<List>('client_a').close();
+    await first.init();
+    await first.connectCloudSync(_token);
+    expect(cloud.successfulWrites, [task.id, task.id]);
+  });
+
+  test('a missing remote task confirms a queued deletion without re-upload',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = Task(id: 'delete-offline', task: 'Remove me', dueDate: _day);
+    cloud.rows[task.id] = ApiClient.taskToPayload(task);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    expect(await first.deleteTaskByReference(_saved(first).single), isTrue);
+    cloud.rows.remove(task.id);
+    await first.connectCloudSync(_token);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(_saved(first), isEmpty);
+    expect(cloud.deleteRequests, 1);
+    await first.pullCloudTasks();
+    expect(cloud.deleteRequests, 1);
+    expect(cloud.rows, isEmpty);
+    expect(cloud.successfulWrites, isEmpty);
+  });
+
   test('I03 optional sync replays a nested Magic Todo checklist once', () async {
     await initialize();
     addTearDown(cleanUp);
@@ -732,13 +855,17 @@ class _ControlledCloud {
   bool invalidWriteAcknowledgement = false;
   bool completeSnapshot = true;
   int snapshotStatus = 200;
+  String sessionOwner = 'fixture-owner';
   String snapshotOwner = 'fixture-owner';
   final unavailableWrites = <String>{};
   final deleteBeforePut = <String>{};
   final successfulWrites = <String>[];
   bool withholdAuthentication = false;
   int getRequests = 0;
+  int deleteRequests = 0;
   int maxSockets = 0;
+  Completer<void>? nextWriteArrived;
+  Completer<void>? releaseNextWrite;
 
   String get api => 'http://127.0.0.1:${server.port}';
 
@@ -783,8 +910,9 @@ class _ControlledCloud {
     if (request.headers.value('authorization') != 'Bearer $_token') {
       response.statusCode = 401;
     } else if (request.uri.path == '/sync/session') {
-      data = {'user_id': 'fixture-owner'};
+      data = {'user_id': sessionOwner};
     } else if (request.method == 'DELETE') {
+      deleteRequests++;
       final id = request.uri.pathSegments.last;
       if (rows.remove(id) == null) response.statusCode = 404;
       notify('task_deleted', {'task_id': id});
@@ -806,6 +934,12 @@ class _ControlledCloud {
     } else {
       final body = (jsonDecode(await utf8.decoder.bind(request).join()) as Map)
           .cast<String, dynamic>();
+      final release = releaseNextWrite;
+      if (release != null) {
+        releaseNextWrite = null;
+        nextWriteArrived?.complete();
+        await release.future;
+      }
       final id = request.method == 'POST'
           ? body['task_id'] as String
           : request.uri.pathSegments.last;

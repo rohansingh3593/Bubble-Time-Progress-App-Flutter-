@@ -276,11 +276,15 @@ Future<Task?> showTaskFormDialog(
     if (dialogContext.mounted) Navigator.pop(dialogContext);
   }
 
+  RawDialogRoute<Object?>? dialogRoute;
   try {
     return await showDialog<Task>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
+      builder: (context) {
+        final route = ModalRoute.of(context);
+        if (route is RawDialogRoute<Object?>) dialogRoute = route;
+        return StatefulBuilder(
         builder: (context, setDialogState) => PopScope(
             canPop: false,
             onPopInvokedWithResult: (didPop, _) {
@@ -1071,44 +1075,35 @@ Future<Task?> showTaskFormDialog(
                             onChanged: (value) async {
                               if (value == null) return;
                               if (value == '__add_category__') {
-                                final controller = TextEditingController();
-                                try {
-                                  final added = await showDialog<String>(
-                                      context: context,
-                                      builder: (context) => AlertDialog(
-                                              title: const Text('Add Category'),
-                                              content: TextField(
-                                                  controller: controller,
-                                                  decoration:
-                                                      const InputDecoration(
-                                                          hintText:
-                                                              'Category name')),
-                                              actions: [
-                                                TextButton(
-                                                    onPressed: () =>
-                                                        Navigator.pop(context),
-                                                    child:
-                                                        const Text('Cancel')),
-                                                TextButton(
-                                                    onPressed: () =>
-                                                        Navigator.pop(
-                                                            context,
-                                                            controller.text
-                                                                .trim()),
-                                                    child: const Text('Save'))
-                                              ]));
+                                var name = '';
+                                final added = await showDialog<String>(
+                                    context: context,
+                                    builder: (context) => AlertDialog(
+                                            title: const Text('Add Category'),
+                                            content: TextField(
+                                                onChanged: (value) => name = value,
+                                                decoration:
+                                                    const InputDecoration(
+                                                        hintText:
+                                                            'Category name')),
+                                            actions: [
+                                              TextButton(
+                                                  onPressed: () =>
+                                                      Navigator.pop(context),
+                                                  child: const Text('Cancel')),
+                                              TextButton(
+                                                  onPressed: () => Navigator.pop(
+                                                      context, name.trim()),
+                                                  child: const Text('Save'))
+                                            ]));
+                                if (!context.mounted) return;
+                                if (added != null && added.isNotEmpty) {
+                                  await hiveService.addCategory(added);
                                   if (!context.mounted) return;
-                                  if (added != null && added.isNotEmpty) {
-                                    await hiveService.addCategory(added);
-                                    if (!context.mounted) return;
-                                    if (!categories.contains(added)) {
-                                      categories.add(added);
-                                    }
-                                    setDialogState(
-                                        () => selectedCategory = added);
+                                  if (!categories.contains(added)) {
+                                    categories.add(added);
                                   }
-                                } finally {
-                                  controller.dispose();
+                                  setDialogState(() => selectedCategory = added);
                                 }
                               } else {
                                 setDialogState(() => selectedCategory = value);
@@ -1144,46 +1139,36 @@ Future<Task?> showTaskFormDialog(
                                 if (value == '__none__') {
                                   setDialogState(() => selectedDelegate = null);
                                 } else if (value == '__add_delegate__') {
-                                  final controller = TextEditingController();
-                                  try {
-                                    final added = await showDialog<String>(
-                                        context: context,
-                                        builder: (context) => AlertDialog(
-                                                title:
-                                                    const Text('Add Delegate'),
-                                                content: TextField(
-                                                    controller: controller,
-                                                    decoration:
-                                                        const InputDecoration(
-                                                            hintText:
-                                                                'Person name')),
-                                                actions: [
-                                                  TextButton(
-                                                      onPressed: () =>
-                                                          Navigator.pop(
-                                                              context),
-                                                      child:
-                                                          const Text('Cancel')),
-                                                  TextButton(
-                                                      onPressed: () =>
-                                                          Navigator.pop(
-                                                              context,
-                                                              controller.text
-                                                                  .trim()),
-                                                      child: const Text('Save'))
-                                                ]));
+                                  var name = '';
+                                  final added = await showDialog<String>(
+                                      context: context,
+                                      builder: (context) => AlertDialog(
+                                              title:
+                                                  const Text('Add Delegate'),
+                                              content: TextField(
+                                                  onChanged: (value) => name = value,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                          hintText:
+                                                              'Person name')),
+                                              actions: [
+                                                TextButton(
+                                                    onPressed: () =>
+                                                        Navigator.pop(context),
+                                                    child: const Text('Cancel')),
+                                                TextButton(
+                                                    onPressed: () => Navigator.pop(
+                                                        context, name.trim()),
+                                                    child: const Text('Save'))
+                                              ]));
+                                  if (!context.mounted) return;
+                                  if (added != null && added.isNotEmpty) {
+                                    await hiveService.addDelegate(added);
                                     if (!context.mounted) return;
-                                    if (added != null && added.isNotEmpty) {
-                                      await hiveService.addDelegate(added);
-                                      if (!context.mounted) return;
-                                      if (!delegates.contains(added)) {
-                                        delegates.add(added);
-                                      }
-                                      setDialogState(
-                                          () => selectedDelegate = added);
+                                    if (!delegates.contains(added)) {
+                                      delegates.add(added);
                                     }
-                                  } finally {
-                                    controller.dispose();
+                                    setDialogState(() => selectedDelegate = added);
                                   }
                                 } else {
                                   setDialogState(
@@ -1346,14 +1331,6 @@ Future<Task?> showTaskFormDialog(
                             nameError = null;
                           });
                           try {
-                            for (final instruction in draftInstructions) {
-                              await hiveService.saveInstruction(
-                                instruction.copyWith(
-                                    linkedTask:
-                                        InstructionRule.encodeLinks([name])),
-                              );
-                            }
-                            if (!context.mounted) return;
                             final result = Task(
                               id: taskId,
                               legacyCloudId: initialTask?.legacyCloudId,
@@ -1388,6 +1365,13 @@ Future<Task?> showTaskFormDialog(
                                   repeatTask ? routineEnabled : true,
                             );
                             if (onSave != null) await onSave(result);
+                            for (final instruction in draftInstructions) {
+                              await hiveService.saveInstruction(
+                                instruction.copyWith(
+                                    linkedTask:
+                                        InstructionRule.encodeLinks([name])),
+                              );
+                            }
                             if (context.mounted) {
                               Navigator.of(context).pop(result);
                             }
@@ -1405,10 +1389,11 @@ Future<Task?> showTaskFormDialog(
                 ),
               ],
             )),
-      ),
+        );
+      },
     );
   } finally {
-    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await dialogRoute?.completed;
     nameController.dispose();
     descriptionController.dispose();
     for (final phase in projectPhases) {
@@ -1598,18 +1583,8 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
   InstructionRule? initialInstruction,
   bool saveImmediately = true,
 }) async {
-  final nameController =
-      TextEditingController(text: initialInstruction?.name ?? '');
-  final descriptionController =
-      TextEditingController(text: initialInstruction?.description ?? '');
-  final bonusController =
-      TextEditingController(text: '${initialInstruction?.bonusPoints ?? 20}');
-  final xpController =
-      TextEditingController(text: '${initialInstruction?.pointsEarned ?? 5}');
-  final unitController = TextEditingController(
-      text: initialInstruction?.unit.isNotEmpty == true
-          ? initialInstruction!.unit
-          : 'km');
+  var name = initialInstruction?.name ?? '';
+  var description = initialInstruction?.description ?? '';
   var repeatType =
       initialInstruction?.repeatType ?? InstructionRule.repeatDaily;
   var instructionType = InstructionRule.typeMultipleOption;
@@ -1662,12 +1637,14 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                    controller: nameController,
+                TextFormField(
+                    initialValue: name,
+                    onChanged: (value) => name = value,
                     decoration:
                         const InputDecoration(labelText: 'Instruction Name')),
-                TextField(
-                    controller: descriptionController,
+                TextFormField(
+                    initialValue: description,
+                    onChanged: (value) => description = value,
                     maxLines: 2,
                     decoration:
                         const InputDecoration(labelText: 'Description')),
@@ -1849,10 +1826,8 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
               InstructionRule(
                 id: initialInstruction?.id ??
                     'instruction_${DateTime.now().microsecondsSinceEpoch}',
-                name: nameController.text.trim().isEmpty
-                    ? 'Instruction'
-                    : nameController.text.trim(),
-                description: descriptionController.text.trim(),
+                name: name.trim().isEmpty ? 'Instruction' : name.trim(),
+                description: description.trim(),
                 linkedTask: InstructionRule.encodeLinks([taskName]),
                 linkedPhase: linkedPhase.trim(),
                 repeatType: repeatType,
@@ -1860,8 +1835,8 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                 unit: '',
                 levels: const [],
                 options: options,
-                bonusPoints: int.tryParse(bonusController.text.trim()) ?? 20,
-                pointsEarned: int.tryParse(xpController.text.trim()) ?? 5,
+                bonusPoints: initialInstruction?.bonusPoints ?? 20,
+                pointsEarned: initialInstruction?.pointsEarned ?? 5,
                 colorValue: colorValue,
                 enabled: enabled,
                 streakTracking: streakTracking,
@@ -1877,11 +1852,6 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
       ),
     ),
   );
-  nameController.dispose();
-  descriptionController.dispose();
-  bonusController.dispose();
-  xpController.dispose();
-  unitController.dispose();
   if (instruction != null && saveImmediately) {
     await hiveService.saveInstruction(instruction);
   }

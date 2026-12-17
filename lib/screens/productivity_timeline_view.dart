@@ -1138,10 +1138,10 @@ class _RewardMoneyCard extends StatelessWidget {
 
   Future<void> _showWithdrawDialog(
       BuildContext context, RewardMoneySummary summary) async {
-    final amountController = TextEditingController();
-    final reasonController = TextEditingController();
-    final goalController = TextEditingController();
-    final noteController = TextEditingController();
+    var amountText = '';
+    var reason = '';
+    var goalName = '';
+    var note = '';
     final formKey = GlobalKey<FormState>();
     final saved = await showDialog<bool>(
       context: context,
@@ -1162,7 +1162,7 @@ class _RewardMoneyCard extends StatelessWidget {
                       style: TextStyle(fontWeight: FontWeight.w600)),
                 ),
                 TextFormField(
-                  controller: amountController,
+                  onChanged: (value) => amountText = value,
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(labelText: 'Amount (₹)'),
                   validator: (value) {
@@ -1177,18 +1177,18 @@ class _RewardMoneyCard extends StatelessWidget {
                   },
                 ),
                 TextFormField(
-                  controller: reasonController,
+                  onChanged: (value) => reason = value,
                   decoration: InputDecoration(labelText: 'Reason'),
                   validator: (value) => value == null || value.trim().isEmpty
                       ? 'Enter a reason'
                       : null,
                 ),
                 TextField(
-                    controller: goalController,
+                    onChanged: (value) => goalName = value,
                     decoration:
                         InputDecoration(labelText: 'Goal linked (optional)')),
                 TextField(
-                    controller: noteController,
+                    onChanged: (value) => note = value,
                     maxLines: 2,
                     decoration: InputDecoration(labelText: 'Note')),
               ],
@@ -1209,18 +1209,14 @@ class _RewardMoneyCard extends StatelessWidget {
         ],
       ),
     );
-    final amount = int.tryParse(amountController.text.trim()) ?? 0;
-    final reason = reasonController.text.trim();
-    final goalName = goalController.text.trim();
-    final note = noteController.text.trim();
-    amountController.dispose();
-    reasonController.dispose();
-    goalController.dispose();
-    noteController.dispose();
     if (saved != true) return;
+    final amount = int.tryParse(amountText.trim()) ?? 0;
     try {
       await hiveService.withdrawRewardMoney(
-          amountRupees: amount, reason: reason, goalName: goalName, note: note);
+          amountRupees: amount,
+          reason: reason.trim(),
+          goalName: goalName.trim(),
+          note: note.trim());
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Spending recorded')));
@@ -1234,8 +1230,8 @@ class _RewardMoneyCard extends StatelessWidget {
   Future<void> _showFundGoalDialog(
       BuildContext context, RewardGoal goal) async {
     final summary = hiveService.getRewardMoneySummary();
-    final amountController = TextEditingController();
-    final noteController = TextEditingController();
+    var amountText = '';
+    var note = '';
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1248,11 +1244,11 @@ class _RewardMoneyCard extends StatelessWidget {
                 'Available: ${_formatRupees(summary.availableRupees)} • Remaining: ${_formatRupees(goal.remainingAmountRupees)}',
                 style: TextStyle(fontWeight: FontWeight.w600)),
             TextField(
-                controller: amountController,
+                onChanged: (value) => amountText = value,
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(labelText: 'Amount (₹)')),
             TextField(
-                controller: noteController,
+                onChanged: (value) => note = value,
                 decoration: InputDecoration(labelText: 'Note (Optional)')),
           ],
         ),
@@ -1266,14 +1262,11 @@ class _RewardMoneyCard extends StatelessWidget {
         ],
       ),
     );
-    final amount = int.tryParse(amountController.text.trim()) ?? 0;
-    final note = noteController.text.trim();
-    amountController.dispose();
-    noteController.dispose();
     if (saved != true) return;
+    final amount = int.tryParse(amountText.trim()) ?? 0;
     try {
       await hiveService.fundRewardGoal(
-          goal: goal, amountRupees: amount, note: note);
+          goal: goal, amountRupees: amount, note: note.trim());
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Goal funding saved')));
@@ -1285,13 +1278,11 @@ class _RewardMoneyCard extends StatelessWidget {
   }
 
   Future<void> _showGoalDialog(BuildContext context, [RewardGoal? goal]) async {
-    final nameController = TextEditingController(text: goal?.name ?? '');
-    final targetController = TextEditingController(
-        text: goal == null ? '' : '${goal.targetAmountRupees}');
-    final descriptionController =
-        TextEditingController(text: goal?.description ?? '');
-    final deadlineController = TextEditingController(
-        text: goal?.deadline == null ? '' : _formatIsoDate(goal!.deadline!));
+    var name = goal?.name ?? '';
+    var targetText = goal == null ? '' : '${goal.targetAmountRupees}';
+    var description = goal?.description ?? '';
+    final deadline = goal?.deadline;
+    var deadlineText = deadline == null ? '' : _formatIsoDate(deadline);
     var priority = goal?.priority ?? 'Medium';
     var imagePath = goal?.imagePath ?? '';
     final saved = await showDialog<RewardGoal>(
@@ -1303,20 +1294,24 @@ class _RewardMoneyCard extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                    controller: nameController,
+                TextFormField(
+                    initialValue: name,
+                    onChanged: (value) => name = value,
                     decoration: InputDecoration(labelText: 'Goal Name')),
-                TextField(
-                    controller: targetController,
+                TextFormField(
+                    initialValue: targetText,
+                    onChanged: (value) => targetText = value,
                     keyboardType: TextInputType.number,
                     decoration:
                         InputDecoration(labelText: 'Target Amount (₹)')),
-                TextField(
-                    controller: descriptionController,
+                TextFormField(
+                    initialValue: description,
+                    onChanged: (value) => description = value,
                     maxLines: 2,
                     decoration: InputDecoration(labelText: 'Description')),
-                TextField(
-                    controller: deadlineController,
+                TextFormField(
+                    initialValue: deadlineText,
+                    onChanged: (value) => deadlineText = value,
                     decoration: InputDecoration(
                         labelText: 'Deadline (YYYY-MM-DD, Optional)')),
                 DropdownButtonFormField<String>(
@@ -1387,20 +1382,18 @@ class _RewardMoneyCard extends StatelessWidget {
                 onPressed: () => Navigator.pop(context), child: Text('Cancel')),
             ElevatedButton(
               onPressed: () {
-                final target = int.tryParse(targetController.text.trim()) ?? 0;
+                final target = int.tryParse(targetText.trim()) ?? 0;
                 Navigator.pop(
                   context,
                   RewardGoal(
                     id: goal?.id ??
                         'goal_${DateTime.now().microsecondsSinceEpoch}',
-                    name: nameController.text.trim().isEmpty
-                        ? 'Reward Goal'
-                        : nameController.text.trim(),
+                    name: name.trim().isEmpty ? 'Reward Goal' : name.trim(),
                     targetAmountRupees: target,
                     savedAmountRupees: goal?.savedAmountRupees ?? 0,
                     imagePath: imagePath,
-                    description: descriptionController.text.trim(),
-                    deadline: DateTime.tryParse(deadlineController.text.trim()),
+                    description: description.trim(),
+                    deadline: DateTime.tryParse(deadlineText.trim()),
                     priority: priority,
                     createdAt: goal?.createdAt ?? DateTime.now(),
                   ),
@@ -1412,10 +1405,6 @@ class _RewardMoneyCard extends StatelessWidget {
         ),
       ),
     );
-    nameController.dispose();
-    targetController.dispose();
-    descriptionController.dispose();
-    deadlineController.dispose();
     if (saved != null) await hiveService.saveRewardGoal(saved);
   }
 

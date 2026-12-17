@@ -1,0 +1,285 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+import 'package:momentum/models/task_model.dart';
+import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/services/recovery_import_service.dart';
+
+const _date = '2024-02-29';
+final _day = DateTime(2024, 2, 29);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('leap-day recovery restores journal and schedules exactly once',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('momentum-import-');
+    Hive.init(directory.path);
+    addTearDown(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
+    final store = HiveService.forTesting(
+      boxName: 'reviewed_import',
+      apiBaseUrl: '',
+      webSocketUrl: '',
+    );
+    await store.init();
+    var box = Hive.box<List>('reviewed_import');
+    final importer = RecoveryImportService(box);
+    final bundle = _bundle(
+      tasks: [
+        _task(hourSlot: 0),
+        _task(
+            id: 'repeat',
+            hourSlot: 23,
+            repeat: true,
+            repeatFrequency: 'Daily',
+            delegatedTo: 'Ari'),
+      ],
+      journals: [_journal()],
+      settings: [_reviewed('setting')..['value'] = 'archived only'],
+    );
+
+    final plan = importer.plan(bundle);
+    expect(box.containsKey(_date), isFalse);
+    expect(plan.keys, contains(HiveService.dirtyProductivityKey(_date)));
+    await importer.importReviewed(bundle);
+    await box.close();
+    await store.init();
+    box = Hive.box<List>('reviewed_import');
+
+    final tasks = store
+        .getTasksForDate(_day)
+        .where((task) => !store.isDailyJournalTask(task))
+        .toList();
+    expect(tasks.map((task) => task.id), ['recovery:task', 'recovery:repeat']);
+    expect(tasks.map((task) => task.hourSlot), [0, 23]);
+    expect(tasks.last.repeatFrequency, 'Daily');
+    expect(tasks.last.delegatedTo, 'Ari');
+    expect(
+        store.getJournalEntryForDate(_day)?.reflection, 'Original reflection');
+    expect(store.getProductivitySnapshotForDate(_day).completedTasks, 3);
+    expect(box.containsKey(HiveService.dirtyProductivityKey(_date)), isFalse);
+    final archive =
+        jsonDecode(box.get(RecoveryImportService.archiveKey)!.single as String)
+            as Map;
+    expect((archive['settings'] as List).single['value'], 'archived only');
+    await expectLater(
+      RecoveryImportService(box).importReviewed(bundle),
+      throwsFormatException,
+    );
+    expect(store.getTasksForDate(_day), hasLength(3));
+  });
+
+  for (final invalid in <(String, String)>[
+    ('non-object envelope', '[]'),
+    (
+      'unsupported format',
+      '{"schema":2,"source":"com.example.momentum","sections":{}}'
+    ),
+    ('foreign application', '{"schema":1,"source":"foreign","sections":{}}'),
+    (
+      'missing section',
+      '{"schema":1,"source":"com.example.momentum","sections":{}}'
+    ),
+    ('empty bundle', _bundle()),
+    ('invalid row', _bundle(tasks: [null])),
+    ('empty evidence', _bundle(tasks: [_task()..['evidence'] = []])),
+    (
+      'non-text evidence',
+      _bundle(tasks: [
+        _task()..['evidence'] = [1]
+      ])
+    ),
+    ('blank ID', _bundle(tasks: [_task(id: '  ')])),
+    ('duplicate ID', _bundle(tasks: [_task(), _task()])),
+    ('overflow date', _bundle(tasks: [_task()..['date'] = '2023-02-29'])),
+    (
+      'non-date timestamp',
+      _bundle(tasks: [_task()..['date'] = '${_date}T23:00:00'])
+    ),
+    ('non-text description', _bundle(tasks: [_task()..['description'] = 5])),
+    ('non-boolean completion', _bundle(tasks: [_task()..['done'] = 'true'])),
+    ('negative minutes', _bundle(tasks: [_task()..['estimatedMinutes'] = -1])),
+    ('hour after 23', _bundle(tasks: [_task(hourSlot: 24)])),
+    ('missing cadence', _bundle(tasks: [_task(repeat: true)])),
+    ('invalid journal counts', _bundle(journals: [_journal(completed: 2)])),
+    (
+      'duplicate journal date',
+      _bundle(journals: [_journal(), _journal(id: 'journal-2')])
+    ),
+  ]) {
+    test('rejects ${invalid.$1} before writing any recovery rows', () async {
+      final box = _ImportBox();
+      await expectLater(
+        RecoveryImportService(box).importReviewed(invalid.$2),
+        throwsFormatException,
+      );
+      expect(box.records, isEmpty);
+      expect(box.writes, 0);
+    });
+  }
+
+  test('journal conflict and an existing archive both prevent overwrites',
+      () async {
+    const journalKey = '__journal__$_date';
+    final box = _ImportBox({
+      journalKey: ['existing journal'],
+      RecoveryImportService.archiveKey: ['old archive'],
+    });
+    final importer = RecoveryImportService(box);
+    await expectLater(
+      importer
+          .importReviewed(_bundle(tasks: [_task()], journals: [_journal()])),
+      throwsA(isA<FormatException>().having(
+        (error) => error.message,
+        'message',
+        contains('Journal already exists'),
+      )),
+    );
+    await expectLater(
+      importer.importReviewed(_bundle(tasks: [_task()])),
+      throwsA(isA<FormatException>().having(
+        (error) => error.message,
+        'message',
+        contains('Bundle already imported'),
+      )),
+    );
+    expect(box.records, {
+      journalKey: ['existing journal'],
+      RecoveryImportService.archiveKey: ['old archive'],
+    });
+    expect(box.writes, 0);
+  });
+
+  test('failed flush restores existing rows and allows a retry', () async {
+    final existing = Task(id: 'existing', task: 'Personal task', dueDate: _day);
+    final box = _ImportBox({
+      _date: [existing]
+    })
+      ..failNextFlush = true;
+    final input = _bundle(tasks: [_task()], journals: [_journal()]);
+    final importer = RecoveryImportService(box);
+    await expectLater(
+        importer.importReviewed(input), throwsA(isA<FileSystemException>()));
+    expect(box.records, {
+      _date: [existing]
+    });
+    expect(box.flushes, 2);
+
+    await importer.importReviewed(input);
+    expect(
+      box.get(_date)!.whereType<Task>().map((task) => task.id),
+      [existing.id, 'recovery:task'],
+    );
+    expect(box.get(RecoveryImportService.archiveKey), isNotNull);
+  });
+}
+
+Map<String, Object?> _reviewed(String id) => {
+      'id': id,
+      'reviewed': true,
+      'evidence': ['review capture']
+    };
+
+Map<String, Object?> _task({
+  String id = 'task',
+  int? hourSlot,
+  bool repeat = false,
+  String? repeatFrequency,
+  String? delegatedTo,
+}) =>
+    {
+      ..._reviewed(id),
+      'date': _date,
+      'task': 'Restore task',
+      'description': '',
+      'category': 'Personal',
+      'priority': 'Medium',
+      'status': 'Completed',
+      'done': true,
+      'repeatTask': repeat,
+      'repeatFrequency': repeatFrequency,
+      'urgent': false,
+      'important': true,
+      'estimatedMinutes': 10,
+      'routineEnabled': true,
+      'delegatedTo': delegatedTo,
+      'hourSlot': hourSlot,
+      'colorValue': 0xff112233,
+    };
+
+Map<String, Object?> _journal({String id = 'journal', int completed = 1}) => {
+      ..._reviewed(id),
+      'date': _date,
+      'mood': 'Happy',
+      'reflection': 'Original reflection',
+      'completedTasks': completed,
+      'totalTasks': 1,
+      'productivityScore': 10,
+    };
+
+String _bundle({
+  List<Object?> tasks = const [],
+  List<Object?> journals = const [],
+  List<Object?> settings = const [],
+}) =>
+    jsonEncode({
+      'schema': 1,
+      'source': 'com.example.momentum',
+      'sections': {
+        for (final section in RecoveryImportService.sections) section: const [],
+        'tasks': tasks,
+        'journals': journals,
+        'settings': settings,
+      },
+    });
+
+class _ImportBox implements Box<List> {
+  _ImportBox([Map<dynamic, List> initial = const {}]) : records = {...initial};
+
+  final Map<dynamic, List> records;
+  bool failNextFlush = false;
+  int writes = 0;
+  int flushes = 0;
+
+  @override
+  Iterable<dynamic> get keys => records.keys;
+
+  @override
+  bool containsKey(dynamic key) => records.containsKey(key);
+
+  @override
+  List? get(dynamic key, {List? defaultValue}) => records[key] ?? defaultValue;
+
+  @override
+  Future<void> putAll(Map<dynamic, List> entries) async {
+    writes++;
+    records.addAll(entries);
+  }
+
+  @override
+  Future<void> put(dynamic key, List value) async {
+    records[key] = value;
+  }
+
+  @override
+  Future<void> delete(dynamic key) async {
+    records.remove(key);
+  }
+
+  @override
+  Future<void> flush() async {
+    flushes++;
+    if (failNextFlush) {
+      failNextFlush = false;
+      throw const FileSystemException('Write could not be flushed');
+    }
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

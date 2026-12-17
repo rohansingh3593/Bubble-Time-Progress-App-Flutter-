@@ -513,8 +513,10 @@ class _JourneyChip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: color),
           SizedBox(width: 5),
-          Text(label,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          Flexible(
+            child: Text(label,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          ),
         ],
       ),
     );
@@ -652,14 +654,18 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
             SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _type,
+              isExpanded: true,
               decoration: InputDecoration(
                 labelText: 'Entry type',
                 border:
                     OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
               ),
               items: _types
-                  .map((type) =>
-                      DropdownMenuItem(value: type, child: Text(type)))
+                  .map((type) => DropdownMenuItem(
+                        value: type,
+                        child: Text(type,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ))
                   .toList(),
               onChanged: (value) => setState(() => _type = value ?? _type),
             ),
