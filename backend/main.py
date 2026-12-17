@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
@@ -82,8 +82,19 @@ async def configure_database_indexes():
         logger.warning("Legacy tasks have no owner. Set MOMENTUM_LEGACY_TASK_OWNER to migrate them.")
 
 
-def utc_now_iso() -> str:
-    return datetime.utcnow().isoformat()
+def utc_now_iso(previous: object = None) -> str:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if isinstance(previous, str):
+        try:
+            prior = datetime.fromisoformat(previous)
+        except ValueError:
+            return now.isoformat()
+        if prior.tzinfo is not None:
+            prior = prior.astimezone(timezone.utc).replace(tzinfo=None)
+        # The timestamp is also the revision token, so every write must advance it.
+        if now <= prior:
+            now = prior + timedelta(microseconds=1)
+    return now.isoformat()
 
 
 def authenticate_token(token: object) -> str | None:
@@ -279,20 +290,19 @@ async def create_task(
     task_data.pop("_id", None)
     validate_schedule(task_data)
     task_data["user_id"] = user_id
-    task_data["updated_at"] = utc_now_iso()
 
     task_id = task_data["task_id"]
     query = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
     schedule_changed = not SCHEDULE_FIELDS.isdisjoint(task_data)
     for _ in range(3):
-        current = await tasks_collection.find_one(query) if schedule_changed else None
+        current = await tasks_collection.find_one(query)
+        previous = current.get("updated_at") if current is not None else None
         changes = normalize_schedule(task_data, current) if schedule_changed else task_data
-        write_query = {**query, "updated_at": current.get("updated_at") if current else None}
-        if not schedule_changed:
-            write_query = query
         try:
             result = await tasks_collection.update_one(
-                write_query, {"$set": changes}, upsert=current is None
+                {**query, "updated_at": previous},
+                {"$set": {**changes, "updated_at": utc_now_iso(previous)}},
+                upsert=current is None,
             )
         except DuplicateKeyError:
             if await tasks_collection.find_one(query) is None:
@@ -327,33 +337,29 @@ async def update_task(
     validate_schedule(task_data)
     task_data["task_id"] = task_id
     task_data["user_id"] = user_id
-    task_data["updated_at"] = utc_now_iso()
 
     identity = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
     query = identity
     if expected_updated_at is not None:
         # An empty expectation represents a legacy row without a timestamp.
         query = {**identity, "updated_at": expected_updated_at or None}
-    if SCHEDULE_FIELDS.isdisjoint(task_data):
+    schedule_changed = not SCHEDULE_FIELDS.isdisjoint(task_data)
+    persisted = None
+    for _ in range(3):
+        current = await tasks_collection.find_one(query)
+        if current is None:
+            break
+        previous = current.get("updated_at")
+        changes = normalize_schedule(task_data, current) if schedule_changed else task_data
         persisted = await tasks_collection.find_one_and_update(
-            query, {"$set": task_data}, return_document=ReturnDocument.AFTER
+            {**query, "updated_at": previous},
+            {"$set": {**changes, "updated_at": utc_now_iso(previous)}},
+            return_document=ReturnDocument.AFTER,
         )
+        if persisted is not None:
+            break
     else:
-        persisted = None
-        for _ in range(3):
-            current = await tasks_collection.find_one(query)
-            if current is None:
-                break
-            changes = normalize_schedule(task_data, current)
-            # The existing calendar day or duration could change concurrently.
-            persisted = await tasks_collection.find_one_and_update(
-                {**query, "updated_at": current.get("updated_at")},
-                {"$set": changes}, return_document=ReturnDocument.AFTER,
-            )
-            if persisted is not None:
-                break
-        else:
-            raise HTTPException(status_code=409, detail="The task changed during the update. Retry.")
+        raise HTTPException(status_code=409, detail="The task changed during the update. Retry.")
     if persisted is None:
         if expected_updated_at is not None and await tasks_collection.find_one(identity, {"_id": 1}):
             raise HTTPException(status_code=409, detail="The task has changed since it was read.")

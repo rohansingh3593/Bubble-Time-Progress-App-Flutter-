@@ -2,8 +2,10 @@ import asyncio
 import hashlib
 import json
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from urllib.parse import urlencode
 
 from fastapi import WebSocketDisconnect
 from pymongo.errors import DuplicateKeyError
@@ -107,15 +109,33 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(main, "tasks_collection", collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main, "datetime", wraps=datetime) as clock,
         ):
+            instant = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+            clock.utcnow.return_value = instant.replace(tzinfo=None)
+            clock.now.return_value = instant
             self.assertEqual((await request(headers, "POST", body={**task, "category": 42}))[0], 422)
             status, created = await request(headers, "POST", body=task)
             self.assertEqual(status, 200)
-            from urllib.parse import urlencode
             query = urlencode({"expected_updated_at": created["task"]["updated_at"]}).encode()
-            self.assertEqual((await request(headers, "PUT", "/tasks/revision", {"title": "New"}, query))[0], 200)
+            status, updated = await request(headers, "PUT", "/tasks/revision", {"title": "New"}, query)
+            self.assertEqual(status, 200)
             self.assertEqual((await request(headers, "PUT", "/tasks/revision", {"title": "Stale"}, query))[0], 409)
             self.assertEqual((await collection.find_one({"task_id": "revision"}))["title"], "New")
+
+            clock.now.return_value -= timedelta(seconds=1)
+            previous = updated["task"]["updated_at"]
+            for method, path, changes in (
+                ("PUT", "/tasks/revision", {"start_time": "09:00"}),
+                ("POST", "/tasks", {**task, "title": "Saved again"}),
+            ):
+                status, saved = await request(headers, method, path, changes)
+                self.assertEqual(status, 200)
+                current = saved["task"]["updated_at"]
+                self.assertGreater(datetime.fromisoformat(current), datetime.fromisoformat(previous))
+                query = urlencode({"expected_updated_at": previous}).encode()
+                self.assertEqual((await request(headers, "PUT", "/tasks/revision", {"title": "Stale"}, query))[0], 409)
+                previous = current
 
     async def test_disconnect_during_broadcast_keeps_next_peer(self):
         manager = main.WebSocketManager()
@@ -230,6 +250,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_or_missing_update_does_not_broadcast(self):
         headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
         collection = TaskCollection()
+        collection.rows.append({"_id": "3", "task_id": "owned", "user_id": "alice"})
         with (
             patch.object(main, "tasks_collection", collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
@@ -248,7 +269,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(collection, "find_one_and_update",
                               side_effect=RuntimeError("fixture write failure")):
                 with self.assertRaisesRegex(RuntimeError, "fixture write failure"):
-                    await request(headers, "PUT", "/tasks/legacy", {"done": True})
+                    await request(headers, "PUT", "/tasks/owned", {"done": True})
             broadcast.assert_not_awaited()
 
     async def test_complete_snapshot_is_opt_in_and_owner_scoped(self):
