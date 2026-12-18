@@ -1,7 +1,10 @@
 name: Verify Production Signing
-
+run: |
+  echo "Branch: ${{ github.ref_name }}"
+  echo "Commit: ${{ github.sha }}"
 on:
   workflow_dispatch:
+  push:
 
 permissions:
   contents: read
