@@ -1,7 +1,5 @@
 name: Verify Production Signing
-run: |
-  echo "Branch: ${{ github.ref_name }}"
-  echo "Commit: ${{ github.sha }}"
+
 on:
   workflow_dispatch:
   push:
@@ -15,6 +13,11 @@ jobs:
     environment: production
 
     steps:
+      - name: Log branch and commit
+        shell: bash
+        run: |
+          printf 'Branch: %s\nCommit: %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA"
+
       - name: Verify signing credentials
         shell: bash
         env:
