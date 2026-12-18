@@ -1,0 +1,78 @@
+name: Verify Production Signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-signing:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Verify signing credentials
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_TYPE: ${{ vars.MOMENTUM_KEYSTORE_TYPE }}
+          EXPECTED_SHA256: ${{ vars.MOMENTUM_SIGNING_CERT_SHA256 }}
+
+        run: |
+          set -euo pipefail
+          umask 077
+
+          : "${KEYSTORE_BASE64:?Missing keystore}"
+          : "${STORE_PASSWORD:?Missing store password}"
+          : "${KEY_ALIAS:?Missing key alias}"
+          : "${KEY_PASSWORD:?Missing key password}"
+          : "${KEYSTORE_TYPE:?Missing keystore type}"
+          : "${EXPECTED_SHA256:?Missing expected fingerprint}"
+
+          TEMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TEMP_DIR"' EXIT
+
+          KEYSTORE="$TEMP_DIR/momentum.keystore"
+
+          printf '%s' "$KEYSTORE_BASE64" |
+            base64 --decode > "$KEYSTORE"
+
+          # Verify keystore password and alias.
+          keytool -list \
+            -keystore "$KEYSTORE" \
+            -storetype "$KEYSTORE_TYPE" \
+            -storepass:env STORE_PASSWORD \
+            -alias "$KEY_ALIAS" > /dev/null
+
+          # Verify access to the private signing key.
+          keytool -certreq \
+            -keystore "$KEYSTORE" \
+            -storetype "$KEYSTORE_TYPE" \
+            -storepass:env STORE_PASSWORD \
+            -keypass:env KEY_PASSWORD \
+            -alias "$KEY_ALIAS" \
+            -file "$TEMP_DIR/check.csr"
+
+          # Extract public certificate fingerprint.
+          ACTUAL_SHA256=$(keytool -exportcert \
+            -keystore "$KEYSTORE" \
+            -storetype "$KEYSTORE_TYPE" \
+            -storepass:env STORE_PASSWORD \
+            -alias "$KEY_ALIAS" |
+            sha256sum | awk '{print $1}')
+
+          EXPECTED=$(printf '%s' "$EXPECTED_SHA256" |
+            tr -d '[:space:]:' |
+            tr '[:upper:]' '[:lower:]')
+
+          if [ "$ACTUAL_SHA256" != "$EXPECTED" ]; then
+            echo "FAIL: Production certificate mismatch"
+            exit 1
+          fi
+
+          echo "PASS: Keystore and signing credentials verified"
+          echo "PASS: Production certificate matches"
