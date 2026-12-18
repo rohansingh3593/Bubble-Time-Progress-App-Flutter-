@@ -8,10 +8,9 @@ import os
 import re
 import subprocess
 import time
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlencode, urlsplit
 
 from verify_apk import verify, verify_signer
 
@@ -112,30 +111,41 @@ class GitHub:
     def __init__(self):
         repo = os.environ["GITHUB_REPOSITORY"]
         require(re.fullmatch(r"[\w.-]+/[\w.-]+", repo), "Invalid GitHub repository name")
-        self.repo = f"https://api.github.com/repos/{repo}"
+        self.repo_path = f"/repos/{repo}"
         self.token = os.environ["GH_TOKEN"]
 
     def request(self, method, path, *, payload=None, upload=None, missing=False):
-        url = path if upload else self.repo + path
         headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-                   "X-GitHub-Api-Version": "2022-11-28"}
+                   "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Momentum-Android-Release"}
         data = json_bytes(payload) if payload is not None else None
-        if upload:
-            require(url.startswith(self.repo.replace("api.github.com", "uploads.github.com") + "/releases/"),
+        if upload is not None:
+            host = "uploads.github.com"
+            destination = urlsplit(path)
+            upload_path = re.escape(self.repo_path) + r"/releases/[1-9][0-9]*/assets"
+            require(destination.scheme == "https" and destination.netloc == host and
+                    re.fullmatch(upload_path, destination.path) and not destination.fragment,
                     "Unexpected GitHub release upload destination")
+            target = destination.path + ("?" + destination.query if destination.query else "")
             data, size, mime = upload
             headers.update({"Content-Type": mime, "Content-Length": str(size)})
-        elif data is not None:
-            headers["Content-Type"] = "application/json"
-        request = Request(url, method=method, data=data, headers=headers)
+        else:
+            host = "api.github.com"
+            require(path.startswith("/") and not path.startswith("//"), "Expected a repository-relative GitHub API path")
+            target = self.repo_path + path
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+
+        # Send the token only to the selected HTTPS origin and reject redirects.
+        connection = HTTPSConnection(host, timeout=300 if upload is not None else 30)
         try:
-            with urlopen(request, timeout=300 if upload else 30) as response:
-                if response.status != 204:
-                    return json.load(response)
-        except HTTPError as error:
-            if missing and error.code == 404:
-                return None
-            raise ValueError(f"GitHub {method} request failed with HTTP {error.code}") from None
+            connection.request(method, target, body=data, headers=headers)
+            with connection.getresponse() as response:
+                if response.status == 204 or (missing and response.status == 404):
+                    return None
+                require(200 <= response.status < 300, f"GitHub {method} request failed with HTTP {response.status}")
+                return json.load(response)
+        finally:
+            connection.close()
 
     def load_ledger(self, baseline):
         info = self.request("GET", f"/contents/{LEDGER}?ref={BRANCH}", missing=True)
@@ -340,7 +350,7 @@ def main():
             entry = next((row for row in ledger["releases"] if row["commit"] == commit), None)
             require(entry, "No production reservation exists for the exact checked-out commit")
             publish(github, ledger, file_sha, entry, args.apk, args.aapt, args.apksigner)
-    except (KeyError, OSError, ValueError, URLError, subprocess.CalledProcessError) as error:
+    except (KeyError, OSError, ValueError, HTTPException, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 
 

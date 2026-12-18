@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import io
 import json
 import os
 import tempfile
@@ -67,6 +68,60 @@ class PublishingFixture(LedgerFixture):
         elif not (path == "/releases/12" and method == "GET"):
             raise AssertionError(f"Unexpected GitHub request {method} {path}")
         return copy.deepcopy(self.release)
+
+
+class GitHubTransportTests(unittest.TestCase):
+    def setUp(self):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "test/project", "GH_TOKEN": "fixture"}):
+            self.github = release.GitHub()
+
+    def test_asset_upload_streams_to_the_expected_https_repository(self):
+        apk = io.BytesIO(b"apk")
+        with patch("production_release.HTTPSConnection") as connect:
+            connection = connect.return_value
+            response = connection.getresponse.return_value.__enter__.return_value
+            response.status = 201
+            response.read.return_value = b'{"id": 1}'
+            result = self.github.request("POST", "https://uploads.github.com/repos/test/project/releases/12/assets?name=app.apk",
+                                         upload=(apk, 3, "application/vnd.android.package-archive"))
+
+        self.assertEqual(result, {"id": 1})
+        connect.assert_called_once_with("uploads.github.com", timeout=300)
+        self.assertEqual(connection.request.call_args.args,
+                         ("POST", "/repos/test/project/releases/12/assets?name=app.apk"))
+        self.assertIs(connection.request.call_args.kwargs["body"], apk)
+        headers = connection.request.call_args.kwargs["headers"]
+        self.assertEqual(headers["Content-Length"], "3")
+        self.assertEqual(headers["Authorization"], "Bearer fixture")
+        self.assertIn("User-Agent", headers)
+        connection.close.assert_called_once()
+
+    def test_upload_rejects_unexpected_origins_and_paths_before_sending_credentials(self):
+        for destination in ("http://uploads.github.com/repos/test/project/releases/12/assets",
+                            "https://example.invalid/repos/test/project/releases/12/assets",
+                            "https://uploads.github.com/repos/other/project/releases/12/assets",
+                            "https://uploads.github.com/repos/test/project/releases/12"):
+            with self.subTest(destination=destination), patch("production_release.HTTPSConnection") as connect:
+                with self.assertRaisesRegex(ValueError, "Unexpected GitHub release upload destination"):
+                    self.github.request("POST", destination, upload=(b"apk", 3, "application/octet-stream"))
+                connect.assert_not_called()
+
+    def test_api_handles_missing_responses_without_following_redirects(self):
+        with patch("production_release.HTTPSConnection") as connect:
+            connection = connect.return_value
+            response = connection.getresponse.return_value.__enter__.return_value
+            response.status = 404
+            self.assertIsNone(self.github.request("GET", "/releases/12", missing=True))
+            response.status = 302
+            with self.assertRaisesRegex(ValueError, "failed with HTTP 302"):
+                self.github.request("GET", "/releases/12", missing=True)
+            self.assertEqual(connect.call_count, 2)
+            self.assertEqual(connection.request.call_count, 2)
+            self.assertEqual(connection.close.call_count, 2)
+            connect.assert_called_with("api.github.com", timeout=30)
+            connection.request.assert_called_with("GET", "/repos/test/project/releases/12", body=None,
+                                                  headers=connection.request.call_args.kwargs["headers"])
+            response.getheader.assert_not_called()
 
 
 class ProductionReleaseTests(unittest.TestCase):

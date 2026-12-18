@@ -104,6 +104,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
       - uses: ./.github/actions/flutter
         if: steps.version.outputs.complete != 'true'
         with:
@@ -190,7 +191,7 @@ jobs:
             echo 'Production signing key does not match the approved certificate.' >&2
             exit 1
           fi
-          flutter build apk --flavor safe --release --target lib/main.dart \
+          bash tool/ci/build_android_apk.sh --flavor safe --release --target lib/main.dart \
             --target-platform android-arm,android-arm64,android-x64 \
             --build-name "$MOMENTUM_RELEASE_VERSION_NAME" --build-number "$MOMENTUM_RELEASE_VERSION_CODE" \
             --dart-define="MOMENTUM_CLOUD_SYNC_ENABLED=$CLOUD_SYNC_ENABLED" \

@@ -9,9 +9,14 @@ on:
       - 'android/app/build.gradle.kts'
       - 'lib/services/**'
       - 'tool/ci/android_upgrade_*'
+      - 'tool/ci/build_android_apk.sh'
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   builds:
@@ -19,6 +24,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
+      fail-fast: false
+      # Each job uses its own runner. Later jobs can restore the first Gradle cache.
+      max-parallel: 1
       matrix:
         include:
           - { stage: A, code: 101 }
@@ -33,6 +41,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
       - uses: ./.github/actions/flutter
         with:
           version: '3.50.3'
@@ -46,13 +55,14 @@ jobs:
           export MOMENTUM_UPGRADE_KEYSTORE_PATH="$RUNNER_TEMP/build-upgrade.p12"
           export MOMENTUM_UPGRADE_KEYSTORE_TYPE=PKCS12
           export MOMENTUM_UPGRADE_KEY_ALIAS=upgrade
-          export MOMENTUM_UPGRADE_KEYSTORE_PASSWORD="$(openssl rand -hex 20)"
+          MOMENTUM_UPGRADE_KEYSTORE_PASSWORD=$(openssl rand -hex 20)
+          export MOMENTUM_UPGRADE_KEYSTORE_PASSWORD
           export MOMENTUM_UPGRADE_KEY_PASSWORD="$MOMENTUM_UPGRADE_KEYSTORE_PASSWORD"
           trap 'rm -f "$MOMENTUM_UPGRADE_KEYSTORE_PATH"' EXIT
           keytool -genkeypair -keystore "$MOMENTUM_UPGRADE_KEYSTORE_PATH" -storetype PKCS12 \
             -storepass:env MOMENTUM_UPGRADE_KEYSTORE_PASSWORD -alias upgrade \
             -keyalg RSA -keysize 2048 -validity 2 -dname CN=DisposableUpgradeBuild
-          flutter build apk --release --flavor upgrade \
+          bash tool/ci/build_android_apk.sh --release --flavor upgrade \
             --target tool/ci/android_upgrade_fixture.dart \
             --dart-define="MOMENTUM_UPGRADE_FIXTURE=$QA_STAGE" \
             --build-name "0.0.$QA_CODE" --build-number "$QA_CODE" \
@@ -93,7 +103,8 @@ jobs:
       - name: Sign the independent QA APKs with one disposable emulator key
         run: |
           keyfile="$RUNNER_TEMP/emulator-upgrade.p12"
-          export QA_STORE_PASSWORD="$(openssl rand -hex 20)"
+          QA_STORE_PASSWORD=$(openssl rand -hex 20)
+          export QA_STORE_PASSWORD
           trap 'rm -f "$keyfile"' EXIT
           keytool -genkeypair -keystore "$keyfile" -storetype PKCS12 \
             -storepass:env QA_STORE_PASSWORD -alias upgrade \
