@@ -22,13 +22,19 @@ case "$sequence" in
   *) echo 'Invalid upgrade sequence.' >&2; exit 1 ;;
 esac
 
-aapt=$(find "$ANDROID_HOME/build-tools" -type f \( -name aapt -o -name aapt.exe \) | sort -V | tail -1)
-[[ -n "$aapt" ]]
-apksigner="$(dirname "$aapt")/apksigner"
+build_tools_version=${ANDROID_BUILD_TOOLS:-36.0.0}
+sdk_tools="$ANDROID_HOME/build-tools/$build_tools_version"
+aapt="$sdk_tools/aapt"
+apksigner="$sdk_tools/apksigner"
 python_command=python3
-if [[ "$aapt" == *.exe ]]; then
+if [[ -f "$aapt.exe" ]]; then
+  aapt+=.exe
   apksigner+=.bat
   python_command=python
+fi
+if [[ ! -x "$aapt" || ! -x "$apksigner" ]]; then
+  echo "Install Android SDK Build Tools $build_tools_version for upgrade QA." >&2
+  exit 1
 fi
 
 for stage in "${stages[@]}"; do

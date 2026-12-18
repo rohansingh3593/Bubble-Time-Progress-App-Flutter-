@@ -10,6 +10,7 @@ on:
       - 'lib/services/**'
       - 'tool/ci/android_upgrade_*'
       - 'tool/ci/build_android_apk.sh'
+      - 'tool/ci/verify_apk.py'
 
 permissions:
   contents: read
@@ -83,6 +84,9 @@ jobs:
     needs: builds
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Keep apksigner output compatible with the verifier and production release.
+      ANDROID_BUILD_TOOLS: '36.0.0'
     strategy:
       matrix:
         sequence: [consecutive, direct]
@@ -95,6 +99,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Install the pinned Android Build Tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;$ANDROID_BUILD_TOOLS" </dev/null'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: upgrade-apk-*
@@ -109,7 +115,7 @@ jobs:
           keytool -genkeypair -keystore "$keyfile" -storetype PKCS12 \
             -storepass:env QA_STORE_PASSWORD -alias upgrade \
             -keyalg RSA -keysize 2048 -validity 2 -dname CN=DisposableUpgradeEmulator
-          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          apksigner="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner"
           mkdir -p signed-qa-apks
           for stage in A B C; do
             "$apksigner" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias upgrade \

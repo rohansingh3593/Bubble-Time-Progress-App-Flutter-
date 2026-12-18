@@ -7,13 +7,13 @@ function Invoke-Native([string]$Tool, [string[]]$Arguments) {
 }
 
 $directory = Join-Path $env:RUNNER_TEMP "release-$([Guid]::NewGuid().ToString('N'))"
-$tools = Get-ChildItem "$env:ANDROID_HOME/build-tools" -Directory |
-    Where-Object { (Test-Path (Join-Path $_.FullName 'aapt.exe')) -and
-        (Test-Path (Join-Path $_.FullName 'apksigner.bat')) } |
-    Sort-Object { [version]$_.Name.Split('-')[0] } -Descending | Select-Object -First 1
-if (!$tools) { throw 'Android SDK Build Tools are required.' }
-$aapt = Join-Path $tools.FullName 'aapt.exe'
-$apksigner = Join-Path $tools.FullName 'apksigner.bat'
+$buildToolsVersion = '36.0.0'
+$tools = Join-Path $env:ANDROID_HOME "build-tools/$buildToolsVersion"
+$aapt = Join-Path $tools 'aapt.exe'
+$apksigner = Join-Path $tools 'apksigner.bat'
+if (!(Test-Path -LiteralPath $aapt -PathType Leaf) -or !(Test-Path -LiteralPath $apksigner -PathType Leaf)) {
+    throw "Install Android SDK Build Tools $buildToolsVersion for APK signer verification."
+}
 New-Item -ItemType Directory -Path $directory, ci-results -Force | Out-Null
 
 $password = [Guid]::NewGuid().ToString('N')
