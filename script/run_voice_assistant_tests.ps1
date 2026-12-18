@@ -78,7 +78,7 @@ $script:failed = $false
 $script:blocked = $false
 $script:deviceLabel = 'No disposable emulator selected'
 $debugPackageId = 'com.example.momentum.dev'
-$releasePackageId = 'com.example.momentum'
+$upgradePackageId = 'com.example.momentum.upgrade'
 $androidIds = @('VA_COMMAND_001', 'VA_COMMAND_002', 'VA_COMMAND_003', 'VA_COMMAND_004',
     'VA_LIFECYCLE_001', 'VA_SPEECH_001', 'VA_SPEECH_002', 'VA_PERFORMANCE_001')
 $installIds = @('VA_RELEASE_003', 'VA_RELEASE_004')
@@ -327,15 +327,16 @@ try {
             continue
         }
         if ($buildMode -eq 'release' -and
-            (-not $env:MOMENTUM_KEYSTORE_PATH -or -not $env:MOMENTUM_KEYSTORE_PASSWORD -or
-                -not $env:MOMENTUM_KEY_ALIAS -or -not $env:MOMENTUM_KEY_PASSWORD)) {
-            Set-Result $id 'BLOCKED' 'Release signing is unavailable. Use the signed release workflow with an authorized key.'
+            (-not $env:MOMENTUM_UPGRADE_KEYSTORE_PATH -or -not $env:MOMENTUM_UPGRADE_KEYSTORE_PASSWORD -or
+                -not $env:MOMENTUM_UPGRADE_KEY_ALIAS -or -not $env:MOMENTUM_UPGRADE_KEY_PASSWORD)) {
+            Set-Result $id 'BLOCKED' 'Disposable signing inputs for the upgrade QA flavor are unavailable.'
             continue
         }
         # Flutter filters dev plugins when generating the release registrant.
-        $build = Invoke-Logged "apk-$buildMode" $flutter @('build', 'apk', '--flavor', 'safe', "--$buildMode")
-        $apk = Join-Path $project "build/app/outputs/flutter-apk/app-safe-$buildMode.apk"
-        $expectedPackage = if ($buildMode -eq 'debug') { $debugPackageId } else { $releasePackageId }
+        $flavor = if ($buildMode -eq 'debug') { 'safe' } else { 'upgrade' }
+        $build = Invoke-Logged "apk-$buildMode" $flutter @('build', 'apk', '--flavor', $flavor, "--$buildMode")
+        $apk = Join-Path $project "build/app/outputs/flutter-apk/app-$flavor-$buildMode.apk"
+        $expectedPackage = if ($buildMode -eq 'debug') { $debugPackageId } else { $upgradePackageId }
         if ((Verify-Apk $id $apk $build $expectedPackage) -and $buildMode -eq 'debug') {
             $verifiedApks.debug = Join-Path $run 'standalone-safe-debug.apk'
             Copy-Item -LiteralPath $apk -Destination $verifiedApks.debug

@@ -1,0 +1,214 @@
+name: Android production release
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of the reviewed default-branch commit to release
+        type: string
+        required: true
+      bump:
+        description: Version name increment
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      supersede_commit:
+        description: Full SHA of an unpublished reservation explicitly approved for abandonment
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: android-production-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+  PYTHON_VERSION: '3.12'
+  ANDROID_BUILD_TOOLS: '36.0.0'
+
+jobs:
+  validate-selection:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the exact reviewed default-branch commit
+        env:
+          REQUESTED_COMMIT: ${{ inputs.commit }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ ! $REQUESTED_COMMIT =~ ^[0-9a-f]{40}$ || $REQUESTED_COMMIT != "$GITHUB_SHA" ||
+                $GITHUB_REF != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo 'Select the default branch and enter its full commit SHA.' >&2
+            exit 1
+          fi
+
+  upgrade-qa:
+    needs: validate-selection
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android-upgrade-qa.yml
+
+  release:
+    name: Test, sign, and publish verified Android APK
+    needs: [validate-selection, upgrade-qa]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: production
+    permissions:
+      contents: read
+    env:
+      RELEASE_COMMIT: ${{ inputs.commit }}
+      RELEASE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      ANDROID_PRODUCTION_CERT_SHA256: ${{ vars.ANDROID_PRODUCTION_CERT_SHA256 }}
+      ANDROID_BASELINE_APPLICATION_ID: ${{ vars.ANDROID_BASELINE_APPLICATION_ID }}
+      ANDROID_BASELINE_VERSION_NAME: ${{ vars.ANDROID_BASELINE_VERSION_NAME }}
+      ANDROID_BASELINE_VERSION_CODE: ${{ vars.ANDROID_BASELINE_VERSION_CODE }}
+    services:
+      mongo:
+        image: mongo:8.0.18@sha256:ea2d3389d685f1cbd41cbad8c9d0fb1a7448ede26263cde4e5e61aa9050d7783
+        ports:
+          - 127.0.0.1:27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ github.sha }}
+          # Full history is used by Gitleaks only. Version allocation uses the remote ledger.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        id: reserve-token
+        with:
+          app-id: ${{ vars.ANDROID_RELEASE_APP_ID }}
+          private-key: ${{ secrets.ANDROID_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Reserve or recover this release's version
+        id: version
+        env:
+          GH_TOKEN: ${{ steps.reserve-token.outputs.token }}
+          RELEASE_BUMP: ${{ inputs.bump }}
+          SUPERSEDE_COMMIT: ${{ inputs.supersede_commit }}
+        run: python tool/ci/production_release.py reserve --bump "$RELEASE_BUMP" --supersede "$SUPERSEDE_COMMIT"
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        if: steps.version.outputs.complete != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ./.github/actions/flutter
+        if: steps.version.outputs.complete != 'true'
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - name: Run required Flutter tests and adapter checks
+        if: steps.version.outputs.complete != 'true'
+        run: |
+          flutter analyze --no-pub
+          python tool/ci/check_dart_format.py
+          dart run build_runner build --delete-conflicting-outputs
+          git diff --exit-code
+          test -z "$(git ls-files --others --exclude-standard -- 'lib/**/*.g.dart')"
+          flutter test --no-pub --concurrency=2
+      - name: Run required backend, ledger, and workflow tests
+        if: steps.version.outputs.complete != 'true'
+        env:
+          MONGO_URL: mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000
+          MONGO_DATABASE: momentum_ci_unit
+          MOMENTUM_TEST_MONGO: '1'
+        run: |
+          python -m pip install --require-hashes -r backend/requirements-ci.txt
+          python -m pytest -q backend/test_sync.py tools/data_recovery/test_recover.py \
+            tool/ci/test_coverage.py tool/ci/test_production_release.py
+          python tool/ci/check_workflow_paths.py
+      - name: Scan reachable history for secrets
+        if: steps.version.outputs.complete != 'true'
+        run: |
+          bash tool/ci/install_linux_tool.sh gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner
+      - name: Prepare locked Android tools and voice assets
+        if: steps.version.outputs.complete != 'true'
+        run: |
+          bash tool/ci/install_android_ndk.sh
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;$ANDROID_BUILD_TOOLS" </dev/null
+          python tool/prepare_voice_model.py
+      - name: Build and sign with the approved Android key
+        if: steps.version.outputs.complete != 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          MOMENTUM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          MOMENTUM_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          MOMENTUM_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          MOMENTUM_KEYSTORE_TYPE: ${{ vars.ANDROID_RELEASE_KEYSTORE_TYPE || 'PKCS12' }}
+          MOMENTUM_RELEASE_CERT_SHA256: ${{ vars.ANDROID_PRODUCTION_CERT_SHA256 }}
+          MOMENTUM_RELEASE_VERSION_NAME: ${{ steps.version.outputs.version }}
+          MOMENTUM_RELEASE_VERSION_CODE: ${{ steps.version.outputs.code }}
+          CLOUD_SYNC_ENABLED: ${{ vars.ANDROID_CLOUD_SYNC_ENABLED }}
+          CLOUD_API_URL: ${{ vars.ANDROID_API_BASE_URL }}
+        run: |
+          : "${KEYSTORE_BASE64:?Production keystore secret is required}"
+          : "${MOMENTUM_KEYSTORE_PASSWORD:?Production keystore password secret is required}"
+          : "${MOMENTUM_KEY_ALIAS:?Production key alias secret is required}"
+          : "${MOMENTUM_KEY_PASSWORD:?Production key password secret is required}"
+          case "$MOMENTUM_KEYSTORE_TYPE" in PKCS12|JKS) ;; *) exit 1 ;; esac
+          case "$CLOUD_SYNC_ENABLED" in
+            true|false) ;;
+            *) echo 'Set ANDROID_CLOUD_SYNC_ENABLED explicitly to true or false.' >&2; exit 1 ;;
+          esac
+          cloud_ws_url=''
+          if [[ $CLOUD_SYNC_ENABLED == true ]]; then
+            cloud_ws_url=$(python - <<'PY'
+          import os
+          from urllib.parse import urlsplit, urlunsplit
+
+          endpoint = os.environ["CLOUD_API_URL"]
+          url = urlsplit(endpoint)
+          if (url.scheme != "https" or not url.hostname or url.username is not None or url.query
+                  or url.fragment or any(char.isspace() for char in endpoint)):
+              raise SystemExit("Configure an HTTPS Android cloud API endpoint without credentials")
+          print(urlunsplit(("wss", url.netloc, url.path.rstrip("/") + "/ws", "", "")))
+          PY
+            )
+          fi
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
+          trap 'rm -f -- "$signing_dir/key"; rmdir -- "$signing_dir"' EXIT
+          export MOMENTUM_KEYSTORE_PATH="$signing_dir/key"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$MOMENTUM_KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          actual=$(keytool -exportcert -keystore "$MOMENTUM_KEYSTORE_PATH" \
+            -storetype "$MOMENTUM_KEYSTORE_TYPE" -alias "$MOMENTUM_KEY_ALIAS" \
+            -storepass:env MOMENTUM_KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
+          if [[ $actual != "${MOMENTUM_RELEASE_CERT_SHA256,,}" ]]; then
+            echo 'Production signing key does not match the approved certificate.' >&2
+            exit 1
+          fi
+          flutter build apk --flavor safe --release --target lib/main.dart \
+            --target-platform android-arm,android-arm64,android-x64 \
+            --build-name "$MOMENTUM_RELEASE_VERSION_NAME" --build-number "$MOMENTUM_RELEASE_VERSION_CODE" \
+            --dart-define="MOMENTUM_CLOUD_SYNC_ENABLED=$CLOUD_SYNC_ENABLED" \
+            --dart-define="MOMENTUM_API_BASE_URL=$CLOUD_API_URL" \
+            --dart-define="MOMENTUM_WS_URL=$cloud_ws_url"
+          git diff --exit-code -- pubspec.lock
+      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        id: publish-token
+        if: steps.version.outputs.complete != 'true'
+        with:
+          app-id: ${{ vars.ANDROID_RELEASE_APP_ID }}
+          private-key: ${{ secrets.ANDROID_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Verify the signed APK, publish artifacts, and record the receipt
+        if: steps.version.outputs.complete != 'true'
+        env:
+          GH_TOKEN: ${{ steps.publish-token.outputs.token }}
+        run: |
+          sdk_tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          python tool/ci/production_release.py publish build/app/outputs/flutter-apk/app-safe-release.apk \
+            "$sdk_tools/aapt" "$sdk_tools/apksigner"

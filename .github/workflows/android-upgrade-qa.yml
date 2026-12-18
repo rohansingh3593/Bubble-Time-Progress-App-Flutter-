@@ -1,0 +1,126 @@
+name: Android upgrade QA
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/android-upgrade-qa.yml'
+      - 'android/app/build.gradle.kts'
+      - 'lib/services/**'
+      - 'tool/ci/android_upgrade_*'
+
+permissions:
+  contents: read
+
+jobs:
+  builds:
+    name: Build isolated APK ${{ matrix.stage }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      matrix:
+        include:
+          - { stage: A, code: 101 }
+          - { stage: B, code: 102 }
+          - { stage: C, code: 103 }
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ./.github/actions/flutter
+        with:
+          version: '3.50.3'
+      - run: bash tool/ci/install_android_ndk.sh
+      - run: python3 tool/prepare_voice_model.py
+      - name: Build package-isolated fixture
+        env:
+          QA_STAGE: ${{ matrix.stage }}
+          QA_CODE: ${{ matrix.code }}
+        run: |
+          export MOMENTUM_UPGRADE_KEYSTORE_PATH="$RUNNER_TEMP/build-upgrade.p12"
+          export MOMENTUM_UPGRADE_KEYSTORE_TYPE=PKCS12
+          export MOMENTUM_UPGRADE_KEY_ALIAS=upgrade
+          export MOMENTUM_UPGRADE_KEYSTORE_PASSWORD="$(openssl rand -hex 20)"
+          export MOMENTUM_UPGRADE_KEY_PASSWORD="$MOMENTUM_UPGRADE_KEYSTORE_PASSWORD"
+          trap 'rm -f "$MOMENTUM_UPGRADE_KEYSTORE_PATH"' EXIT
+          keytool -genkeypair -keystore "$MOMENTUM_UPGRADE_KEYSTORE_PATH" -storetype PKCS12 \
+            -storepass:env MOMENTUM_UPGRADE_KEYSTORE_PASSWORD -alias upgrade \
+            -keyalg RSA -keysize 2048 -validity 2 -dname CN=DisposableUpgradeBuild
+          flutter build apk --release --flavor upgrade \
+            --target tool/ci/android_upgrade_fixture.dart \
+            --dart-define="MOMENTUM_UPGRADE_FIXTURE=$QA_STAGE" \
+            --build-name "0.0.$QA_CODE" --build-number "$QA_CODE" \
+            --target-platform android-arm,android-arm64,android-x64
+          git diff --exit-code -- pubspec.lock
+          mkdir -p qa-apks
+          cp build/app/outputs/flutter-apk/app-upgrade-release.apk "qa-apks/$QA_STAGE.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: upgrade-apk-${{ matrix.stage }}
+          path: qa-apks/${{ matrix.stage }}.apk
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 2
+
+  upgrades:
+    name: Verify ${{ matrix.sequence }} in-place upgrades
+    needs: builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        sequence: [consecutive, direct]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: upgrade-apk-*
+          path: qa-apks
+          merge-multiple: true
+      - name: Sign the independent QA APKs with one disposable emulator key
+        run: |
+          keyfile="$RUNNER_TEMP/emulator-upgrade.p12"
+          export QA_STORE_PASSWORD="$(openssl rand -hex 20)"
+          trap 'rm -f "$keyfile"' EXIT
+          keytool -genkeypair -keystore "$keyfile" -storetype PKCS12 \
+            -storepass:env QA_STORE_PASSWORD -alias upgrade \
+            -keyalg RSA -keysize 2048 -validity 2 -dname CN=DisposableUpgradeEmulator
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          mkdir -p signed-qa-apks
+          for stage in A B C; do
+            "$apksigner" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias upgrade \
+              --ks-pass env:QA_STORE_PASSWORD --key-pass env:QA_STORE_PASSWORD \
+              --out "signed-qa-apks/$stage.apk" "qa-apks/$stage.apk"
+          done
+          cert=$(keytool -exportcert -keystore "$keyfile" -storetype PKCS12 \
+            -storepass:env QA_STORE_PASSWORD -alias upgrade | sha256sum | cut -d ' ' -f 1)
+          echo "QA_SIGNER_SHA256=$cert" >> "$GITHUB_ENV"
+      - name: Enable KVM for the disposable emulator
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - uses: ReactiveCircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+        env:
+          QA_SEQUENCE: ${{ matrix.sequence }}
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          avd-name: MomentumUpgradeQA
+          emulator-port: 5554
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          script: bash tool/ci/android_upgrade_matrix.sh emulator-5554 MomentumUpgradeQA "$QA_SEQUENCE" signed-qa-apks "$QA_SIGNER_SHA256"

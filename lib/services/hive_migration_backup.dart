@@ -28,9 +28,19 @@ Future<void> backupBeforeMigration(Box<List> source, int schema) async {
     await _backupIndexedDb(source, schema);
     return;
   }
+  await _backupFile(path, '$path.before-schema-$schema.backup');
+}
 
+Future<void> backupBeforeAttachmentMigration(Box<List> source) async {
+  final path = source.path;
+  if (path == null || source.isEmpty) return;
+  await source.flush();
+  await _backupFile(path, '$path.before-attachments-v1.backup');
+}
+
+Future<void> _backupFile(String path, String backupPath) async {
   final original = File(path);
-  final backup = File('$path.before-schema-$schema.backup');
+  final backup = File(backupPath);
   if (await backup.exists()) return; // Only verified copies are renamed here.
 
   final pending = await original.copy('${backup.path}.pending');

@@ -10,6 +10,7 @@ import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/screens/home_views.dart';
 import 'package:momentum/services/api_client.dart';
+import 'package:momentum/services/cloud_sync_credentials.dart';
 import 'package:momentum/services/hive_service.dart';
 
 final _day = DateTime(2026, 12, 10, 9);
@@ -41,16 +42,136 @@ void main() {
     await directory.delete(recursive: true);
   }
 
+  test('sync-disabled builds retain pending creates, edits and deletes',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final edited = Task(id: 'edited', task: 'Before', dueDate: _day);
+    final deleted = Task(id: 'deleted', task: 'Remove', dueDate: _day);
+    for (final task in [edited, deleted]) {
+      cloud.rows[task.id] = ApiClient.taskToPayload(task);
+    }
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    await Hive.box<List>('client_a').close();
+
+    first = cloud.client('client_a', enabled: false);
+    await first.init();
+    final reads = cloud.getRequests;
+    final move = _day.add(const Duration(days: 1));
+    await first.saveTaskChanges(
+        edited,
+        edited.copyWith(
+            description: 'Edited with sync disabled', dueDate: move));
+    expect(await first.deleteTaskByReference(deleted), isTrue);
+    final created = Task(id: 'created', task: 'Added offline', dueDate: _day);
+    await first.addTask(_day, created);
+    expect(cloud.getRequests, reads);
+    expect(cloud.rows[deleted.id], isNotNull);
+    expect(cloud.successfulWrites, isEmpty);
+    await Hive.box<List>('client_a').close();
+
+    first = cloud.client('client_a');
+    await first.init();
+    await first.connectCloudSync(_token);
+    expect(_saved(first).map((task) => task.id),
+        unorderedEquals([edited.id, created.id]));
+    expect(cloud.rows[edited.id]!['description'], 'Edited with sync disabled');
+    expect(ApiClient.taskFromPayload(cloud.rows[edited.id]!).dueDate, move);
+    expect(cloud.rows[created.id]!['title'], 'Added offline');
+    expect(cloud.rows[deleted.id], isNull);
+    expect(cloud.deleteRequests, 1);
+    await first.pullCloudTasks();
+    expect(cloud.successfulWrites, unorderedEquals([edited.id, created.id]));
+    expect(cloud.deleteRequests, 1);
+  });
+
+  test(
+      'securely stored session reauthenticates after restart and forgets token',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final credentials = _TestCredentialStore();
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.connectCloudSync(_token);
+    final saved = credentials.credential!;
+    expect(saved.owner, 'fixture-owner');
+    expect(saved.apiBaseUrl, cloud.api);
+    final metadata = Hive.box<List>('client_a').get('__meta_cloud_account__');
+    expect(metadata, [cloud.api, 'fixture-owner']);
+    expect(metadata!.contains(_token), isFalse);
+    final sessionChecks = cloud.sessionRequests;
+
+    await first.disconnectCloudSync(forgetStoredCredential: false);
+    await Hive.box<List>('client_a').close();
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(cloud.sessionRequests, sessionChecks + 1);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+
+    await first.disconnectCloudSync();
+    expect(credentials.credential, isNull);
+    await Hive.box<List>('client_a').close();
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(first.cloudSyncState.value, CloudSyncState.disconnected);
+    expect(cloud.sessionRequests, sessionChecks + 1);
+  });
+
+  test(
+      'revoked and expired saved credentials are removed without dropping edits',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final credentials = _TestCredentialStore();
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.connectCloudSync(_token);
+    final saved = credentials.credential!;
+    await first.disconnectCloudSync(forgetStoredCredential: false);
+    await first.addTask(_day, Task(id: 'queued', task: 'Keep', dueDate: _day));
+
+    cloud.tokenRevoked = true;
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(credentials.credential, isNull);
+    expect(first.cloudSyncState.value, CloudSyncState.failed);
+    expect(_saved(first).single.id, 'queued');
+    expect(cloud.successfulWrites, isEmpty);
+
+    await first.disconnectCloudSync();
+    credentials.credential = CloudSyncCredential(
+      apiBaseUrl: saved.apiBaseUrl,
+      webSocketUrl: saved.webSocketUrl,
+      owner: saved.owner,
+      token: saved.token,
+      expiresAt: DateTime.utc(2000),
+    );
+    final sessionChecks = cloud.sessionRequests;
+    cloud.tokenRevoked = false;
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(credentials.credential, isNull);
+    expect(first.cloudSyncState.value, CloudSyncState.disconnected);
+    expect(cloud.sessionRequests, sessionChecks);
+    expect(_saved(first).single.id, 'queued');
+    expect(cloud.successfulWrites, isEmpty);
+  });
+
   test('an account switch cannot read or upload with a linked database',
       () async {
     await initialize();
     addTearDown(cleanUp);
-    final remote = Task(id: 'original-owner', task: 'Linked task', dueDate: _day);
+    final remote =
+        Task(id: 'original-owner', task: 'Linked task', dueDate: _day);
     cloud.rows[remote.id] = ApiClient.taskToPayload(remote);
     await first.connectCloudSync(_token);
     await first.disconnectCloudSync();
     final local = _saved(first).single;
-    await first.saveTaskChanges(local, local.copyWith(description: 'Offline edit'));
+    await first.saveTaskChanges(
+        local, local.copyWith(description: 'Offline edit'));
     await Hive.box<List>('client_a').close();
     await first.init();
     final readsBeforeSwitch = cloud.getRequests;
@@ -59,7 +180,9 @@ void main() {
     await expectLater(
       first.connectCloudSync(_token),
       throwsA(isA<CloudSyncException>().having(
-        (error) => error.message, 'message', contains('another sync account'),
+        (error) => error.message,
+        'message',
+        contains('another sync account'),
       )),
     );
     expect(first.cloudSyncState.value, CloudSyncState.failed);
@@ -87,7 +210,9 @@ void main() {
     await expectLater(
       first.connectCloudSync('expired-fixture-token'),
       throwsA(isA<CloudSyncException>().having(
-        (error) => error.message, 'message', contains('rejected the token'),
+        (error) => error.message,
+        'message',
+        contains('rejected the token'),
       )),
     );
     expect(cloud.getRequests, readsBeforeFailures);
@@ -95,7 +220,9 @@ void main() {
     await expectLater(
       first.connectCloudSync(_token),
       throwsA(isA<CloudSyncException>().having(
-        (error) => error.message, 'message', contains('limiting sync requests'),
+        (error) => error.message,
+        'message',
+        contains('limiting sync requests'),
       )),
     );
     expect(cloud.getRequests, readsBeforeFailures + 1);
@@ -122,12 +249,14 @@ void main() {
     addTearDown(() {
       if (!release.isCompleted) release.complete();
     });
-    await first.saveTaskChanges(original, original.copyWith(task: 'First edit'));
+    await first.saveTaskChanges(
+        original, original.copyWith(task: 'First edit'));
     final pull = first.pullCloudTasks();
     await requestArrived.future.timeout(const Duration(seconds: 5));
     final newer = _saved(first).single;
     await first.saveTaskChanges(
-      newer, newer.copyWith(description: 'Second edit during upload'),
+      newer,
+      newer.copyWith(description: 'Second edit during upload'),
     );
     release.complete();
     await pull;
@@ -164,7 +293,8 @@ void main() {
     expect(cloud.successfulWrites, isEmpty);
   });
 
-  test('I03 optional sync replays a nested Magic Todo checklist once', () async {
+  test('I03 optional sync replays a nested Magic Todo checklist once',
+      () async {
     await initialize();
     addTearDown(cleanUp);
     await first.connectCloudSync(_token);
@@ -218,27 +348,31 @@ void main() {
     expect(_saved(first).single.magicEstimate?.toMap(), estimate.toMap());
   });
 
-  test('invalid write acknowledgement retains local edits and reconciles before replay',
+  test(
+      'invalid write acknowledgement retains local edits and reconciles before replay',
       () async {
     await initialize();
     addTearDown(cleanUp);
     await first.connectCloudSync(_token);
     cloud.invalidWriteAcknowledgement = true;
-    final task = Task(id: 'uncertain-create', task: 'Local draft', dueDate: _day);
+    final task =
+        Task(id: 'uncertain-create', task: 'Local draft', dueDate: _day);
     await first.addTask(_day, task);
     await first.pullCloudTasks();
     expect(first.cloudSyncState.value, CloudSyncState.failed);
     expect(first.cloudSyncError, contains('invalid sync data'));
     expect(_saved(first).single.id, task.id);
     expect(cloud.successfulWrites, [task.id]);
-    expect(Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
+    expect(
+        Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
         isTrue);
 
     cloud.invalidWriteAcknowledgement = false;
     await first.connectCloudSync(_token);
     expect(first.cloudSyncState.value, CloudSyncState.connected);
     expect(cloud.successfulWrites, [task.id]);
-    expect(Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
+    expect(
+        Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
         isFalse);
   });
 
@@ -253,14 +387,16 @@ void main() {
     await invalid.init();
     await expectLater(
       invalid.connectCloudSync(_token),
-      throwsA(isA<CloudSyncException>().having(
-          (error) => error.message, 'message', contains('endpoints are invalid'))),
+      throwsA(isA<CloudSyncException>().having((error) => error.message,
+          'message', contains('endpoints are invalid'))),
     );
-    await invalid.addTask(_day, Task(task: 'Saved without sync', dueDate: _day));
+    await invalid.addTask(
+        _day, Task(task: 'Saved without sync', dueDate: _day));
     expect(_saved(invalid), hasLength(1));
   });
 
-  test('restart replays a local date move to the linked cloud account', () async {
+  test('restart replays a local date move to the linked cloud account',
+      () async {
     await initialize();
     addTearDown(cleanUp);
     final original = Task(id: 'restart-move', task: 'Move me', dueDate: _day);
@@ -272,8 +408,13 @@ void main() {
     final oldKey = _day.toIso8601String().split('T').first;
     final newKey = next.toIso8601String().split('T').first;
     final box = Hive.box<List>('client_a');
-    await box.put('__pending_task_move__',
-        [oldKey, newKey, old.copyWith(dueDate: next), [oldKey], old]);
+    await box.put('__pending_task_move__', [
+      oldKey,
+      newKey,
+      old.copyWith(dueDate: next),
+      [oldKey],
+      old
+    ]);
     await box.close();
 
     await first.init();
@@ -284,22 +425,29 @@ void main() {
   });
 
   for (final sameField in [false, true]) {
-    test('offline edit preserves a remote edit, same field = $sameField', () async {
+    test('offline edit preserves a remote edit, same field = $sameField',
+        () async {
       await initialize();
       addTearDown(cleanUp);
-      final task = Task(id: 'parallel-edits', task: 'Original title',
-          description: 'Original notes', dueDate: _day);
+      final task = Task(
+          id: 'parallel-edits',
+          task: 'Original title',
+          description: 'Original notes',
+          dueDate: _day);
       cloud.rows[task.id] = ApiClient.taskToPayload(task);
       await first.connectCloudSync(_token);
       await second.connectCloudSync(_token);
       await first.disconnectCloudSync();
 
       final off = _saved(first).single;
-      await first.saveTaskChanges(off, sameField
-          ? off.copyWith(task: 'Offline title')
-          : off.copyWith(description: 'Offline notes'));
+      await first.saveTaskChanges(
+          off,
+          sameField
+              ? off.copyWith(task: 'Offline title')
+              : off.copyWith(description: 'Offline notes'));
       final online = _saved(second).single;
-      await second.saveTaskChanges(online, online.copyWith(task: 'Remote title'));
+      await second.saveTaskChanges(
+          online, online.copyWith(task: 'Remote title'));
       await second.pullCloudTasks();
 
       await first.connectCloudSync(_token);
@@ -307,7 +455,8 @@ void main() {
       expect(cloud.rows[task.id]!['description'],
           sameField ? 'Original notes' : 'Offline notes');
       expect(first.cloudSyncIssueCount, sameField ? 1 : 0);
-      expect(_saved(first).single.task, sameField ? 'Offline title' : 'Remote title');
+      expect(_saved(first).single.task,
+          sameField ? 'Offline title' : 'Remote title');
     });
   }
 
@@ -845,6 +994,23 @@ Future<void> _until(bool Function() ready) async {
   expect(ready(), isTrue);
 }
 
+class _TestCredentialStore implements CloudSyncCredentialStore {
+  CloudSyncCredential? credential;
+
+  @override
+  Future<CloudSyncCredential?> read() async => credential;
+
+  @override
+  Future<void> write(CloudSyncCredential value) async {
+    credential = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    credential = null;
+  }
+}
+
 class _ControlledCloud {
   _ControlledCloud(this.server);
 
@@ -861,6 +1027,8 @@ class _ControlledCloud {
   final deleteBeforePut = <String>{};
   final successfulWrites = <String>[];
   bool withholdAuthentication = false;
+  bool tokenRevoked = false;
+  int sessionRequests = 0;
   int getRequests = 0;
   int deleteRequests = 0;
   int maxSockets = 0;
@@ -876,10 +1044,15 @@ class _ControlledCloud {
     return fixture;
   }
 
-  HiveService client(String name) => HiveService.forTesting(
-      boxName: name,
-      apiBaseUrl: api,
-      webSocketUrl: 'ws://127.0.0.1:${server.port}/ws');
+  HiveService client(String name,
+          {bool enabled = true, CloudSyncCredentialStore? credentialStore}) =>
+      HiveService.forTesting(
+        boxName: name,
+        apiBaseUrl: api,
+        webSocketUrl: 'ws://127.0.0.1:${server.port}/ws',
+        cloudSyncAvailable: enabled,
+        credentialStore: credentialStore,
+      );
 
   void notify(String event, Map<String, dynamic> data) {
     for (final socket in sockets) {
@@ -907,7 +1080,9 @@ class _ControlledCloud {
     final response = request.response;
     response.headers.contentType = ContentType.json;
     Object data = <String, Object>{};
-    if (request.headers.value('authorization') != 'Bearer $_token') {
+    if (request.uri.path == '/sync/session') sessionRequests++;
+    if (tokenRevoked ||
+        request.headers.value('authorization') != 'Bearer $_token') {
       response.statusCode = 401;
     } else if (request.uri.path == '/sync/session') {
       data = {'user_id': sessionOwner};
@@ -973,7 +1148,9 @@ class _ControlledCloud {
         // canonical data through GET instead of decoding this patch as a Task.
         notify(request.method == 'PUT' ? 'task_completed' : 'task_updated',
             {'task_id': id, ...body});
-        data = invalidWriteAcknowledgement ? {'unexpected': true} : {'task': rows[id]!};
+        data = invalidWriteAcknowledgement
+            ? {'unexpected': true}
+            : {'task': rows[id]!};
       }
     }
     response.write(jsonEncode(data));

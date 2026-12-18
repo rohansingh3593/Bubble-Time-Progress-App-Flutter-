@@ -22,15 +22,24 @@ class ApiClient {
         'Authorization': 'Bearer $accessToken',
       };
 
-  Future<String> fetchOwner() async {
+  Future<String> fetchOwner() async => (await fetchSyncSession()).owner;
+
+  Future<({String owner, DateTime? expiresAt})> fetchSyncSession() async {
     final response =
         await _sendSyncRequest('GET', Uri.parse('$baseUrl/sync/session'));
     _ensureSuccess(response);
-    final owner = _jsonObject(response)['user_id'];
+    final session = _jsonObject(response);
+    final owner = session['user_id'];
     if (owner is! String || owner.trim().isEmpty) {
       throw const FormatException('The server did not return a sync owner.');
     }
-    return owner;
+    final expiry = session['expires_at'];
+    final expiresAt = expiry is String ? DateTime.tryParse(expiry) : null;
+    if (expiry != null && (expiresAt == null || !expiresAt.isUtc)) {
+      throw const FormatException(
+          'The server returned an invalid session expiry.');
+    }
+    return (owner: owner, expiresAt: expiresAt);
   }
 
   /// Legacy servers return a plain list. Only an explicitly complete,
@@ -104,8 +113,10 @@ class ApiClient {
     Map<String, dynamic>? body,
   }) {
     final abort = Completer<void>();
-    final request = http.AbortableRequest(method, uri, abortTrigger: abort.future)
-      ..headers.addAll(_headers);
+    final request =
+        http.AbortableRequest(method, uri, abortTrigger: abort.future)
+          ..headers.addAll(_headers)
+          ..followRedirects = false;
     if (body != null) request.body = jsonEncode(body);
 
     Future<http.Response> send() async =>
@@ -228,18 +239,17 @@ class ApiClient {
     }..removeWhere((_, value) => value == null);
   }
 
-  static Map<String, dynamic> taskUpdateFields(Task task) =>
-      taskToPayload(task)
-        ..remove('task_id')
-        ..remove('entity_id')
-        ..remove('legacy_cloud_id')
-        ..addAll({
-          'delegated_to': task.delegatedTo,
-          'repeat_frequency': task.repeatFrequency,
-          'recurring_series_id': task.recurringSeriesId,
-          'hour_slot': task.hourSlot,
-          if (task.estimatedMinutes == 0) 'end_time': null,
-        });
+  static Map<String, dynamic> taskUpdateFields(Task task) => taskToPayload(task)
+    ..remove('task_id')
+    ..remove('entity_id')
+    ..remove('legacy_cloud_id')
+    ..addAll({
+      'delegated_to': task.delegatedTo,
+      'repeat_frequency': task.repeatFrequency,
+      'recurring_series_id': task.recurringSeriesId,
+      'hour_slot': task.hourSlot,
+      if (task.estimatedMinutes == 0) 'end_time': null,
+    });
 
   static String requiredTaskId(Map<String, dynamic> payload) {
     final id = payload['task_id'];
@@ -302,7 +312,8 @@ class ApiClient {
       delegatedTo: field('delegated_to', existing?.delegatedTo),
       repeatTask: field('repeat_task', existing?.repeatTask ?? false),
       repeatFrequency: field('repeat_frequency', existing?.repeatFrequency),
-      recurringSeriesId: field('recurring_series_id', existing?.recurringSeriesId),
+      recurringSeriesId:
+          field('recurring_series_id', existing?.recurringSeriesId),
       preserveLegacySeries: true,
       urgent: field('urgent', existing?.urgent ?? false),
       important: field('important', existing?.important ?? false),

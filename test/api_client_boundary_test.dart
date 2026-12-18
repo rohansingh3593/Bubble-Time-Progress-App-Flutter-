@@ -59,6 +59,40 @@ void main() {
     });
   }
 
+  test('session expiry is optional and must include a timezone', () async {
+    final expiry = DateTime.utc(2031, 9);
+    final api = client((request) => http.Response(
+          jsonEncode({
+            'user_id': 'owner',
+            'expires_at': expiry.toIso8601String(),
+          }),
+          200,
+        ));
+    expect((await api.fetchSyncSession()).expiresAt, expiry);
+
+    final invalid = client((request) => http.Response(
+          jsonEncode({
+            'user_id': 'owner',
+            'expires_at': '2031-09-01T00:00:00',
+          }),
+          200,
+        ));
+    await expectLater(invalid.fetchSyncSession(), throwsFormatException);
+  });
+
+  test('authenticated sync requests reject redirects', () async {
+    final api = client((request) {
+      expect(request.followRedirects, isFalse);
+      return http.Response('', 307,
+          headers: {'location': 'https://untrusted.example.test'});
+    });
+    await expectLater(
+      api.fetchSyncSession(),
+      throwsA(isA<ApiException>()
+          .having((error) => error.statusCode, 'statusCode', 307)),
+    );
+  });
+
   for (final response in <(String, Object, bool)>[
     ('legacy array', <Object>[], false),
     (

@@ -660,7 +660,9 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
     try {
       final image = await ImagePicker().pickImage(
           source: source, maxWidth: 1400, maxHeight: 1400, imageQuality: 88);
-      return image?.path;
+      return image == null
+          ? null
+          : await widget.hiveService.persistPickedImage(image.path);
     } catch (error) {
       if (!mounted) return null;
       ScaffoldMessenger.of(context).showSnackBar(
