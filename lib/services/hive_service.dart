@@ -22,6 +22,7 @@ import 'cloud_sync_credentials.dart';
 import 'durable_image_store.dart';
 import 'hive_migration_backup.dart';
 import 'local_recovery.dart';
+import 'recovery_import_journal.dart';
 import '../services/sync_service.dart';
 import '../utils/task_time_utils.dart';
 
@@ -39,7 +40,13 @@ typedef _CloudTask = ({
   String entityId,
   bool hasEntityId,
   String? updatedAt,
+  String? recordId,
   List<(String, Task)> records,
+});
+typedef _KnownCloudTask = ({
+  String localId,
+  String? updatedAt,
+  String? recordId
 });
 typedef _CloudSnapshotResult = ({
   Set<String> blocked,
@@ -575,14 +582,33 @@ class HiveService {
     return records;
   }
 
-  Map<String, String> get _knownCloudTasks => {
+  Map<String, _KnownCloudTask> get _knownCloudTasks => {
         for (final entry in (_box.get(_knownCloudTasksKey) ?? []))
-          entry[0] as String: entry[1] as String,
+          entry[0] as String: (
+            localId: entry[1] as String,
+            updatedAt: entry.length > 2 ? entry[2] as String? : null,
+            recordId: entry.length > 3 ? entry[3] as String? : null,
+          ),
       };
 
-  Future<void> _saveKnownCloudTasks(Map<String, String> known) => _box.put(
-      _knownCloudTasksKey,
-      known.entries.map((entry) => [entry.key, entry.value]).toList());
+  Future<void> _saveKnownCloudTasks(Map<String, _KnownCloudTask> known) => _box
+      .put(
+          _knownCloudTasksKey,
+          known.entries
+              .map((entry) => [
+                    entry.key,
+                    entry.value.localId,
+                    entry.value.updatedAt,
+                    entry.value.recordId
+                  ])
+              .toList());
+
+  bool _matchesDeleteRevision(List pending, _CloudTask remote) =>
+      pending.length > 4 &&
+      pending[3] != null &&
+      pending[4] != null &&
+      pending[3] == remote.updatedAt &&
+      pending[4] == remote.recordId;
 
   Future<_CloudSnapshotResult> _applyCloudSnapshot(
       ApiClient client, String owner, List<dynamic> records,
@@ -626,19 +652,31 @@ class HiveService {
               (existing == null
                   ? null
                   : _box.get('$_pendingCloudPrefix${_cloudTaskId(existing)}'));
-          final base =
-              queued != null && queued.length > 2 ? queued[2] as Task? : null;
-          final task =
-              ApiClient.taskFromPayload(record, existing: base ?? existing);
+          var preserved = existing;
+          if (queued != null &&
+              (!hasEntityId || (queued[1] as Task).id == entityId)) {
+            if (queued[0] == true) {
+              // A conflicted delete can restore the remote task and retain
+              // local-only fields, such as the estimate, from its intent.
+              preserved ??= queued[1] as Task;
+            } else if (queued.length > 2) {
+              preserved = queued[2] as Task? ?? existing;
+            }
+          }
+          final task = ApiClient.taskFromPayload(record, existing: preserved);
           final revision = record['updated_at'];
           if (revision != null && revision is! String) {
             throw const FormatException('Invalid task revision.');
           }
+          final recordId = record['_id'];
           tasks[key] = (
             task: task,
             entityId: entityId,
             hasEntityId: hasEntityId,
-            updatedAt: revision as String?,
+            updatedAt:
+                revision is String && revision.isNotEmpty ? revision : null,
+            recordId:
+                recordId is String && recordId.isNotEmpty ? recordId : null,
             records: matches
           );
           (keysByLocalId[task.id] ??= []).add(key);
@@ -678,11 +716,17 @@ class HiveService {
         final updated = _withNormalizedTaskName(entry.value.task);
         final original = matches.firstOrNull?.$2;
         final localKey = original == null ? entry.key : _cloudTaskId(original);
-        if (_box.containsKey('$_pendingCloudPrefix$localKey') ||
-            _box.containsKey('$_pendingCloudPrefix${entry.key}')) {
+        final pending = _box.get('$_pendingCloudPrefix$localKey') ??
+            _box.get('$_pendingCloudPrefix${entry.key}');
+        if (pending != null &&
+            (pending[0] != true ||
+                _matchesDeleteRevision(pending, entry.value))) {
           // A validated row for the same entity means a queued edit must
           // update it, even if the first upload raced the snapshot.
-          if (localKey == entry.key) known[entry.key] = updated.id;
+          if (localKey == entry.key) {
+            known.putIfAbsent(entry.key,
+                () => (localId: updated.id, updatedAt: null, recordId: null));
+          }
           continue;
         }
         final target = _formatKey(updated.dueDate);
@@ -696,7 +740,11 @@ class HiveService {
           await _recordTaskMove(
               matches.map((item) => item.$1).toSet().toList(), updated);
         }
-        known[entry.key] = updated.id;
+        known[entry.key] = (
+          localId: updated.id,
+          updatedAt: entry.value.updatedAt,
+          recordId: entry.value.recordId,
+        );
       }
       if (canReconcile) {
         for (final id
@@ -706,7 +754,7 @@ class HiveService {
             final previous = _box.get(key)!.cast<Task>();
             final remaining = previous
                 .where((task) =>
-                    task.id != known[id] ||
+                    task.id != known[id]?.localId ||
                     _cloudTaskId(task) != id ||
                     _isDailyJournalTask(task))
                 .toList();
@@ -755,7 +803,7 @@ class HiveService {
       final task = pending[1] as Task;
       final id = _cloudTaskId(task);
       final delete = pending[0] == true;
-      final knownId = _knownCloudTasks[id];
+      final knownId = _knownCloudTasks[id]?.localId;
       final known = knownId == task.id;
       if (_legacyCloudConflicts.contains(id) ||
           snapshot.blocked.contains(id) ||
@@ -772,7 +820,17 @@ class HiveService {
 
       try {
         if (delete) {
-          await client.deleteTask(task);
+          if (!snapshot.canReconcile || snapshot.present.contains(id)) {
+            final remote = snapshot.tasks[id];
+            if (remote == null ||
+                (remote.hasEntityId && remote.entityId != task.id) ||
+                !_matchesDeleteRevision(pending, remote)) {
+              unresolved++;
+              continue;
+            }
+            await client.deleteTaskAtRevision(task,
+                updatedAt: remote.updatedAt!, recordId: remote.recordId!);
+          }
         } else if (known || snapshot.present.contains(id)) {
           final remote = snapshot.tasks[id];
           final base = pending.length > 2 ? pending[2] as Task? : null;
@@ -790,24 +848,26 @@ class HiveService {
           await client.createTask(task);
         }
       } on ApiException catch (error) {
-        if (error.statusCode == 409 || (!delete && error.statusCode == 404)) {
+        if (error.statusCode == 409 || error.statusCode == 404) {
           unresolved++;
+          // Refresh a raced delete so the user can review the latest task.
+          if (delete && error.statusCode == 409) sent = true;
           continue;
         }
-        if (!delete || error.statusCode != 404) rethrow;
-        // An earlier delete can have committed before its response was lost.
+        rethrow;
       }
       _requireCloudSession(client);
       sent = true;
       await _serializeTaskWrites(() async {
         _requireCloudSession(client);
-        final known = _knownCloudTasks;
-        if (delete) {
-          known.remove(id);
-        } else {
-          known[id] = task.id;
+        if (!delete) {
+          final known = _knownCloudTasks;
+          known.putIfAbsent(
+              id, () => (localId: task.id, updatedAt: null, recordId: null));
+          await _saveKnownCloudTasks(known);
         }
-        await _saveKnownCloudTasks(known);
+        // Let the authoritative refresh reconcile an acknowledged delete,
+        // including a task that had been restored for conflict review.
         final latest = _box.get(key);
         if (identical(latest, pending)) {
           await _box.delete(key);
@@ -856,12 +916,21 @@ class HiveService {
     if (!_queuesCloudWrites || _isDailyJournalTask(task)) return;
     final key = '$_pendingCloudPrefix${_cloudTaskId(task)}';
     final pending = _box.get(key);
-    final base = pending == null
+    final base = pending == null || pending[0] == true
         ? previous
         : pending.length > 2
             ? pending[2] as Task?
             : null;
-    writes[key] = [delete, task, base];
+    final known = delete ? _knownCloudTasks[_cloudTaskId(task)] : null;
+    writes[key] = [
+      delete,
+      task,
+      base,
+      if (delete) ...[
+        if (known?.localId == task.id) known?.updatedAt else null,
+        if (known?.localId == task.id) known?.recordId else null,
+      ],
+    ];
   }
 
   void _schedulePendingCloudWrites() {
@@ -917,6 +986,7 @@ class HiveService {
     if (storedVersion > _currentSchemaVersion || storedVersion < 0) {
       throw const HiveSchemaVersionException();
     }
+    await recoverInterruptedImport(_box);
     if (storedVersion == _currentSchemaVersion) return;
 
     await backupBeforeMigration(_box, storedVersion);
@@ -1418,7 +1488,11 @@ class HiveService {
     return DurableImageStore(boxPath).persistPickedImage(path);
   }
 
+  int _unavailableAttachmentCount = 0;
+  int get unavailableAttachmentCount => _unavailableAttachmentCount;
+
   Future<void> _migrateAttachments() async {
+    _unavailableAttachmentCount = 0;
     final boxPath = _box.path;
     if (boxPath == null) return;
 
@@ -1426,14 +1500,8 @@ class HiveService {
     final updates = <String, List<dynamic>>{};
     final rawProfile = _box.get(_userProfileKey);
     if (rawProfile != null) {
-      final profile = UserProfile.fromStorageList(rawProfile.cast<dynamic>());
-      final recovered = await images.recoverProfile(profile);
-      if (!identical(profile, recovered)) {
-        final updated = List<dynamic>.of(rawProfile);
-        if (updated.length > 7) updated[7] = recovered.profilePhotoPath;
-        if (updated.length > 8) updated[8] = recovered.photoHistory;
-        updates[_userProfileKey] = updated;
-      }
+      final recovered = await images.recoverProfile(rawProfile);
+      if (recovered != null) updates[_userProfileKey] = recovered;
     }
 
     for (final key in _box.keys.whereType<String>()) {
@@ -1447,7 +1515,7 @@ class HiveService {
         if (recovered != null) updates[key] = recovered;
         continue;
       }
-      if (!key.startsWith('${_journeyPrefix}profile_')) continue;
+      if (!key.startsWith(_journeyPrefix)) continue;
       final raw = _box.get(key);
       if (raw == null || raw.length <= 7 || raw[7] is! String) continue;
       final oldPath = raw[7] as String;
@@ -1457,6 +1525,7 @@ class HiveService {
       }
     }
 
+    _unavailableAttachmentCount = images.unavailableCount;
     if (updates.isEmpty) return;
     await backupBeforeAttachmentMigration(_box);
     await _box.putAll(updates);

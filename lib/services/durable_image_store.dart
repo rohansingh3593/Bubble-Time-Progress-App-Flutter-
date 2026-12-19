@@ -1,9 +1,6 @@
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
-
-import '../models/user_profile.dart';
 
 /// Image files live beside the native Hive box so they share its app-private
 /// lifetime and can be included with it in backups.
@@ -14,10 +11,22 @@ class DurableImageStore {
 
   final Directory directory;
   final _legacyCopies = <String, Future<String>>{};
+  final _unavailable = <String>{};
+  static final _managedPath = RegExp(r'(?:^|/)attachments/([0-9a-f]{64})$');
 
-  Future<String> persistPickedImage(String path) async {
+  int get unavailableCount => _unavailable.length;
+
+  Future<String> persistPickedImage(String path) => _persistImage(path);
+
+  Future<String> _persistImage(String path, {String? expectedDigest}) async {
     final source = File(path);
-    await directory.create(recursive: true);
+    if (await _entryType(directory.path) == FileSystemEntityType.notFound) {
+      await directory.create(recursive: true);
+    }
+    if (await _entryType(directory.path) != FileSystemEntityType.directory) {
+      throw const FileSystemException(
+          'The attachment directory is unavailable.');
+    }
     final staging = await directory.createTemp('pending_');
     try {
       final copy =
@@ -31,12 +40,16 @@ class DurableImageStore {
       } finally {
         await handle.close();
       }
-      final digest = await sha256.bind(copy.openRead()).single;
-      final destination =
-          File('${directory.path}${Platform.pathSeparator}$digest');
-      if (await destination.exists() &&
-          await sha256.bind(destination.openRead()).single == digest) {
-        return destination.path;
+      final digest = (await sha256.bind(copy.openRead()).single).toString();
+      if (expectedDigest != null && digest != expectedDigest) {
+        throw const FileSystemException(
+            'The original attachment failed verification.');
+      }
+      final destination = _attachmentFile(digest);
+      if (await _entryType(destination.path) != FileSystemEntityType.notFound) {
+        if (await _matchesDigest(destination, digest)) return destination.path;
+        throw const FileSystemException(
+            'An existing attachment failed verification.');
       }
       await copy.rename(destination.path);
       return destination.path;
@@ -47,31 +60,50 @@ class DurableImageStore {
 
   Future<String> recoverLegacyPath(String path) =>
       _legacyCopies.putIfAbsent(path, () async {
-        if (path.isEmpty || path.contains('://')) return path;
-        final source = File(path);
-        if (!source.isAbsolute ||
-            source.parent.path == directory.path ||
-            !await source.exists()) {
-          return path;
-        }
+        if (path.trim().isEmpty || path.contains('://')) return path;
+        // A stored absolute path may use the source device's separators.
+        // Build the lookup path solely from the validated digest.
+        final digest =
+            _managedPath.firstMatch(path.replaceAll('\\', '/'))?.group(1);
         try {
-          return await persistPickedImage(path);
+          final source = File(path);
+          if (digest != null) {
+            final destination = _attachmentFile(digest);
+            if (await _matchesDigest(destination, digest)) {
+              return destination.path;
+            }
+            if (source.isAbsolute &&
+                source.parent.path != directory.path &&
+                await _matchesDigest(source, digest)) {
+              return await _persistImage(path, expectedDigest: digest);
+            }
+          } else if (source.isAbsolute && await source.exists()) {
+            return await persistPickedImage(path);
+          }
         } on FileSystemException {
-          // Preserve the old reference so a transient failure can be retried.
-          debugPrint('Momentum: a legacy image could not be copied.');
-          return path;
+          // Report the issue without discarding the reference or source file.
         }
+        _unavailable.add(digest ?? path);
+        return path;
       });
 
-  Future<UserProfile> recoverProfile(UserProfile profile) async {
-    final photo = await recoverLegacyPath(profile.profilePhotoPath);
-    final history =
-        await Future.wait(profile.photoHistory.map(recoverLegacyPath));
-    return photo == profile.profilePhotoPath &&
-            listEquals(history, profile.photoHistory)
-        ? profile
-        : profile.copyWith(profilePhotoPath: photo, photoHistory: history);
-  }
+  File _attachmentFile(String digest) =>
+      File('${directory.path}${Platform.pathSeparator}$digest');
+
+  Future<FileSystemEntityType> _entryType(String path) =>
+      FileSystemEntity.type(path, followLinks: false);
+
+  Future<bool> _matchesDigest(File file, String digest) async =>
+      await _entryType(file.parent.path) == FileSystemEntityType.directory &&
+      await _entryType(file.path) == FileSystemEntityType.file &&
+      await file.length() > 0 &&
+      (await sha256.bind(file.openRead()).single).toString() == digest;
+
+  Future<List<dynamic>?> recoverProfile(List<dynamic> stored) async =>
+      _replaceFields(stored, {
+        7: await _recoverPath(_field(stored, 7)),
+        8: await _recoverList(_field(stored, 8), _recoverPath),
+      });
 
   Future<List<dynamic>?> recoverGoal(List<dynamic> stored) async {
     // Update the cover, gallery and milestone paths in their persisted slots.

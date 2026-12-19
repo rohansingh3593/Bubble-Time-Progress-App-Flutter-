@@ -107,6 +107,26 @@ class ApiClient {
     }
   }
 
+  Future<void> deleteTaskAtRevision(Task task,
+      {required String updatedAt, required String recordId}) async {
+    final uri = _taskUri(taskCloudId(task));
+    final response = await _sendSyncRequest(
+      'DELETE',
+      uri.replace(
+        pathSegments: [...uri.pathSegments, 'revision'],
+        queryParameters: {
+          'entity_id': task.id,
+          'expected_updated_at': updatedAt,
+          'expected_record_id': recordId,
+        },
+      ),
+    );
+    _ensureSuccess(response);
+    if (_jsonObject(response)['task_id'] != taskCloudId(task)) {
+      throw const FormatException('Invalid delete acknowledgement.');
+    }
+  }
+
   Future<http.Response> _sendSyncRequest(
     String method,
     Uri uri, {

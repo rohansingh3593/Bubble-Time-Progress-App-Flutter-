@@ -8,10 +8,13 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
+from bson import ObjectId
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from pymongo import ReturnDocument
+from pymongo import ReadPreference, ReturnDocument
 from pymongo.errors import DuplicateKeyError
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
 
 from database import tasks_collection
 from models import BroadcastEvent, TaskPayload, TaskUpdatePayload, WebSocketEvent
@@ -56,30 +59,114 @@ DATE_PATTERN = re.compile(
     r"(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$"
 )
 SCHEDULE_FIELDS = {"due_date", "start_time", "end_time", "estimated_minutes"}
+LEGACY_TASK_QUERY = {
+    "user_id": None,
+    # A MongoDB equality query for null also matches arrays containing null.
+    "$expr": {"$in": [{"$type": "$user_id"}, ["missing", "null"]]},
+}
+LEGACY_OWNER_MIGRATION = "legacy-task-owner"
 
 
 @app.on_event("startup")
 async def configure_database_indexes():
-    await tasks_collection.create_index(
-        [("user_id", 1), ("task_id", 1)],
-        unique=True,
-    )
     owner = os.getenv("MOMENTUM_LEGACY_TASK_OWNER", "").strip()
+    if owner and owner not in token_digests:
+        raise RuntimeError("MOMENTUM_LEGACY_TASK_OWNER must be a configured sync owner.")
+    try:
+        await tasks_collection.create_index(
+            [("user_id", 1), ("task_id", 1)],
+            unique=True,
+        )
+    except DuplicateKeyError as error:
+        raise RuntimeError(
+            "Duplicate task identities prevent creation of the owner/task unique index. "
+            "Reconcile the records before retrying."
+        ) from error
+
     if owner:
-        if owner not in token_digests:
-            raise RuntimeError("MOMENTUM_LEGACY_TASK_OWNER must be a configured sync owner.")
-        try:
-            result = await tasks_collection.update_many(
-                {"user_id": None}, {"$set": {"user_id": owner}}
-            )
-        except DuplicateKeyError as error:
-            raise RuntimeError(
-                "Legacy task ownership conflicts with an existing task ID for the configured owner. "
-                "Reconcile the records before retrying."
-            ) from error
-        logger.info("Assigned %d legacy tasks to the configured owner.", result.modified_count)
+        migrated = await migrate_legacy_task_owner(owner)
+        logger.info("Assigned %d legacy tasks to the configured owner.", migrated)
     elif await tasks_collection.find_one({"user_id": None}, {"_id": 1}):
         logger.warning("Legacy tasks have no owner. Set MOMENTUM_LEGACY_TASK_OWNER to migrate them.")
+
+
+def verify_legacy_migration_owner(binding: dict | None, owner: str) -> None:
+    if binding is not None and binding.get("owner") != owner:
+        raise RuntimeError(
+            "Legacy task migration is already bound to another owner. "
+            "Review MOMENTUM_LEGACY_TASK_OWNER before retrying."
+        )
+
+
+def legacy_task_owner_conflict() -> RuntimeError:
+    return RuntimeError(
+        "Legacy task ownership conflicts with an existing task ID for the configured owner. "
+        "Reconcile the records before retrying."
+    )
+
+
+async def migrate_legacy_task_owner(owner: str) -> int:
+    database = tasks_collection.database
+    majority_tasks = tasks_collection.with_options(
+        read_concern=ReadConcern("majority"), read_preference=ReadPreference.PRIMARY,
+    )
+    migrations = database["task_owner_migrations"].with_options(
+        read_concern=ReadConcern("majority"), read_preference=ReadPreference.PRIMARY,
+    )
+    pending = await majority_tasks.find_one(LEGACY_TASK_QUERY, {"_id": 1})
+    verify_legacy_migration_owner(await migrations.find_one(LEGACY_OWNER_MIGRATION), owner)
+    if pending is None:
+        return 0
+
+    topology = await database.client.admin.command("hello")
+    if not topology.get("setName") and topology.get("msg") != "isdbgrid":
+        raise RuntimeError(
+            "Legacy task migration requires a MongoDB replica set or sharded cluster for transactions. "
+            "Move the database to a transaction-capable deployment before retrying."
+        )
+
+    async def migrate(session) -> int:
+        binding = await migrations.find_one(LEGACY_OWNER_MIGRATION, session=session)
+        verify_legacy_migration_owner(binding, owner)
+
+        # The owner/task unique index already rules out duplicate legacy task IDs.
+        # Preflight the destination keys in the same snapshot as the ownership write.
+        task_ids = []
+        async for task in tasks_collection.find(LEGACY_TASK_QUERY, {"task_id": 1}, session=session):
+            task_id = task.get("task_id")
+            if not isinstance(task_id, str) or not task_id:
+                raise RuntimeError("A legacy task has an invalid task ID. Reconcile the records before retrying.")
+            task_ids.append(task_id)
+        for start in range(0, len(task_ids), 256):
+            if await tasks_collection.find_one(
+                {"user_id": owner, "task_id": {"$in": task_ids[start:start + 256]}},
+                {"_id": 1},
+                session=session,
+            ):
+                raise legacy_task_owner_conflict()
+        if not task_ids:
+            return 0
+
+        if binding is None:
+            await migrations.insert_one({"_id": LEGACY_OWNER_MIGRATION, "owner": owner}, session=session)
+        result = await tasks_collection.update_many(
+            LEGACY_TASK_QUERY, {"$set": {"user_id": owner}}, session=session,
+        )
+        if result.modified_count != len(task_ids):
+            raise RuntimeError("The legacy task set changed during migration. Retry startup.")
+        return result.modified_count
+
+    async with await database.client.start_session() as session:
+        try:
+            return await session.with_transaction(
+                migrate,
+                read_concern=ReadConcern("snapshot"),
+                write_concern=WriteConcern("majority"),
+                read_preference=ReadPreference.PRIMARY,
+            )
+        except DuplicateKeyError as error:
+            verify_legacy_migration_owner(await migrations.find_one(LEGACY_OWNER_MIGRATION), owner)
+            raise legacy_task_owner_conflict() from error
 
 
 def utc_now_iso(previous: object = None) -> str:
@@ -391,6 +478,35 @@ async def delete_task(
 
     data = {"task_id": task_id, "user_id": user_id, "updated_at": utc_now_iso()}
     await broadcast_task_event(user_id, "task_deleted", data)
+    return {"message": "Task deleted", "task_id": task_id}
+
+
+@app.delete("/tasks/{task_id}/revision")
+async def delete_task_revision(
+    task_id: str,
+    user_id: SyncOwner,
+    expected_updated_at: Annotated[str, Query(min_length=1)],
+    expected_record_id: Annotated[str, Query(min_length=1)],
+    entity_id: str | None = None,
+):
+    record_id = ObjectId(expected_record_id) if ObjectId.is_valid(expected_record_id) else expected_record_id
+    identity = task_identity_filter(user_id, task_id, entity_id)
+    deleted = await tasks_collection.find_one_and_delete({
+        **identity, "_id": record_id, "updated_at": expected_updated_at,
+    })
+    if deleted is None:
+        if await tasks_collection.find_one({"user_id": user_id, "task_id": task_id}, {"_id": 1}):
+            raise HTTPException(status_code=409, detail="The task changed since the deletion was queued.")
+    else:
+        data = {
+            "task_id": task_id,
+            "user_id": user_id,
+            "entity_id": deleted.get("entity_id"),
+            "_id": str(deleted["_id"]),
+            "deleted_updated_at": deleted["updated_at"],
+            "updated_at": utc_now_iso(deleted["updated_at"]),
+        }
+        await broadcast_task_event(user_id, "task_deleted", data)
     return {"message": "Task deleted", "task_id": task_id}
 
 

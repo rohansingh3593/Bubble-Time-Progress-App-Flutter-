@@ -222,4 +222,136 @@ void main() {
     expect(await backup.readAsBytes(), originalBoxBytes);
     expect(await File(path).parent.list().length, 1);
   });
+
+  test('a relocated Hive snapshot recovers verified attachments on restart',
+      () async {
+    final picked =
+        await File('${cache.path}/picked.jpg').writeAsBytes(imageBytes);
+    final second = await File('${cache.path}/other.jpg').writeAsBytes([98, 73]);
+    final originalPath = await service.persistPickedImage(picked.path);
+    final otherPath = await service.persistPickedImage(second.path);
+    final originalDigest = File(originalPath).uri.pathSegments.last;
+    final otherDigest = File(otherPath).uri.pathSegments.last;
+    final foreignPath = Platform.isWindows
+        ? '/previous/files/attachments/$otherDigest'
+        : r'X:\previous\files\attachments\' + otherDigest;
+    for (final path in [originalPath, otherPath, originalPath]) {
+      await service.saveUserProfile(
+          service.getUserProfile().copyWith(profilePhotoPath: path));
+    }
+    const profileKey = '__meta_user_profile__';
+    const legacyHistoryValue = {'legacy field': 3};
+    final box = Hive.box<List>(service.boxName);
+    final profile = List<dynamic>.of(box.get(profileKey)!);
+    profile[8] = [...profile[8] as List, '', legacyHistoryValue];
+    await box.put(profileKey, profile);
+    await service.saveJourneyEntry(JourneyEntry(
+      id: 'journal-photo',
+      date: date,
+      type: 'Journal note',
+      title: 'Synthetic journey journal',
+      description: 'Photo recovered with its journey entry',
+      colorValue: 0xFF000000,
+      imageUrl: foreignPath,
+    ));
+    await service.saveInstruction(InstructionRule(
+      id: 'restore',
+      name: 'Restore instruction',
+      createdAt: date,
+      imagePaths: [originalPath],
+      coverImagePath: originalPath,
+      options: [
+        InstructionOption(
+          id: 'option',
+          name: 'Photo option',
+          bonusPoints: 5,
+          pointsEarned: 1,
+          imagePaths: [originalPath],
+          coverImagePath: originalPath,
+        ),
+      ],
+    ));
+    await service.saveRewardGoal(RewardGoal(
+      id: 'restore',
+      name: 'Restore reward',
+      targetAmountRupees: 200,
+      imagePath: originalPath,
+      images: [RewardGoalImage(path: originalPath, dateAdded: date)],
+      milestones: [
+        RewardGoalMilestone(
+          id: 'photo',
+          percent: 50,
+          title: 'Halfway',
+          imagePath: originalPath,
+        ),
+      ],
+      createdAt: date,
+    ));
+    final source = File(Hive.box<List>(service.boxName).path!);
+    await Hive.close();
+    final snapshot = await source.readAsBytes();
+    final restored = await Directory('${directory.path}/restored').create();
+    final restoredAttachments =
+        await Directory('${restored.path}/attachments').create();
+    await source.copy('${restored.path}/${source.uri.pathSegments.last}');
+    final restoredImage = await File(originalPath)
+        .copy('${restoredAttachments.path}/$originalDigest');
+    final restoredOther = File('${restoredAttachments.path}/$otherDigest');
+    await restoredOther.writeAsBytes([3, 9]);
+    final retained = await Directory('${directory.path}/retained').create();
+    await File(originalPath).rename('${retained.path}/$originalDigest');
+
+    Hive.init(restored.path);
+    await service.init();
+    String? journeyPhoto() => service
+        .getAllJourneyEntries()
+        .singleWhere((entry) => entry.id == 'journal-photo')
+        .imageUrl;
+    expect(
+        File(service.getUserProfile().profilePhotoPath).uri, restoredImage.uri);
+    expect(service.getUserProfile().photoHistory, contains(otherPath));
+    expect(journeyPhoto(), foreignPath);
+    expect(await restoredOther.readAsBytes(), [3, 9]);
+    expect(service.unavailableAttachmentCount, 1);
+    final instruction = service.getInstructions().single;
+    expect(File(instruction.coverImagePath).uri, restoredImage.uri);
+    expect(File(instruction.imagePaths.single).uri, restoredImage.uri);
+    expect(
+        File(instruction.options.single.coverImagePath).uri, restoredImage.uri);
+    expect(File(instruction.options.single.imagePaths.single).uri,
+        restoredImage.uri);
+    final reward = service.getRewardGoals().single;
+    expect(File(reward.imagePath).uri, restoredImage.uri);
+    expect(File(reward.galleryImages.single.path).uri, restoredImage.uri);
+    expect(File(reward.milestones.single.imagePath).uri, restoredImage.uri);
+
+    await Hive.close();
+    // Preserve the damaged copy as well as the verified original.
+    await restoredOther.rename('${restored.path}/damaged-image');
+    await File(otherPath).copy(restoredOther.path);
+    await service.init();
+    expect(File(journeyPhoto()!).uri, restoredOther.uri);
+    expect(service.unavailableAttachmentCount, 0);
+    expect(
+        service
+            .getUserProfile()
+            .photoHistory
+            .take(2)
+            .map((path) => File(path).uri),
+        [restoredOther.uri, restoredImage.uri]);
+    expect(await restoredImage.readAsBytes(), imageBytes);
+    expect(await restoredOther.readAsBytes(), [98, 73]);
+    expect(await source.readAsBytes(), snapshot);
+    expect(await File('${retained.path}/$originalDigest').readAsBytes(),
+        imageBytes);
+    expect(await File(otherPath).readAsBytes(), [98, 73]);
+    expect(await File('${restored.path}/damaged-image').readAsBytes(), [3, 9]);
+    expect(Hive.box<List>(service.boxName).get(profileKey)![8],
+        containsAll(['', legacyHistoryValue]));
+
+    await Hive.close();
+    await service.init();
+    expect(File(journeyPhoto()!).uri, restoredOther.uri);
+    expect(await restoredAttachments.list().length, 2);
+  });
 }

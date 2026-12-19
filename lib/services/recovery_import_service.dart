@@ -3,6 +3,7 @@ import 'package:hive/hive.dart';
 import '../models/task_model.dart';
 import '../models/journal_entry.dart';
 import 'hive_service.dart';
+import 'recovery_import_journal.dart';
 
 /// Only reviewed tasks and journals are materialized in this first version.
 /// Other sections are archived until their model mappings are verified.
@@ -16,6 +17,7 @@ class RecoveryImportService {
     'settings'
   ];
   static const archiveKey = '__recovery_reviewed_sections_v1__';
+  static final _activeImports = Expando<bool>();
   final Box<List> box;
   RecoveryImportService(this.box);
 
@@ -90,6 +92,17 @@ class RecoveryImportService {
 
   Map<String, List> plan(String input) {
     final records = parse(input);
+    return _wasImported(records) ? {} : _plan(records);
+  }
+
+  bool _wasImported(Map<String, List<Map>> records) {
+    final archive = box.get(archiveKey);
+    return archive != null &&
+        archive.length == 1 &&
+        archive.single == jsonEncode(records);
+  }
+
+  Map<String, List> _plan(Map<String, List<Map>> records) {
     final writes = <String, List>{};
     final existingIds = <String>{};
     for (final key in box.keys) {
@@ -175,24 +188,16 @@ class RecoveryImportService {
   }
 
   Future<void> importReviewed(String input) async {
-    final writes = plan(input);
-    final previous = <String, List?>{
-      for (final key in writes.keys) key: box.get(key)
-    };
+    if (_activeImports[box] == true) {
+      throw StateError('A recovery import is already in progress.');
+    }
+    _activeImports[box] = true;
     try {
-      await box.putAll(writes);
-      await box.flush();
-    } catch (_) {
-      // Best effort rollback for ordinary I/O errors; not crash-atomic.
-      for (final entry in previous.entries) {
-        if (entry.value == null) {
-          await box.delete(entry.key);
-        } else {
-          await box.put(entry.key, entry.value!);
-        }
-      }
-      await box.flush();
-      rethrow;
+      await recoverInterruptedImport(box);
+      final writes = plan(input);
+      if (writes.isNotEmpty) await applyRecoveryImport(box, writes);
+    } finally {
+      _activeImports[box] = null;
     }
   }
 }

@@ -34,7 +34,7 @@ void main() {
       expect(box.get('2026-01-01')!.whereType<Task>().map((t) => t.task), ['Existing', 'Recovered']);
       await storage.refreshProductivitySnapshotsFromTasks(onlyMissing: true);
       expect(storage.getLifetimeProductivityStats().totalPoints, greaterThan(0));
-      expect(() => service.plan(input), throwsFormatException);
+      expect(service.plan(input), isEmpty);
       expect(box.get('2026-01-01')!.length, 2);
     } finally {
       await box.close();

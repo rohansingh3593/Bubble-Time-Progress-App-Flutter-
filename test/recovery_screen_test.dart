@@ -122,7 +122,7 @@ void main() {
 
     await tester.tap(importButton);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Task already imported: recovery:task-1'),
+    expect(find.textContaining('This bundle was already imported.'),
         findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(storedIds(), ['existing', 'recovery:task-1']);

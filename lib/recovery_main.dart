@@ -17,6 +17,8 @@ class RecoveryScreen extends StatefulWidget {
 }
 
 class _RecoveryScreenState extends State<RecoveryScreen> {
+  static const _alreadyImported =
+      'This bundle was already imported. Your restored records and archive are preserved.';
   final controller = TextEditingController();
   String result = 'Paste reviewed JSON. Your old app is not accessed.';
   bool busy = false;
@@ -58,7 +60,10 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                         try {
                           final rows =
                               RecoveryImportService.parse(controller.text);
-                          service.plan(controller.text);
+                          if (service.plan(controller.text).isEmpty) {
+                            setState(() => result = _alreadyImported);
+                            return;
+                          }
                           final summary = rows.entries
                               .map((entry) =>
                                   '${entry.key}: ${entry.value.length}')
@@ -75,7 +80,10 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                     : () async {
                         final input = controller.text;
                         try {
-                          service.plan(input);
+                          if (service.plan(input).isEmpty) {
+                            setState(() => result = _alreadyImported);
+                            return;
+                          }
                           final confirmed = await showDialog<bool>(
                             context: context,
                             builder: (ctx) => AlertDialog(
@@ -98,7 +106,8 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                           await service.importReviewed(input);
                           try {
                             await HiveService.instance
-                                .refreshProductivitySnapshotsFromTasks(onlyMissing: true);
+                                .refreshProductivitySnapshotsFromTasks(
+                                    onlyMissing: true);
                           } catch (_) {
                             if (mounted) {
                               setState(() => result =
