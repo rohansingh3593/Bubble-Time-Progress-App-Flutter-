@@ -13,6 +13,8 @@ import 'package:momentum/screens/task_screen.dart';
 import 'package:momentum/widgets/quick_add_task_dialog.dart';
 import 'package:momentum/widgets/task_row.dart';
 
+import 'support/hive_widget_interaction.dart';
+
 void main() {
   late Directory directory;
   final service = HiveService.instance;
@@ -260,23 +262,23 @@ void main() {
 
     await tester.tap(find.text('Open Journal'));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.enterText(find.byType(TextField), 'Saved reflection');
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Save reflection'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => tester.enterText(find.byType(TextField), 'Saved reflection'),
+    );
+    await tapAndWaitForHive(
+      tester,
+      find.text('Save reflection'),
+      () => find.text('Journal entry saved').evaluate().isNotEmpty,
+      expected: 'The journal should finish saving before leaving',
+    );
     expect(service.getJournalEntryForDate(date), isNotNull);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byTooltip('Back'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
+    await tapAndWaitForHive(
+      tester,
+      find.byTooltip('Back'),
+      () => find.text('Open Journal').evaluate().isNotEmpty,
+      expected: 'The journal should return after flushing the draft',
+    );
     expect(find.text('Open Journal'), findsOneWidget);
     expect(service.getJournalDraft(date), isNull);
 

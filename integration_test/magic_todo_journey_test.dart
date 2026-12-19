@@ -193,11 +193,25 @@ void main() {
     await tap(find.text('Generate estimate'));
     final assumption = find.widgetWithText(TextField, 'Assumptions');
     await input(assumption, 'Planning with current references.');
-    await tap(find.text('Apply to task'));
+    final applyEstimate = find.widgetWithText(FilledButton, 'Apply to task');
+    final tappableEstimate = applyEstimate.hitTestable();
+    final applyWait = Stopwatch()..start();
+    while (tappableEstimate.evaluate().isEmpty &&
+        applyWait.elapsed < const Duration(seconds: 15)) {
+      // The footer moves when the Android keyboard closes.
+      if (applyEstimate.evaluate().length == 1) {
+        await Scrollable.ensureVisible(tester.element(applyEstimate),
+            alignment: 0.5);
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(tappableEstimate, findsOneWidget);
+    await tester.tap(tappableEstimate);
+    await waitFor(assumption, count: 0);
     await waitFor(find.text('Planning with current references.'));
-    final range = storage.findStoredTask(existing.id)!.magicEstimate!;
-    expect(range.overridden, isTrue);
-    expect(range.assumptions, 'Planning with current references.');
+    final range = storage.findStoredTask(existing.id)?.magicEstimate;
+    expect(range?.overridden, isTrue);
+    expect(range?.assumptions, 'Planning with current references.');
     expect(find.text('Planning with current references.'), findsOneWidget);
 
     final parent = storage.findStoredTask(existing.id)!.steps!.first;
