@@ -2,7 +2,8 @@
 set -euo pipefail
 
 log=$(mktemp)
-trap 'rm -f -- "$log"' EXIT
+init_script=
+trap 'rm -f -- "$log" ${init_script:+"$init_script"}' EXIT
 
 for attempt in 1 2 3 4; do
   if flutter build apk "$@" 2>&1 | tee "$log"; then
@@ -15,6 +16,14 @@ for attempt in 1 2 3 4; do
   fi
   if (( attempt == 4 )) || ! grep -Fq 'Received status code 429' "$log"; then
     exit "${status[0]}"
+  fi
+
+  if [[ -z "$init_script" ]] && grep -Fq 'https://repo.maven.apache.org/maven2/' "$log"; then
+    init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+    mkdir -p "$init_dir"
+    init_script=$(mktemp "$init_dir/momentum-central-XXXXXXXX.init.gradle")
+    cp -- "$(dirname -- "${BASH_SOURCE[0]}")/build_android_apk.init.gradle" "$init_script"
+    echo 'Switching Maven Central dependency resolution to its alternate HTTPS endpoint for this build.'
   fi
 
   delay=$((30 << (attempt - 1)))

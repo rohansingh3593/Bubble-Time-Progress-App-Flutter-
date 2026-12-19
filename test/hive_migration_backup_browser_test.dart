@@ -35,6 +35,14 @@ class _BackupFaultAdapter extends TaskAdapter {
 }
 
 void main() {
+  var corruptEstimate = false;
+  setUpAll(() {
+    Hive.registerAdapter<Task>(_BackupFaultAdapter(() => corruptEstimate));
+  });
+  setUp(() {
+    corruptEstimate = false;
+  });
+
   test(
       'startup keeps a missing IndexedDB database absent when a snapshot exists',
       () async {
@@ -73,9 +81,6 @@ void main() {
 
   test('IndexedDB rejects a changed local estimate and verifies a safe retry',
       () async {
-    var corruptEstimate = false;
-    final adapter = _BackupFaultAdapter(() => corruptEstimate);
-    Hive.registerAdapter(adapter);
     final name = 'backup_fixture_${DateTime.now().microsecondsSinceEpoch}';
     const schema = 3;
     final backupName = '${name}_before_schema_$schema';

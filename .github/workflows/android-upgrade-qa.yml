@@ -10,7 +10,7 @@ on:
       - 'lib/**'
       - 'pubspec.*'
       - 'tool/ci/android_upgrade_*'
-      - 'tool/ci/build_android_apk.sh'
+      - 'tool/ci/build_android_apk.*'
       - 'tool/ci/test_android_upgrade_receipt.py'
       - 'tool/ci/verify_apk.py'
 

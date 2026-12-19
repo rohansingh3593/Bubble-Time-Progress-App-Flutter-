@@ -312,7 +312,7 @@ jobs:
       - run: python3 tool/prepare_voice_model.py
       - name: Compile and inspect the safe APK
         run: |
-          flutter build apk --no-pub --debug --flavor safe \
+          bash tool/ci/build_android_apk.sh --no-pub --debug --flavor safe \
             --target-platform android-arm,android-arm64,android-x64 | tee ci-results/android/build.log
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
           "$(dirname "$aapt")/apksigner" verify build/app/outputs/flutter-apk/app-safe-debug.apk

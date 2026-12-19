@@ -1,0 +1,31 @@
+import org.gradle.api.artifacts.ArtifactRepositoryContainer
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def useAlternateCentral = { repositories ->
+    repositories.withType(MavenArtifactRepository).configureEach { repository ->
+        if (repository.name == ArtifactRepositoryContainer.DEFAULT_MAVEN_CENTRAL_REPO_NAME) {
+            repository.setUrl('https://repo1.maven.org/maven2')
+        }
+    }
+}
+
+gradle.beforeSettings { settings ->
+    useAlternateCentral(settings.buildscript.repositories)
+    useAlternateCentral(settings.pluginManagement.repositories)
+    if (settings.settingsDir.toPath().endsWith('packages/flutter_tools/gradle')) {
+        // Resolve Kotlin's dependencies from Central before the Plugin Portal redirects to it.
+        settings.pluginManagement.repositories {
+            mavenCentral()
+            gradlePluginPortal()
+        }
+    }
+}
+
+gradle.settingsEvaluated { settings ->
+    useAlternateCentral(settings.dependencyResolutionManagement.repositories)
+}
+
+gradle.beforeProject { project ->
+    useAlternateCentral(project.buildscript.repositories)
+    useAlternateCentral(project.repositories)
+}
