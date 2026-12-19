@@ -1,0 +1,116 @@
+# Momentum security hardening, Phase 02
+
+Implementation branch `feature/security_hardening` is based on `develop` at `860a53047bcb4ed76955c30f51d63e02ac0aaf2e`. The read-only GitHub branch check matched the local commit. The prior production-readiness audit reviewed `c8fa716` and assigned security 7/10, data integrity 6/10, backward compatibility 5/10, and functional correctness 7/10. Phase 01 subsequently merged and assessed data integrity at 8/10, using synthetic Hive, IndexedDB, and MongoDB fixtures. [Phase 01 merge](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/pull/29) · [Phase 01 evidence](DATA_INTEGRITY_PHASE_01.md) · [Post-merge checks](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/50472610551)
+
+## Issue resolution
+
+| Issue ID | Security issue | Fix implemented | Test evidence | Status |
+|---|---|---|---|---|
+| S1 | The legacy signing workflow used separate credential names and ran on unrestricted pushes. | Consolidated verification and release into a manual workflow. A preflight checks the selected protected `main` ref, full SHA, active PR review rule, and independent production environment approval. One credential contract validates private-key access and the trusted SHA-256 certificate. Existing Gradle and APK checks enforce the package, version and certificate. | Eligibility and release tests exercised mocked GitHub metadata. Disposable JKS and PKCS12 tests covered invalid passwords, missing inputs, certificate mismatch, cleanup, and sanitized output. Android build-tools 36.0.0 accepted a signed synthetic APK's trusted certificate and rejected a mismatched fingerprint. | Local controls verified. Live administrator configuration and approved production continuity checks remain open. |
+| S2 | REST defaulted to wildcard CORS. WebSocket Origin and TLS were unchecked. Two client REST methods and the native WebSocket handshake lacked explicit redirect rejection. | Configured exact environment-specific origins and production HTTPS/WSS. Enforced the same Origin policy for REST and WebSockets. Retained authenticated owner scoping and added optional expiry, bounded requests and connections, and safe client endpoint and redirect handling. | Backend security tests covered CORS, missing and invalid tokens, expiry, owner isolation, messages, and bounded payloads. Flutter boundary and sync tests covered redirects, saved sessions, offline edits, and recovery. | Local tests passed. TLS, logging, and rate limits at the deployed ingress still require a staging check. |
+| S3 | Runtime dependencies were unpinned, CI omitted required runtime/test components, and Gradle 9.5.0 matched vendor advisories. | Pinned and hashed runtime and CI locks with shared runtime versions. Added blocking advisory checks against the runtime inventory and the wrapper version. | Fresh installs, live loopback WebSocket, full Python regression, exact-version advisory scans, and Android debug and isolated release builds passed. An advisory metadata fixture failed the scanner as expected. | Verified in the local test environment. Hosted checks remain a merge gate. |
+| S4 | Android relied on platform backup defaults. | Added explicit Android cloud and device-transfer rules for the current Hive database and managed attachments. Android 12+ cloud backup requires encryption capability. | Checked merged and packaged policy. Verified API 30 and 37 backup restores, Google Play Services D2D test mode, and rejection without encryption capability. | Emulator verification passed. Physical OEM transfer remains untested. |
+
+## Vulnerability report
+
+| ID | Vulnerability or risk | Severity | Affected component | Remediation | Status |
+|---|---|---|---|---|---|
+| S1 | Production verification completed from non-default code. | High | GitHub Actions and production environment | Remove the legacy workflow, restrict the replacement to protected `main`, require reviewed SHA and independent approval, and scope secrets to the gated environment. | Confirmed on the live repository. Cutover required. [Develop run](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/50472610498) · [Prior feature-branch run](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/50456411988/job/155685864616) |
+| S2a | Overly broad browser-origin policy and no enforced transport at the application boundary. | Medium | FastAPI REST and WebSocket | Exact origins, HTTPS/WSS in production, and documented trusted ingress configuration. | Confirmed in source and addressed. Live ingress configuration unverified. |
+| S2b | Authenticated client paths allowed default redirect handling. | Medium | Native WebSocket and legacy REST writes | Reject redirects and validate endpoint syntax before transmitting credentials. | Confirmed in source and addressed in synthetic tests. No credential disclosure established. |
+| S2c | Unbounded request bodies and WebSocket message and connection counts. | Medium | ASGI and sync notifications | Bound request and WebSocket resources and document matching ingress controls. | Confirmed in source and addressed. Deployment-wide throttling remains an ingress responsibility. [OWASP API4](https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/) |
+| S3a | Runtime dependency installation could differ from the inventory scanned by CI. | Medium | Python packaging and CI | Hash-lock production and enforce runtime pin parity with CI. | Confirmed in the original install contract. |
+| S3b | Twelve vendor advisories match Gradle 9.5.0. | 2 critical, 10 high | Android build toolchain | Pin Gradle 9.9.4 and its published SHA-256. Block newly reported advisories against the wrapper pin in CI. | The exact-version OSV query returned zero matches on 9.9.4. See the advisory inventory below. |
+| S4 | Platform-default extraction rules did not specify which application data was portable. | Medium | Android cloud backup and device transfer | Define explicit legacy and modern allowlists. | Confirmed policy gap. The credential store already used Android Keystore and no-backup storage. |
+
+Review criteria included [OWASP MASVS-NETWORK-1](https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1/), [MASVS-STORAGE-2](https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2/) and [OWASP API1 object authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/). Source review found authenticated owner filters on all task operations and owner-scoped WebSocket broadcasts. Synthetic isolation tests confirmed those protections.
+
+## Dependency security
+
+| Dependency | Previous version | Updated version | Vulnerability status | Compatibility evidence |
+|---|---|---|---|---|
+| Python runtime | Five unpinned direct requirements | 19 hashed pins, including six direct requirements | Exact-version audit of the resolved deployment inventory | Fresh installation and `pip check` on Python 3.12. Shared pins verified with the CI lock. |
+| Uvicorn WebSocket transport | Implicit optional dependency | `websockets==17.4` | No matching advisories in the checked databases | A live loopback test exercised upgrade, messaging and server-side size enforcement. The pinned Uvicorn WebSocket implementation emits a deprecation warning. |
+| Starlette test transport | Missing from the CI lock | `httpx2==2.18.1` | No matching advisories in the checked databases | Fresh locked TestClient runs passed REST and WebSocket regressions. |
+| Motor | 3.7.1 in CI, unpinned at runtime | 3.7.1 across both locks | No matching advisory. Critical-fix support ends May 14, 2027. | MongoDB 8.0.18 standalone and replica-set regressions passed. [Motor lifecycle](https://motor.readthedocs.io/en/stable/requirements.html) |
+| Flutter and Dart application packages | Committed pub lock | Existing pub lock | Exact-version OSV inventory check | Full Windows-hosted Flutter VM suite passed. |
+| Android toolchain | Gradle 9.5.0, AGP 9.3.1, Kotlin 2.4.20 | Gradle 9.9.4, AGP 9.3.1, Kotlin 2.4.20 | Twelve Gradle matches on 9.5.0 and zero on the current wrapper pin. | Verified the checksum, resolved the production runtime classpath, and built `assembleSafeDebug` on JDK 21. Kotlin lists full testing through Gradle 9.7.0. [Kotlin compatibility](https://kotlinlang.org/docs/whatsnew2420.html#gradle) |
+
+The Gradle match set comprises critical `GHSA-586q-8676-p43g` and `GHSA-3cfg-jpcr-gfp3`, plus high `GHSA-882j-w269-vr32`, `GHSA-99wf-vhq9-wm2x`, `GHSA-7f7r-77ff-fr6f`, `GHSA-4mf6-7pm2-6wm8`, `GHSA-35pj-rg5r-8rpv`, `GHSA-gqrr-4j89-5267`, `GHSA-pcp8-98xm-c6pr`, `GHSA-j5m7-59rp-24f5`, `GHSA-xwqc-3h47-hg64`, and `GHSA-mvvg-497x-hmj8`. [Gradle vendor advisories](https://github.com/gradle/gradle/security/advisories) · [Gradle 9.9.4 release notes](https://docs.gradle.org/9.9.4/release-notes.html)
+
+The complete direct and transitive inventories are the [runtime input](../backend/requirements.in), [runtime lock](../backend/requirements.txt), [CI input](../backend/requirements-ci.in), [CI lock](../backend/requirements-ci.txt), [Dart lock](../pubspec.lock), and [browser test tooling lock](../tool/ci/web/package-lock.json). CI fails on any reported advisory or scanner error under its existing severity policy. [Dependency management and audit commands](DEPENDENCY_SECURITY.md)
+
+The exact-version OSV inventory covered 19 Python runtime pins, 29 CI lock entries, 134 hosted Dart packages, one npm package, and the pinned llama.cpp revision. The Dart inventory included 14 direct runtime, three direct development, and 117 transitive packages, plus eight SDK components listed separately. The post-change scan returned no matching advisories for the queried pins. PyPI auditing reported zero matches for 19 runtime packages and 27 CI packages selected by its environment markers. A metadata-only fixture for h11 0.14.0 returned a blocking result for CVE-2025-43859. The runtime lock contains h11 0.16.0. Local evidence includes `dependency-osv.json`, `python-runtime-audit.json`, and `python-ci-audit.json` in `ci-results/security-phase-02/`.
+
+The Android release classpath resolved 52 external Maven coordinates, including four direct and 48 transitive dependencies, and ten Flutter plugin projects. The OSV batch returned zero matches for those resolved dependencies and for the locally resolved Flutter engine revision. See `android-runtime-classpath.log` and `android-runtime-osv.json` in the local evidence directory.
+
+## Changed files
+
+| File | Modification | Security benefit | Regression risk |
+|---|---|---|---|
+| `.github/workflows/production-release.yml`, `.github/workflows/verify-signing.yml` | Replace the legacy trigger with a verify-only option in the protected manual workflow. | One secret scope and gated release eligibility. | Administrator cutover required. |
+| `tool/ci/check_android_release_eligibility.py`, `tool/ci/test_production_release.py` | Validate protected ref, selected SHA and GitHub metadata. | Require an effective PR rule and production approval controls before secret jobs. | GitHub API failures block production signing. |
+| `tool/ci/verify_android_signing.sh`, `tool/ci/VerifyAndroidSigning.java`, `tool/ci/test_android_signing.py` | Share credential validation, certificate comparison, and temporary-keystore cleanup. | Control failures and suppress credential-bearing diagnostics. | The runner needs a compatible JDK and the original key's declared format. |
+| `backend/main.py`, `backend/security.py`, `backend/websocket_manager.py` | Validate origins, TLS, token lifetime, and request and connection limits. | Enforce production transport and bound input and connection resource use. | Configure exact browser origins and trusted TLS ingress before rollout. |
+| `backend/test_security.py`, `backend/test_sync.py` | Exercise auth, browser and native requests, owner isolation and the updated socket interface. | Detect authorization and transport regressions. | Synthetic test scope. |
+| `lib/services/api_client.dart`, `lib/services/hive_service.dart`, `lib/services/sync_endpoint.dart`, `lib/services/sync_service.dart`, `lib/services/sync_socket.dart`, `lib/services/sync_socket_io.dart` | Share endpoint validation and use non-redirecting authenticated transport. | Keep credentials on the configured endpoints. | Deploy the WebSocket endpoint at its final URL without a redirect. |
+| `test/api_client_boundary_test.dart`, `test/cloud_sync_test.dart` | Test client transport, offline and account isolation boundaries. | Detect token-handling and data preservation regressions. | Synthetic test scope. |
+| `backend/requirements.in`, `backend/requirements.txt`, `backend/requirements-ci.in`, `backend/requirements-ci.txt`, `backend/test_deployment_dependencies.py` | Lock Python runtime and test dependencies with hashes and exercise the production WebSocket transport. | Reproducible deployment and a tested pre-parse frame bound. | Python 3.12 is the lock target. |
+| `.github/workflows/checks.yml`, `android/gradle/wrapper/gradle-wrapper.properties` | Scan production/test dependencies and the Gradle version, run Phase 02 regressions, and update the checked Gradle distribution. | Gate advisories and security regressions. | Gradle/Kotlin combination requires Android build verification. |
+| `script/run.ps1`, `script/server_run.ps1` | Install the runtime hash lock through local launch commands. | Align documented and scripted installations. | Fresh compatible virtual environment may be needed. |
+| `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/xml/backup_rules.xml`, `android/app/src/main/res/xml/data_extraction_rules.xml`, `tool/ci/test_android_backup_policy.py` | Declare and validate the portable data allowlist. | Keep credentials and incidental files out of cloud and transfer payloads. | OS backup settings and quotas determine availability. Users sign in again after restore. |
+| `README.md`, `docs/ANDROID_RELEASE.md`, `docs/BACKEND_DEPLOYMENT.md`, `docs/CI.md`, `docs/DEPENDENCY_SECURITY.md`, `docs/PRODUCTION_ARCHITECTURE.md`, `docs/STORAGE_UPGRADE_AND_ROLLBACK.md`, `docs/details.md` | Update installation, release, deployment and recovery steps. | Document the prerequisites for each control. | Documentation only. |
+| `docs/SECURITY_PHASE_02.md` | Record findings, evidence and deployment gates. | Make release readiness verifiable. | Documentation only. |
+
+## Security test execution
+
+Rows can overlap. Dart tests ran locally on Flutter 3.50.2 and Dart 3.14.2. GitHub Actions pins Flutter 3.50.3. Local test artifacts are in the ignored `ci-results/security-phase-02/` directory.
+
+| Test suite | Total | Passed | Failed | Skipped | Evidence |
+|---|---:|---:|---:|---:|---|
+| Flutter API and sync boundary | 61 | 61 | 0 | 0 | Targeted API and cloud sync tests. |
+| Full Flutter VM regression | 332 | 331 | 0 | 1 | Includes sync, offline queues, storage, journals, attachments, settings, and application behavior. See `flutter-vm.jsonl`. |
+| Opt-in native speech | 1 | 1 | 0 | 0 | Reran the VM suite's skipped fixture with `RUN_NATIVE_VOICE_TEST=true`. |
+| Chrome IndexedDB and API boundary | 33 | 33 | 0 | 0 | Ran in Chrome using the prior Windows path-compatible Flutter runner. |
+| Python regression in locked environment | 87 | 87 | 0 | 0 | Includes 47 subtests, real standalone and replica-set MongoDB migration, owner isolation, signing, deployment transport, recovery, and Android backup policy. See `python-final.xml`. |
+| Android backup XML | 3 | 3 | 0 | 0 | Legacy policy, cloud-encryption gate, and device-transfer allowlist. See `android-backup-policy.xml`. |
+| Android merged and packaged manifests | 2 | 2 | 0 | 0 | Verified both backup resources, min SDK 24 and target SDK 36. The production-shaped merged manifest confirmed `com.example.momentum` using disposable signing inputs. See `android-backup-packaged-manifest.txt` and `gradle-safe-release-manifest.log`. |
+| Android backup and restore | 2 | 2 | 0 | 0 | Disposable API 30 and API 37 emulators used Android's local backup transport. Each reopened the restored Hive data and attachments after reinstalling the synthetic `com.example.momentum.dev` APK. Credential persistence and restore exclusion passed. See `android-backup-cloud-retry.log` and `android-backup-legacy-retry.log`. |
+| Android device transfer | 1 | 1 | 0 | 0 | API 37 Google Play Services D2D single-device test mode restored the same Hive and attachment fixture. Credential ciphertext and the app-support marker were excluded. See `android-backup-d2d.log`. |
+| Android unencrypted cloud-path rejection | 1 | 1 | 0 | 0 | API 37 local transport without encryption capability rejected the package's backup. A fresh install restored no fixture records. See `android-backup-unencrypted.log`. |
+| Android build and debug APK | 1 | 1 | 0 | 0 | Gradle 9.9.4 built the app and Android tools verified the debug package, ABI content and the disposable certificate. See `gradle-safe-debug-build.log` and `gradle-safe-debug-apk.json`. |
+| Android upgrade-flavor release preflight | 1 | 1 | 0 | 0 | Gradle 9.9.4 and Flutter built and verified an AOT release APK across three ABIs with the disposable PKCS12 certificate. See `gradle-upgrade-release-apk.json`. |
+| Android release signing prerequisite | 1 | 1 | 0 | 0 | The actual safe-release Gradle task rejected missing keystore inputs before processing the manifest. See `gradle-safe-release-missing-signing.log`. |
+| Disposable APK signer | 2 | 2 | 0 | 0 | Real Android build-tools accepted a trusted disposable signer and rejected a different fingerprint. |
+| Production-mode HTTPS and WSS | 5 | 5 | 0 | 0 | Real Uvicorn loopback service with a trusted disposable certificate exercised REST authentication and origin policy and WebSocket authentication and origin policy. See `backend-tls.txt`. |
+| Trusted proxy assertion | 4 | 4 | 0 | 0 | In-process Uvicorn middleware accepted HTTPS and WSS from a configured proxy and rejected equivalent forwarded scheme headers from another peer. |
+| Workflow lint and path checks | 4 | 4 | 0 | 0 | Actionlint and ShellCheck evaluated three workflows. The local workflow path checker also passed. |
+| Secret scans | 2 | 2 | 0 | 0 | Redacted Gitleaks scans covered 360 reachable commits and the changed-source snapshot without findings. |
+| PowerShell guard suites | 3 | 3 | 0 | 0 | Android guard, cleanup and launch-reliability suites. |
+
+Analysis of the application and test directories passed. Whole-workspace analysis reported two notices in ignored local performance files. The Dart format gate passed with the existing formatting baseline.
+
+The Android fixture verified tasks, subtasks, journals, productivity records, rewards, instructions, settings, Magic Todo, pending sync changes, and attachment bytes after real app reopen. The API 37 local backup transport advertised encryption capability for its positive run. The credential round-tripped through the production Android Keystore implementation across force-stop, with ciphertext on disk and an empty credential store after restore. The emulator tests cover Android's policy decisions. Cloud account storage, hardware-backed keystore behavior, and physical or OEM-specific transfers remain unverified. [Android recovery policy](STORAGE_UPGRADE_AND_ROLLBACK.md#android-backups-and-device-transfer) · [Android Auto Backup rules](https://developer.android.com/identity/data/autobackup)
+
+## Final evaluation
+
+| Evaluation area | Previous rating | Target rating | Verified new rating | Reason |
+|---|---:|---:|---|---|
+| Security | 7/10 | 9/10 | 8/10 repository assessment | The branch closes the verified source and CI gaps and passed the local security tests. Live GitHub protections, the production signing baseline and staging ingress still need verification. |
+| Data integrity | 8/10 Phase 01 assessment | No regression | 8/10 local assessment | The full Flutter and MongoDB suites passed with synthetic data, including offline and migration cases. Android restore retained the fixture records and attachment bytes on two API levels. |
+| Backward compatibility | 5/10 | No regression | 5/10 provisional | Existing data and older sync protocol shapes passed synthetic regressions. The production-shaped manifest kept the application ID and SDK range. The distributed signing lineage and deployed upgrade paths require separate validation. |
+| Functional correctness | 7/10 | No regression | 7/10 local assessment | The main regression suite, browser boundary tests and opt-in native fixture passed. Hosted platform checks still apply. |
+
+**PR summary.** Consolidate production signing behind protected `main` and the production environment. Require production TLS and exact browser origins, bound synchronization traffic, and preserve account-scoped offline sync. Scan locked runtime dependencies, update the Gradle wrapper for vendor fixes, and restrict Android extraction to portable app data.
+
+**Merge recommendation.** Ready for code review. Require the hosted repository checks, complete the administrator cutover below before promoting to `main`, and verify the approved release and staging deployment before distributing a production APK.
+
+## Production cutover
+
+The live `Production` environment allows administrative bypass, has no required reviewers, and returned zero custom deployment branch entries. `main` had no effective protection rules. The four legacy Android signing secret names were present at the environment scope. The canonical fingerprint and distribution baseline variable names, the release ledger ref, and published release assets were absent from the GitHub metadata. Confirm continuity with the trusted distributed APK and key custodian before the first approved release. [Android release runbook](ANDROID_RELEASE.md) · [GitHub deployment environment behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+
+1. A repository administrator must disable the legacy signing workflow and configure the `main` ruleset, exact branch filter and reviewer controls in the runbook. Review historical signing job access and redacted logs with the key custodian.
+2. Configure the canonical environment-only secret names from the existing signing inventory. Use the public fingerprint and version baseline from the distributed APK. Complete a separately approved `verify_only` dispatch on the reviewed SHA, then remove the obsolete names.
+3. Validate the pinned backend in staging behind the approved HTTPS/WSS ingress. Exercise recovery and sync with synthetic accounts, verify token-redacted logging, and confirm authentication and origin policy before promoting it. [Backend deployment](BACKEND_DEPLOYMENT.md)
+
+Phase 01's existing deployment prerequisites still apply. The updated conditional deletion route requires a backend-first rollout for updated clients and transactional MongoDB for pending legacy ownership migrations. A Phase 01 review also identified cached streak dates that may stay stale after removal of older routine history. [Phase 01 risks](DATA_INTEGRITY_PHASE_01.md#e-rating-and-merge-readiness) · [Routine history finding](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/pull/29#discussion_r4987103290)

@@ -12,6 +12,7 @@ import 'package:momentum/screens/home_views.dart';
 import 'package:momentum/services/api_client.dart';
 import 'package:momentum/services/cloud_sync_credentials.dart';
 import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/services/sync_service.dart';
 
 final _day = DateTime(2026, 12, 10, 9);
 const _token = 'local-fixture-token';
@@ -41,6 +42,30 @@ void main() {
     await Hive.close();
     await directory.delete(recursive: true);
   }
+
+  test('native sync stops at a WebSocket redirect before authentication',
+      () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final requests = <String>[];
+    server.listen((request) async {
+      requests.add(request.uri.path);
+      if (request.uri.path == '/ws') {
+        request.response
+          ..statusCode = HttpStatus.temporaryRedirect
+          ..headers.set(HttpHeaders.locationHeader, '/other');
+      }
+      await request.response.close();
+    });
+    final service = SyncService(
+        websocketUrl: 'ws://127.0.0.1:${server.port}/ws',
+        apiClient: ApiClient(accessToken: _token));
+    addTearDown(service.dispose);
+
+    await expectLater(service.connect(), throwsException);
+    expect(requests, ['/ws']);
+    expect(service.isConnected, isFalse);
+  });
 
   test('sync-disabled builds retain pending creates, edits and deletes',
       () async {

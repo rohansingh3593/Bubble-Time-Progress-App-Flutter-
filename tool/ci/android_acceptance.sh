@@ -39,18 +39,52 @@ adb -s "$device" shell pidof "$package"
 adb -s "$device" shell dumpsys meminfo "$package" | awk '/TOTAL PSS/' | tee "$out/startup-memory.txt"
 
 result=0
+dds_start_failed_before_tests() {
+  jq -es '
+    map(select(.type == "testStart") | .test) as $started
+    | map(select(.type == "error")) as $errors
+    | ($started | length) == 1
+      and ($errors | length) == 1
+      and ($started[0].name | startswith("loading "))
+      and $errors[0].testID == $started[0].id
+      and $errors[0].isFailure == false
+      and $errors[0].error == (
+        "Failed to load \"" + ($started[0].name | ltrimstr("loading "))
+        + "\": Failed to start Dart Development Service"
+      )
+  ' "$1" > /dev/null
+}
+
 run_test() {
-  local report=$1
+  local report=$1 attempt attempt_report passed
   shift
-  printf 'Running Android suite %s\n' "$report"
-  if ! flutter test --no-pub -d "$device" --flavor safe --machine "$@" | redact_vm_service | tee "$out/$report.log"; then
-    printf '::error::Android suite %s failed. See %s/%s.log.\n' "$report" "$out" "$report"
-    adb -s "$device" logcat -d -t 3000 | redact_vm_service > "$out/$report-logcat.txt" || true
-    adb -s "$device" exec-out screencap -p > "$out/$report-failure.png" || true
-    result=1
-  fi
-  jq -cR 'fromjson? | objects' "$out/$report.log" > "$out/$report.jsonl"
-  test -s "$out/$report.jsonl"
+  for attempt in 1 2; do
+    attempt_report=$report
+    if (( attempt == 2 )); then
+      attempt_report="$report-retry"
+    fi
+    printf 'Running Android suite %s\n' "$attempt_report"
+    passed=false
+    if flutter test --no-pub -d "$device" --flavor safe --machine "$@" \
+      | redact_vm_service | tee "$out/$attempt_report.log"; then
+      passed=true
+    fi
+    jq -cR 'fromjson? | objects' "$out/$attempt_report.log" > "$out/$attempt_report.jsonl"
+    if [[ $passed == true && -s "$out/$attempt_report.jsonl" ]]; then
+      return 0
+    fi
+
+    adb -s "$device" logcat -d -t 3000 | redact_vm_service > "$out/$attempt_report-logcat.txt" || true
+    adb -s "$device" exec-out screencap -p > "$out/$attempt_report-failure.png" || true
+    if (( attempt == 1 )) && dds_start_failed_before_tests "$out/$attempt_report.jsonl"; then
+      printf '::warning::Dart Development Service did not start for %s. Retrying on a fresh install.\n' "$report"
+      clear_safe_install
+    else
+      printf '::error::Android suite %s failed. See %s/%s.log.\n' "$report" "$out" "$attempt_report"
+      result=1
+      return 0
+    fi
+  done
 }
 
 run_microphone_lifecycle() {

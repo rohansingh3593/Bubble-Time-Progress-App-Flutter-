@@ -5,17 +5,26 @@ import 'package:http/http.dart' as http;
 
 import '../models/task_model.dart';
 import '../models/task_step.dart';
+import 'sync_endpoint.dart';
 
 class ApiClient {
   ApiClient({
-    this.baseUrl = 'https://api.momentum.com',
+    String baseUrl = 'https://api.momentum.com',
     required this.accessToken,
     http.Client? httpClient,
-  }) : _httpClient = httpClient ?? http.Client();
+  })  : baseUrl = _validatedBaseUrl(baseUrl),
+        _httpClient = httpClient ?? http.Client();
 
   final String baseUrl;
   final String accessToken;
   final http.Client _httpClient;
+
+  static String _validatedBaseUrl(String url) {
+    if (!validSyncEndpoint(url)) {
+      throw const FormatException('The sync API URL is invalid.');
+    }
+    return url.replaceFirst(RegExp(r'/+$'), '');
+  }
 
   Map<String, String> get _headers => {
         'Content-Type': 'application/json',
@@ -180,31 +189,31 @@ class ApiClient {
     required String startTime,
     required String endTime,
   }) async {
-    final response = await _httpClient.put(
+    final response = await _sendSyncRequest(
+      'PUT',
       _taskUri(taskId),
-      headers: _headers,
-      body: jsonEncode({
+      body: {
         'title': title,
         'start_time': startTime,
         'end_time': endTime,
         'status': 'scheduled',
-      }),
+      },
     );
     _ensureSuccess(response);
-    return (jsonDecode(response.body) as Map).cast<String, dynamic>();
+    return _jsonObject(response);
   }
 
   Future<Map<String, dynamic>> completeTask(String taskId) async {
-    final response = await _httpClient.put(
+    final response = await _sendSyncRequest(
+      'PUT',
       _taskUri(taskId),
-      headers: _headers,
-      body: jsonEncode({
+      body: {
         'status': 'completed',
         'done': true,
-      }),
+      },
     );
     _ensureSuccess(response);
-    return (jsonDecode(response.body) as Map).cast<String, dynamic>();
+    return _jsonObject(response);
   }
 
   void close() {

@@ -14,6 +14,12 @@ Native attachment files live in the app-private `attachments/` directory beside 
 
 If an image is missing or the restored bytes fail verification, Momentum retains the reference and reports the issue in Settings. If a file occupies the expected location and fails verification, keep it as a separate copy and put a verified original at that location, then reopen Momentum. An older free-form image path needs the original local file or a new selection because the filename alone cannot identify its bytes. Reviewed JSON recovery and browser database backups do not contain native attachment files.
 
+## Android backups and device transfer
+
+Android backup and Android-to-Android transfer include the current Hive database and managed attachments. The database carries tasks, journals, rewards, instructions, settings, Magic Todo records, and queued offline changes. Android 12 and later require an encryption-capable device for cloud backup. Android-to-Android transfer remains available independently. Android 11 and earlier use the same file allowlist and the protections available from the configured Android backup transport. Android backup availability also depends on device settings and transport quotas. [Android Auto Backup](https://developer.android.com/identity/data/autobackup)
+
+The Android Keystore key and encrypted cloud sync credential stay with the original installation. After restoring, open Momentum and reconnect to the same sync account before sending pending changes. The rule also excludes downloaded or unpacked models, caches, transient files, and historical migration snapshots. Reimport an optional Magic Todo model on the new device. For a separate verified migration snapshot, retain the database and its matching attachment directory through the recovery procedure below.
+
 ## Rollback and recovery
 
 Reviewed JSON imports restore tasks and daily journals. The reviewed reward, productivity, instruction, and settings rows stay in the archive. Momentum saves the original database rows before import. If it exits before the import commits, the next startup rolls back the interrupted writes. After that, you can retry the same bundle. Retrying a committed bundle leaves the restored records and archive in place.

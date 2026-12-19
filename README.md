@@ -199,6 +199,9 @@ restore the linked session from encrypted app-private storage after it checks
 the token with the server. A rejected token or explicit disconnect requires
 sign-in again. Other platforms use session-only tokens.
 
+See [backend deployment](docs/BACKEND_DEPLOYMENT.md) for the development origin
+allowlist, production TLS configuration, token expiry, and staging checks.
+
 For a legacy single-owner collection, set `MOMENTUM_LEGACY_TASK_OWNER` to its
 verified owner ID before starting the updated service. Startup backfills tasks
 with missing or null ownership. It leaves existing owners intact and stops on
@@ -208,8 +211,8 @@ or backups before migration.
 
 ```bash
 cd backend
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 On Windows/PowerShell, run the repository checks with:

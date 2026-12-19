@@ -110,18 +110,19 @@ try {
     Invoke-Check -Label "git diff --check" -Command { Invoke-Native -FilePath git -Arguments @("diff", "--check") }
 
     if ($SkipDependencyInstall) {
-        Write-Host "`n[warn] python -m venv <backend venv> && pip install -r backend/requirements.txt"
+        Write-Host "`n[warn] Backend environment and dependency lock installation"
         Write-Host "   Skipped by -SkipDependencyInstall."
     }
     else {
-        Invoke-Check -Label "python -m venv <backend venv> && pip install -r backend/requirements.txt" -Command {
+        Invoke-Check -Label "Create the backend environment and install the dependency lock" -Command {
+            $installArguments = @("-m", "pip", "install", "--require-hashes", "--only-binary=:all:", "-r", "backend/requirements.txt")
             if ($isWindowsHost) {
                 Invoke-Python -Arguments @("-m", "venv", ".venv_backend")
-                Invoke-Native -FilePath .\.venv_backend\Scripts\python.exe -Arguments @("-m", "pip", "install", "-r", "backend/requirements.txt")
+                Invoke-Native -FilePath .\.venv_backend\Scripts\python.exe -Arguments $installArguments
             }
             else {
                 Invoke-Python -Arguments @("-m", "venv", "/tmp/momentum_backend_venv")
-                Invoke-Native -FilePath /tmp/momentum_backend_venv/bin/python -Arguments @("-m", "pip", "install", "-r", "backend/requirements.txt")
+                Invoke-Native -FilePath /tmp/momentum_backend_venv/bin/python -Arguments $installArguments
             }
         }
     }

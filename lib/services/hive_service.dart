@@ -23,6 +23,7 @@ import 'durable_image_store.dart';
 import 'hive_migration_backup.dart';
 import 'local_recovery.dart';
 import 'recovery_import_journal.dart';
+import '../services/sync_endpoint.dart';
 import '../services/sync_service.dart';
 import '../utils/task_time_utils.dart';
 
@@ -237,21 +238,9 @@ class HiveService {
 
   static const _pendingCloudPrefix = '__cloud_pending__';
 
-  bool _validCloudEndpoints({bool secureOnly = false}) {
-    bool validEndpoint(String input, String secure, String debug) {
-      final uri = Uri.tryParse(input);
-      return uri != null &&
-          uri.host.isNotEmpty &&
-          uri.userInfo.isEmpty &&
-          !uri.hasFragment &&
-          !uri.hasQuery &&
-          (uri.scheme == secure ||
-              (!secureOnly && kDebugMode && uri.scheme == debug));
-    }
-
-    return validEndpoint(apiBaseUrl, 'https', 'http') &&
-        validEndpoint(webSocketUrl, 'wss', 'ws');
-  }
+  bool _validCloudEndpoints({bool secureOnly = false}) =>
+      validSyncEndpoint(apiBaseUrl, secureOnly: secureOnly) &&
+      validSyncEndpoint(webSocketUrl, websocket: true, secureOnly: secureOnly);
 
   Future<T?> _withCloudCredentials<T>(
       Future<T> Function(CloudSyncCredentialStore store) action) {
