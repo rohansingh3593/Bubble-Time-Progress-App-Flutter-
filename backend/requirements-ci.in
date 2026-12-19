@@ -1,3 +1,4 @@
 -r requirements.txt
+defusedxml==0.7.1
 pytest
 httpx2==2.18.1

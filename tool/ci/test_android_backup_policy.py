@@ -2,7 +2,8 @@
 
 from pathlib import Path
 import unittest
-import xml.etree.ElementTree as ET
+
+from defusedxml.ElementTree import parse
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -15,11 +16,13 @@ PORTABLE_DATA = [
 
 class AndroidBackupPolicyTests(unittest.TestCase):
     def read_rules(self, attribute):
-        application = ET.parse(APP / "AndroidManifest.xml").getroot().find("application")
+        manifest = parse(APP / "AndroidManifest.xml", forbid_dtd=True)
+        application = manifest.getroot().find("application")
         self.assertEqual(application.get(f"{ANDROID}allowBackup"), "true")
         resource = application.get(f"{ANDROID}{attribute}", "")
-        self.assertTrue(resource.startswith("@xml/"))
-        return ET.parse(APP / "res/xml" / f"{resource.removeprefix('@xml/')}.xml").getroot()
+        self.assertRegex(resource, r"\A@xml/[a-z0-9_]+\Z")
+        rules_path = APP / "res/xml" / f"{resource.removeprefix('@xml/')}.xml"
+        return parse(rules_path, forbid_dtd=True).getroot()
 
     def assert_portable_data(self, section):
         self.assertEqual([rule.tag for rule in section], ["include", "include"])

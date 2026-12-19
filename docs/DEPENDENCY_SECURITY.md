@@ -1,6 +1,6 @@
 # Dependency inventory and security checks
 
-Deploy the Python 3.12 backend using [requirements.txt](../backend/requirements.txt). This lock lists all six direct runtime requirements and their 13 transitive dependencies. It includes Uvicorn's WebSocket transport. The application and test packages in [requirements-ci.txt](../backend/requirements-ci.txt) use the same runtime pins and add `pytest`, Starlette's `httpx2` test client, and their dependencies. CI installs the two locks together, checks installed package consistency, and fails if a runtime pin differs.
+Deploy the Python 3.12 backend using [requirements.txt](../backend/requirements.txt). This lock lists all six direct runtime requirements and their 13 transitive dependencies. It includes Uvicorn's WebSocket transport. The application and test packages in [requirements-ci.txt](../backend/requirements-ci.txt) use the same runtime pins and add `pytest`, Starlette's `httpx2` test client, `defusedxml` for the Android backup policy tests, and their dependencies. CI installs the two locks together, checks installed package consistency, and fails if a runtime pin differs.
 
 From the repository root, use a fresh virtual environment for deployments and test installations.
 
