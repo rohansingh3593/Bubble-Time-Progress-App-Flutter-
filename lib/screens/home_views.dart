@@ -1116,6 +1116,14 @@ class SettingsView extends StatelessWidget {
                                 context,
                                 MotivationMottoDashboardView(
                                     hiveService: service))),
+                        if (service.unavailableAttachmentCount > 0)
+                          const ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('Some images need recovery'),
+                            subtitle: Text(
+                              'Restore the matching attachments folder with your database, then reopen Momentum. If you still have an original image, try selecting it again.',
+                            ),
+                          ),
                         if (service.cloudSyncAvailable)
                           ValueListenableBuilder<CloudSyncState>(
                             valueListenable: service.cloudSyncState,

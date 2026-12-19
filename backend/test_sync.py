@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from bson import ObjectId
 from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -33,12 +34,6 @@ class TaskCollection:
             {"_id": "2", "task_id": "existing", "user_id": "bob"},
         ]
         self.create_index = AsyncMock()
-
-    async def update_many(self, query, update):
-        matches = [row for row in self.rows if row.get("user_id") == query["user_id"]]
-        for row in matches:
-            row.update(update["$set"])
-        return SimpleNamespace(modified_count=len(matches))
 
     async def find(self, query):
         for row in self.rows:
@@ -70,7 +65,7 @@ class TaskCollection:
             return SimpleNamespace(matched_count=0, upserted_id=None)
         if await self.find_one({key: changes[key] for key in ("task_id", "user_id")}):
             raise DuplicateKeyError("simulated unique task key")
-        row = {"_id": f"fixture-{len(self.rows) + 1}", **changes}
+        row = {"_id": ObjectId(), **changes}
         self.rows.append(row)
         return SimpleNamespace(matched_count=0, upserted_id=row["_id"])
 
@@ -83,11 +78,14 @@ class TaskCollection:
         return None
 
     async def delete_one(self, query):
+        removed = await self.find_one_and_delete(query)
+        return SimpleNamespace(deleted_count=int(removed is not None))
+
+    async def find_one_and_delete(self, query):
         for index, row in enumerate(self.rows):
             if self.matches(row, query):
-                self.rows.pop(index)
-                return SimpleNamespace(deleted_count=1)
-        return SimpleNamespace(deleted_count=0)
+                return self.rows.pop(index)
+        return None
 
 
 async def request(headers, method="GET", path="/tasks", body=None, query=b""):
@@ -162,17 +160,17 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(broadcast, 2)
         second.send_text.assert_awaited_once()
 
-    async def test_owner_backfill_is_idempotent_and_preserves_existing_owners(self):
+    async def test_startup_without_configured_legacy_owner_preserves_records(self):
         collection = TaskCollection()
         with (
             patch.object(main, "tasks_collection", collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
-            patch.dict("os.environ", {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
+            patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
         ):
             await main.configure_database_indexes()
-            await main.configure_database_indexes()
-            self.assertEqual([row["task_id"] for row in await main.get_tasks("alice")], ["legacy"])
+            self.assertEqual(await main.get_tasks("alice"), [])
             self.assertEqual([row["task_id"] for row in await main.get_tasks("bob")], ["existing"])
+            self.assertIsNone((await collection.find_one({"task_id": "legacy"})).get("user_id"))
 
     async def test_rest_uses_verified_owner(self):
         collection = TaskCollection()
@@ -491,22 +489,80 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(event["data"]["user_id"], "alice")
             datetime.fromisoformat(event["data"]["updated_at"])
 
-    async def test_owner_migration_fails_with_actionable_error_on_key_collision(self):
+    async def test_offline_delete_cannot_remove_a_newer_task_or_replay_on_recreation(self):
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        path = "/tasks/offline-delete"
+        task = {"task_id": "offline-delete", "entity_id": "original", "title": "Original"}
+
+        def deletion_query(record):
+            return urlencode({
+                "entity_id": record["entity_id"],
+                "expected_updated_at": record["updated_at"],
+                "expected_record_id": record["_id"],
+            }).encode()
+
+        with (
+            patch.object(main, "tasks_collection", TaskCollection()),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            status, created = await request(headers, "POST", body=task)
+            self.assertEqual(status, 200)
+            offline_request = deletion_query(created["task"])
+            status, updated = await request(headers, "PUT", path, {"title": "Peer edit"})
+            self.assertEqual(status, 200)
+            broadcast.reset_mock()
+
+            for _ in range(2):
+                status, _ = await request(headers, "DELETE", path + "/revision",
+                                          query=offline_request)
+                self.assertEqual(status, 409)
+            status, _ = await request(headers, "DELETE", path + "/revision",
+                                      query=b"expected_updated_at=missing-record-id")
+            self.assertEqual(status, 422)
+            self.assertEqual(await request(headers), (200, [updated["task"]]))
+            broadcast.assert_not_awaited()
+
+            confirmed_request = deletion_query(updated["task"])
+            for _ in range(2):
+                status, _ = await request(headers, "DELETE", path + "/revision",
+                                          query=confirmed_request)
+                self.assertEqual(status, 200)
+            self.assertEqual(await request(headers), (200, []))
+            broadcast.assert_awaited_once()
+            self.assertEqual(broadcast.await_args.args[1]["data"]["entity_id"], "original")
+
+            # Recreate even the entity and timestamp to simulate a clock rollback.
+            with patch.object(main, "utc_now_iso", return_value=updated["task"]["updated_at"]):
+                status, recreated = await request(headers, "POST", body=task)
+            self.assertEqual(status, 200)
+            self.assertNotEqual(recreated["task"]["_id"], updated["task"]["_id"])
+            broadcast.reset_mock()
+            status, _ = await request(headers, "DELETE", path + "/revision",
+                                      query=confirmed_request)
+            self.assertEqual(status, 409)
+            self.assertEqual(await request(headers), (200, [recreated["task"]]))
+            broadcast.assert_not_awaited()
+
+    async def test_owner_migration_validates_configuration_and_duplicate_index(self):
         collection = TaskCollection()
+        collection.create_index.side_effect = DuplicateKeyError("fixture conflict")
         with (
             patch.object(main, "tasks_collection", collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "unknown"}),
-            patch.object(collection, "update_many", side_effect=DuplicateKeyError("fixture conflict")) as backfill,
+            patch.object(main, "migrate_legacy_task_owner", new_callable=AsyncMock) as backfill,
         ):
             with self.assertRaisesRegex(RuntimeError, "configured sync owner"):
                 await main.configure_database_indexes()
+            collection.create_index.assert_not_awaited()
             backfill.assert_not_awaited()
 
             os.environ["MOMENTUM_LEGACY_TASK_OWNER"] = "alice"
             with self.assertRaisesRegex(RuntimeError, "Reconcile the records"):
                 await main.configure_database_indexes()
-            backfill.assert_awaited_once_with({"user_id": None}, {"$set": {"user_id": "alice"}})
+            collection.create_index.assert_awaited_once()
+            backfill.assert_not_awaited()
             self.assertIsNone((await collection.find_one({"task_id": "legacy"})).get("user_id"))
 
     async def test_websocket_protocol_cleans_up_after_invalid_message(self):
@@ -527,6 +583,31 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(os.getenv("MOMENTUM_TEST_MONGO") == "1", "requires disposable MongoDB")
 class MongoSyncTests(unittest.TestCase):
+    def test_standalone_startup_blocks_pending_migration_without_changing_rows(self):
+        async def run():
+            port = int(os.getenv("MOMENTUM_TEST_MONGO_PORT", "27017"))
+            with closing(AsyncIOMotorClient("127.0.0.1", port, serverSelectionTimeoutMS=3000)) as mongo:
+                topology = await mongo.admin.command("hello")
+                if topology.get("setName") or topology.get("msg") == "isdbgrid":
+                    self.skipTest("requires disposable standalone MongoDB")
+                database = mongo[f"momentum_owner_standalone_{uuid4().hex}"]
+                try:
+                    with (
+                        patch.object(main, "tasks_collection", database.tasks),
+                        patch.object(main, "token_digests", TEST_DIGESTS),
+                        patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
+                    ):
+                        await main.configure_database_indexes()
+                        original = {"_id": "legacy", "task_id": "legacy"}
+                        await database.tasks.insert_one(dict(original))
+                        with self.assertRaisesRegex(RuntimeError, "requires a MongoDB replica set"):
+                            await main.configure_database_indexes()
+                        self.assertEqual(await database.tasks.find({}).to_list(None), [original])
+                finally:
+                    await mongo.drop_database(database.name)
+
+        asyncio.run(run())
+
     def test_rest_and_websocket_use_real_mongo_isolation_and_revisions(self):
         # Use a unique database on the job's loopback service. The application's
         # database configuration and any local credentials are irrelevant here.
@@ -563,9 +644,124 @@ class MongoSyncTests(unittest.TestCase):
                                                  json={**task, "entity_id": "different"}).status_code, 409)
                     self.assertEqual(client.post("/tasks", headers=bob,
                                                  json={**task, "entity_id": "bob-id"}).status_code, 200)
-                    self.assertEqual([row["title"] for row in client.get("/tasks", headers=alice).json()], ["Revised"])
+                    guarded_delete = {**revision, "expected_record_id": original["_id"],
+                                      "entity_id": task["entity_id"]}
+                    self.assertEqual(client.delete("/tasks/shared/revision", headers=alice,
+                                                    params=guarded_delete).status_code, 409)
+                    visible = client.get("/tasks", headers=alice).json()
+                    self.assertEqual([row["title"] for row in visible], ["Revised"])
+                    guarded_delete["expected_updated_at"] = visible[0]["updated_at"]
+                    for _ in range(2):
+                        self.assertEqual(client.delete("/tasks/shared/revision", headers=alice,
+                                                       params=guarded_delete).status_code, 200)
+                    self.assertEqual(client.get("/tasks", headers=alice).json(), [])
+                    self.assertEqual([row["entity_id"] for row in client.get("/tasks", headers=bob).json()],
+                                     ["bob-id"])
                 finally:
                     client.portal.call(mongo.drop_database, database.name)
+
+
+@unittest.skipUnless(
+    os.getenv("MOMENTUM_TEST_MONGO") == "1" and os.getenv("MOMENTUM_TEST_MONGO_REPLICA_PORT"),
+    "requires a disposable MongoDB replica set",
+)
+class MongoOwnerMigrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        port = int(os.environ["MOMENTUM_TEST_MONGO_REPLICA_PORT"])
+        self.mongo = AsyncIOMotorClient("127.0.0.1", port, serverSelectionTimeoutMS=3000)
+        self.addCleanup(self.mongo.close)
+        self.database = self.mongo[f"momentum_owner_migration_{uuid4().hex}"]
+        self.addAsyncCleanup(self.mongo.drop_database, self.database.name)
+        self.tasks = self.database.tasks
+
+    async def test_conflicting_identity_keeps_all_legacy_rows_unchanged(self):
+        before = [
+            {"_id": "01", "task_id": "01-free", "title": "First legacy task"},
+            {"_id": "02", "task_id": "02-taken", "user_id": None, "title": "Legacy conflict"},
+            {"_id": "03", "task_id": "02-taken", "user_id": "alice", "title": "Owned conflict"},
+        ]
+        await self.tasks.insert_many([dict(row) for row in before])
+        with (
+            patch.object(main, "tasks_collection", self.tasks),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Reconcile the records"):
+                await main.configure_database_indexes()
+            self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), before)
+
+    async def test_interruption_rolls_back_and_retry_preserves_existing_owners(self):
+        before = [
+            {"_id": "01", "task_id": "shared", "title": "Legacy", "details": {"minutes": [1, 2]}},
+            {"_id": "02", "task_id": "shared", "user_id": "bob", "title": "Bob's original"},
+            {"_id": "03", "task_id": "other", "user_id": None, "title": "Second legacy task"},
+        ]
+        await self.tasks.insert_many([dict(row) for row in before])
+        update_many = self.tasks.update_many
+
+        async def interrupt_after_write(*args, **kwargs):
+            await update_many(*args, **kwargs)
+            raise RuntimeError("simulated interruption before commit")
+
+        with (
+            patch.object(main, "tasks_collection", self.tasks),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
+        ):
+            with patch.object(self.tasks, "update_many", side_effect=interrupt_after_write):
+                with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+                    await main.configure_database_indexes()
+            self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), before)
+            self.assertEqual(await self.database.task_owner_migrations.count_documents({}), 0)
+
+            expected = [{**before[0], "user_id": "alice"}, before[1], {**before[2], "user_id": "alice"}]
+            for _ in range(2):
+                await main.configure_database_indexes()
+                self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), expected)
+
+        port = int(os.environ["MOMENTUM_TEST_MONGO_REPLICA_PORT"])
+        with closing(AsyncIOMotorClient("127.0.0.1", port, serverSelectionTimeoutMS=3000)) as restarted:
+            self.assertEqual(await restarted[self.database.name].tasks.find({}).sort("_id").to_list(None),
+                             expected)
+
+    async def test_concurrent_migrations_bind_legacy_records_to_one_owner(self):
+        await self.tasks.insert_many([{"task_id": "first"}, {"task_id": "second"}])
+        with patch.object(main, "tasks_collection", self.tasks):
+            await self.tasks.create_index([("user_id", 1), ("task_id", 1)], unique=True)
+            owners = ("alice", "bob")
+            results = await asyncio.gather(
+                *(main.migrate_legacy_task_owner(owner) for owner in owners),
+                return_exceptions=True,
+            )
+            assigned = [owner for owner, result in zip(owners, results) if result == 2]
+            self.assertEqual(len(assigned), 1, results)
+            rejected = [result for result in results if isinstance(result, RuntimeError)]
+            self.assertEqual(len(rejected), 1, results)
+            self.assertIn("already bound to another owner", str(rejected[0]))
+            self.assertEqual(await self.tasks.count_documents({"user_id": assigned[0]}), 2)
+            self.assertEqual(await self.tasks.count_documents({}), 2)
+            self.assertEqual(await main.migrate_legacy_task_owner(assigned[0]), 0)
+
+    async def test_owner_collision_during_migration_rolls_back_updates(self):
+        before = [{"_id": "01", "task_id": "first"}, {"_id": "02", "task_id": "second"}]
+        await self.tasks.insert_many([dict(row) for row in before])
+        competing = {"_id": "03", "task_id": "second", "user_id": "alice"}
+        update_many = self.tasks.update_many
+
+        async def add_competitor(*args, **kwargs):
+            await self.tasks.insert_one(dict(competing))
+            return await update_many(*args, **kwargs)
+
+        with (
+            patch.object(main, "tasks_collection", self.tasks),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
+            patch.object(self.tasks, "update_many", side_effect=add_competitor),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Reconcile the records"):
+                await main.configure_database_indexes()
+        self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), [*before, competing])
+        self.assertEqual(await self.database.task_owner_migrations.count_documents({}), 0)
 
 
 if __name__ == "__main__":

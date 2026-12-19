@@ -49,7 +49,7 @@ void main() {
     final edited = Task(id: 'edited', task: 'Before', dueDate: _day);
     final deleted = Task(id: 'deleted', task: 'Remove', dueDate: _day);
     for (final task in [edited, deleted]) {
-      cloud.rows[task.id] = ApiClient.taskToPayload(task);
+      cloud.seed(task);
     }
     await first.connectCloudSync(_token);
     await first.disconnectCloudSync();
@@ -273,6 +273,66 @@ void main() {
     expect(cloud.successfulWrites, [task.id, task.id]);
   });
 
+  for (final deleteFromReview in [true, false]) {
+    test(
+        'an offline delete preserves a newer remote edit across restart '
+        '(delete from review: $deleteFromReview)', () async {
+      await initialize();
+      addTearDown(cleanUp);
+      const estimate = TaskEstimate(
+        low: 10,
+        likely: 15,
+        high: 20,
+        assumptions: 'Original checklist',
+        uncertainty: 'Review time',
+      );
+      final task = Task(
+        id: 'delete-conflict',
+        task: 'Original',
+        dueDate: _day,
+        magicEstimate: estimate,
+      );
+      await first.addTask(_day, task);
+      cloud.seed(task);
+      await first.connectCloudSync(_token);
+      await second.connectCloudSync(_token);
+      await first.disconnectCloudSync();
+      expect(await first.deleteTaskByReference(_saved(first).single), isTrue);
+      await Hive.box<List>('client_a').close();
+
+      final remote = _saved(second).single;
+      await second.updateTaskByReference(
+          remote, remote.copyWith(task: 'Newer'));
+      await second.pullCloudTasks();
+      expect(cloud.rows[task.id]?['title'], 'Newer');
+
+      first = cloud.client('client_a');
+      await first.init();
+      await first.connectCloudSync(_token);
+      expect(cloud.rows[task.id]?['title'], 'Newer');
+      expect(first.cloudSyncState.value, CloudSyncState.connectedWithIssues);
+      final box = Hive.box<List>('client_a');
+      expect(box.containsKey('__cloud_pending__${task.id}'), isTrue);
+      expect(_saved(first).single.task, 'Newer');
+      expect(_saved(first).single.magicEstimate?.toMap(), estimate.toMap());
+      await first.pullCloudTasks();
+      expect(cloud.rows[task.id]?['title'], 'Newer');
+      expect(cloud.deleteRequests, 0);
+      if (deleteFromReview) {
+        expect(await first.deleteTaskByReference(_saved(first).single), isTrue);
+      } else {
+        expect(
+            await second.deleteTaskByReference(_saved(second).single), isTrue);
+        await second.pullCloudTasks();
+      }
+      await first.pullCloudTasks();
+      expect(cloud.rows[task.id], isNull);
+      expect(_saved(first), isEmpty);
+      expect(box.containsKey('__cloud_pending__${task.id}'), isFalse);
+      expect(cloud.deleteRequests, 1);
+    });
+  }
+
   test('a missing remote task confirms a queued deletion without re-upload',
       () async {
     await initialize();
@@ -286,9 +346,9 @@ void main() {
     await first.connectCloudSync(_token);
     expect(first.cloudSyncState.value, CloudSyncState.connected);
     expect(_saved(first), isEmpty);
-    expect(cloud.deleteRequests, 1);
+    expect(cloud.deleteRequests, 0);
     await first.pullCloudTasks();
-    expect(cloud.deleteRequests, 1);
+    expect(cloud.deleteRequests, 0);
     expect(cloud.rows, isEmpty);
     expect(cloud.successfulWrites, isEmpty);
   });
@@ -1031,11 +1091,24 @@ class _ControlledCloud {
   int sessionRequests = 0;
   int getRequests = 0;
   int deleteRequests = 0;
+  int recordSequence = 0;
+  int writeRevision = 0;
   int maxSockets = 0;
   Completer<void>? nextWriteArrived;
   Completer<void>? releaseNextWrite;
 
   String get api => 'http://127.0.0.1:${server.port}';
+
+  String nextRecordId() =>
+      (++recordSequence).toRadixString(16).padLeft(24, '0');
+
+  void seed(Task task) {
+    rows[task.id] = {
+      ...ApiClient.taskToPayload(task),
+      '_id': nextRecordId(),
+      'updated_at': '2026-12-10T09:00:00Z',
+    };
+  }
 
   static Future<_ControlledCloud> start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -1088,10 +1161,26 @@ class _ControlledCloud {
       data = {'user_id': sessionOwner};
     } else if (request.method == 'DELETE') {
       deleteRequests++;
-      final id = request.uri.pathSegments.last;
-      if (rows.remove(id) == null) response.statusCode = 404;
-      notify('task_deleted', {'task_id': id});
-      data = {'task_id': id};
+      final segments = request.uri.pathSegments;
+      final guarded = segments.length == 3 && segments.last == 'revision';
+      final id = segments[1];
+      final row = rows[id];
+      final query = request.uri.queryParameters;
+      if (guarded &&
+          row != null &&
+          (query['expected_updated_at'] != row['updated_at'] ||
+              query['expected_record_id'] != row['_id'] ||
+              (row['entity_id'] != null &&
+                  query['entity_id'] != row['entity_id']))) {
+        response.statusCode = 409;
+      } else {
+        if (rows.remove(id) != null) {
+          notify('task_deleted', {'task_id': id});
+        } else if (!guarded) {
+          response.statusCode = 404;
+        }
+        data = {'task_id': id};
+      }
     } else if (unavailable) {
       if (request.method == 'GET') getRequests++;
       response.statusCode = 503;
@@ -1133,6 +1222,10 @@ class _ControlledCloud {
         response.statusCode = 409;
       } else {
         final merged = {...?existing, ...body};
+        merged['_id'] ??= nextRecordId();
+        merged['updated_at'] =
+            DateTime.utc(2026, 12, 11, 0, 0, 0, 0, ++writeRevision)
+                .toIso8601String();
         // Model the canonical schedule patch supplied by the real API.
         if (body['due_date'] == null &&
             body['start_time'] is String &&

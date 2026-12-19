@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:momentum/models/task_model.dart';
+import 'package:momentum/services/hive_migration_backup.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/services/recovery_import_service.dart';
 
@@ -67,10 +68,7 @@ void main() {
         jsonDecode(box.get(RecoveryImportService.archiveKey)!.single as String)
             as Map;
     expect((archive['settings'] as List).single['value'], 'archived only');
-    await expectLater(
-      RecoveryImportService(box).importReviewed(bundle),
-      throwsFormatException,
-    );
+    await RecoveryImportService(box).importReviewed(bundle);
     expect(store.getTasksForDate(_day), hasLength(3));
   });
 
@@ -160,7 +158,7 @@ void main() {
     final box = _ImportBox({
       _date: [existing]
     })
-      ..failNextFlush = true;
+      ..failOnFlush = 2;
     final input = _bundle(tasks: [_task()], journals: [_journal()]);
     final importer = RecoveryImportService(box);
     await expectLater(
@@ -168,7 +166,7 @@ void main() {
     expect(box.records, {
       _date: [existing]
     });
-    expect(box.flushes, 2);
+    expect(box.flushes, 4);
 
     await importer.importReviewed(input);
     expect(
@@ -176,6 +174,97 @@ void main() {
       [existing.id, 'recovery:task'],
     );
     expect(box.get(RecoveryImportService.archiveKey), isNotNull);
+  });
+
+  test('startup recovers an interruption at every import write boundary',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('momentum-import-');
+    Hive.init(directory.path);
+    addTearDown(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
+    final existing = Task(id: 'existing', task: 'Personal task', dueDate: _day);
+    final existingRecords = {
+      _date: [existing],
+      '__unrelated_settings__': ['preserved'],
+    };
+    final bundle = _bundle(
+      tasks: [_task(), _task(id: 'next')..['date'] = '2024-03-01'],
+      journals: [_journal()],
+      settings: [_reviewed('preserve-archive')],
+    );
+    final box = _ImportBox(existingRecords);
+    await RecoveryImportService(box).importReviewed(bundle);
+    final failed = _ImportBox(existingRecords)..failOnFlush = 2;
+    await expectLater(RecoveryImportService(failed).importReviewed(bundle),
+        throwsA(isA<FileSystemException>()));
+    expect(box.checkpoints.length, greaterThan(4));
+    final checkpoints = [...box.checkpoints, ...failed.checkpoints];
+    for (final (index, snapshot) in checkpoints.indexed) {
+      final name = 'interrupted_$index';
+      if (!Hive.isAdapterRegistered(0)) Hive.registerAdapter(TaskAdapter());
+      final reopened = await Hive.openBox<List>(name);
+      await reopened.putAll(snapshot);
+      await reopened.close();
+      final store = HiveService.forTesting(
+          boxName: name, apiBaseUrl: '', webSocketUrl: '');
+      for (var restart = 0; restart < 2; restart++) {
+        await store.init();
+        final persisted = Hive.box<List>(name);
+        final materialized = persisted.get(_date)!.whereType<Task>().toList();
+        final committed = snapshot.length == box.records.length &&
+            snapshot.keys.every(box.records.containsKey);
+        expect(
+          materialized.map((task) => task.id),
+          committed ? ['existing', 'recovery:task'] : ['existing'],
+          reason: 'checkpoint $index, restart $restart',
+        );
+        expect(materialized.first.task, 'Personal task');
+        expect(persisted.get('__unrelated_settings__'), ['preserved']);
+        expect(store.getJournalEntryForDate(_day)?.reflection,
+            committed ? 'Original reflection' : null);
+        expect(
+            persisted.containsKey(RecoveryImportService.archiveKey), committed);
+        expect(persisted.get('2024-03-01')?.whereType<Task>().single.id,
+            committed ? 'recovery:next' : null);
+        await persisted.close();
+      }
+    }
+  });
+
+  test('startup preserves later edits when an import journal is pending',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('momentum-import-');
+    Hive.init(directory.path);
+    addTearDown(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
+    const name = 'interrupted_with_edits';
+    const intentKey = '__recovery_import_intent_v1__';
+    final store =
+        HiveService.forTesting(boxName: name, apiBaseUrl: '', webSocketUrl: '');
+    await store.init();
+    final box = Hive.box<List>(name);
+    final original = Task(id: 'existing', task: 'Original', dueDate: _day);
+    final recovered =
+        Task(id: 'recovery:new', task: 'Recovered', dueDate: _day);
+    await box.put(intentKey, [
+      [
+        _date,
+        [original],
+        [original, recovered],
+      ],
+    ]);
+    await box.put(_date, [original.copyWith(task: 'Later edit'), recovered]);
+    await box.close();
+
+    await expectLater(store.init(), throwsA(isA<HiveMigrationException>()));
+    final saved = await Hive.openBox<List>(name);
+    expect(saved.get(_date)!.cast<Task>().map((task) => task.task),
+        ['Later edit', 'Recovered']);
+    expect(saved.containsKey(intentKey), isTrue);
   });
 }
 
@@ -242,9 +331,12 @@ class _ImportBox implements Box<List> {
   _ImportBox([Map<dynamic, List> initial = const {}]) : records = {...initial};
 
   final Map<dynamic, List> records;
-  bool failNextFlush = false;
+  int? failOnFlush;
   int writes = 0;
   int flushes = 0;
+  final checkpoints = <Map<dynamic, List>>[];
+
+  void checkpoint() => checkpoints.add(Map.of(records));
 
   @override
   Iterable<dynamic> get keys => records.keys;
@@ -258,24 +350,29 @@ class _ImportBox implements Box<List> {
   @override
   Future<void> putAll(Map<dynamic, List> entries) async {
     writes++;
-    records.addAll(entries);
+    for (final entry in entries.entries) {
+      records[entry.key] = entry.value;
+      checkpoint();
+    }
   }
 
   @override
   Future<void> put(dynamic key, List value) async {
     records[key] = value;
+    checkpoint();
   }
 
   @override
   Future<void> delete(dynamic key) async {
     records.remove(key);
+    checkpoint();
   }
 
   @override
   Future<void> flush() async {
     flushes++;
-    if (failNextFlush) {
-      failNextFlush = false;
+    checkpoint();
+    if (flushes == failOnFlush) {
       throw const FileSystemException('Write could not be flushed');
     }
   }

@@ -1,11 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 
-import '../models/task_model.dart';
-import 'api_client.dart';
+import 'hive_persistence_value.dart';
 
 class HiveMigrationException implements Exception {
   const HiveMigrationException(this.message);
@@ -88,7 +86,7 @@ Future<void> _backupIndexedDb(Box<List> source, int schema) async {
     backup = await Hive.openBox<List>(name, crashRecovery: false);
     if (backup.length != entries.length ||
         entries.entries.any((entry) =>
-            _encode(entry.value) != _encode(backup.get(entry.key)))) {
+            !sameHivePersistenceValue(entry.value, backup.get(entry.key)))) {
       throw const HiveMigrationException(
           'The browser database backup could not be verified.');
     }
@@ -98,11 +96,3 @@ Future<void> _backupIndexedDb(Box<List> source, int schema) async {
     if (backup.isOpen) await backup.close();
   }
 }
-
-String _encode(Object? value) => jsonEncode(value, toEncodable: (item) {
-      return switch (item) {
-        Task task => ApiClient.taskToPayload(task),
-        DateTime date => date.toIso8601String(),
-        _ => throw JsonUnsupportedObjectError(item),
-      };
-    });
