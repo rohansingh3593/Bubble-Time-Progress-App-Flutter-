@@ -10,7 +10,6 @@ from typing import Annotated
 
 from bson import ObjectId
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
-from fastapi.middleware.cors import CORSMiddleware
 from pymongo import ReadPreference, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from pymongo.read_concern import ReadConcern
@@ -18,6 +17,11 @@ from pymongo.write_concern import WriteConcern
 
 from database import tasks_collection
 from models import BroadcastEvent, TaskPayload, TaskUpdatePayload, WebSocketEvent
+from security import (
+    MAX_SOCKET_MESSAGE_BYTES,
+    install_transport_policy,
+    load_token_expirations,
+)
 from websocket_manager import WebSocketManager
 
 app = FastAPI(title="Momentum Task Sync Backend")
@@ -39,19 +43,11 @@ def load_token_digests(raw: str) -> dict[str, str]:
 
 
 token_digests = load_token_digests(os.getenv("MOMENTUM_SYNC_TOKEN_DIGESTS", "{}"))
-
-allowed_origins = [
-    origin.strip()
-    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "*").split(",")
-    if origin.strip()
-]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_methods=["*"],
-    allow_headers=["*"],
+token_expirations = load_token_expirations(
+    os.getenv("MOMENTUM_SYNC_TOKEN_EXPIRATIONS", "{}"), token_digests,
 )
+
+install_transport_policy(app, os.environ)
 
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 DATE_PATTERN = re.compile(
@@ -185,20 +181,22 @@ def utc_now_iso(previous: object = None) -> str:
 
 
 def authenticate_token(token: object) -> str | None:
-    if not isinstance(token, str) or not 32 <= len(token) <= 512 or not token.isascii():
+    if not isinstance(token, str) or not re.fullmatch(r"[!-~]{32,512}", token):
         return None
     digest = hashlib.sha256(token.encode("ascii")).hexdigest()
     for owner, expected in token_digests.items():
         if hmac.compare_digest(digest, expected):
-            return owner
+            expiry = token_expirations.get(owner)
+            return owner if expiry is None or datetime.now(timezone.utc) < expiry else None
     return None
 
 
-def resolve_user_id(authorization: Annotated[str | None, Header()] = None) -> str:
-    scheme, _, token = (authorization or "").partition(" ")
-    owner = authenticate_token(token) if scheme.lower() == "bearer" else None
-    if owner:
-        return owner
+def resolve_user_id(authorization: Annotated[list[str] | None, Header()] = None) -> str:
+    if authorization and len(authorization) == 1:
+        scheme, _, token = authorization[0].partition(" ")
+        owner = authenticate_token(token) if scheme.lower() == "bearer" else None
+        if owner:
+            return owner
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="A valid sync token is required.",
@@ -354,7 +352,11 @@ async def health_check():
 
 @app.get("/sync/session")
 async def sync_session(user_id: SyncOwner):
-    return {"user_id": user_id}
+    result = {"user_id": user_id}
+    expiry = token_expirations.get(user_id)
+    if expiry is not None:
+        result["expires_at"] = expiry.isoformat()
+    return result
 
 
 @app.get("/tasks")
@@ -510,16 +512,33 @@ async def delete_task_revision(
     return {"message": "Task deleted", "task_id": task_id}
 
 
+async def receive_socket_message(websocket: WebSocket, timeout: float | None):
+    message = await asyncio.wait_for(websocket.receive(), timeout=timeout)
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", 1000))
+    text = message.get("text")
+    if (text is None or len(text) > MAX_SOCKET_MESSAGE_BYTES
+            or len(text.encode("utf-8")) > MAX_SOCKET_MESSAGE_BYTES):
+        raise ValueError("Expected a small text frame.")
+    return json.loads(text)
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    await websocket.accept()
+    if not manager.begin_handshake():
+        await websocket.close(code=1013)
+        return
     try:
-        credentials = await asyncio.wait_for(websocket.receive_json(), timeout=5)
-    except (ValueError, TimeoutError):
-        await websocket.close(code=1008)
-        return
-    except WebSocketDisconnect:
-        return
+        await websocket.accept()
+        try:
+            credentials = await receive_socket_message(websocket, timeout=5)
+        except (ValueError, TimeoutError, RecursionError):
+            await websocket.close(code=1008)
+            return
+        except WebSocketDisconnect:
+            return
+    finally:
+        manager.finish_handshake()
 
     user_id = None
     if isinstance(credentials, dict) and credentials.get("event") == "authenticate":
@@ -528,19 +547,22 @@ async def websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=1008)
         return
 
-    manager.connect(user_id, websocket)
+    if not manager.connect(user_id, websocket):
+        await websocket.close(code=1013)
+        return
 
     try:
         await websocket.send_json({"event": "authenticated", "data": {}})
+        expiry = token_expirations.get(user_id)
         while True:
-            raw_data = await websocket.receive_text()
-            message = WebSocketEvent.model_validate(json.loads(raw_data))
+            remaining = (expiry - datetime.now(timezone.utc)).total_seconds() if expiry else None
+            message = WebSocketEvent.model_validate(await receive_socket_message(websocket, remaining))
             if message.event == "ping":
                 await websocket.send_text(json.dumps({"event": "pong", "data": {}}))
 
     except WebSocketDisconnect:
         pass
-    except ValueError:
+    except (ValueError, TimeoutError, RecursionError):
         await websocket.close(code=1008)
     finally:
         manager.disconnect(user_id, websocket)

@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/services/api_client.dart';
 import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/services/sync_endpoint.dart';
 
 const _baseUrl = 'https://sync.example.test';
 const _token = 'fixture-token';
@@ -91,6 +92,49 @@ void main() {
       throwsA(isA<ApiException>()
           .having((error) => error.statusCode, 'statusCode', 307)),
     );
+  });
+
+  test('legacy task writes use the same redirect and error policy', () async {
+    final api = client((request) {
+      expect(request.followRedirects, isFalse);
+      return http.Response('', 307,
+          headers: {'location': 'https://untrusted.example.test'});
+    });
+    await expectLater(
+        api.completeTask('fixture'), throwsA(isA<ApiException>()));
+    await expectLater(
+        api.updateTaskTime(
+            taskId: 'fixture',
+            title: 'Task',
+            startTime: '09:00',
+            endTime: '10:00'),
+        throwsA(isA<ApiException>()));
+  });
+
+  test('secure endpoint policy rejects cleartext and credentials in URLs', () {
+    expect(validSyncEndpoint('https://sync.example.test/api', secureOnly: true),
+        isTrue);
+    expect(
+        validSyncEndpoint('wss://sync.example.test/ws',
+            websocket: true, secureOnly: true),
+        isTrue);
+    expect(
+        validSyncEndpoint('http://127.0.0.1:8000', secureOnly: true), isFalse);
+    expect(
+        validSyncEndpoint('ws://127.0.0.1:8000/ws',
+            websocket: true, secureOnly: true),
+        isFalse);
+    for (final url in [
+      'https://secret@sync.example.test',
+      'https://sync.example.test?token=secret',
+      'https://sync.example.test#secret',
+      'https:// sync.example.test',
+    ]) {
+      expect(
+          () => ApiClient(baseUrl: url, accessToken: _token),
+          throwsA(isA<FormatException>()
+              .having((error) => error.source, 'redacted URL', isNull)));
+    }
   });
 
   for (final response in <(String, Object, bool)>[

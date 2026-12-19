@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'api_client.dart';
+import 'sync_endpoint.dart';
+import 'sync_socket.dart' if (dart.library.io) 'sync_socket_io.dart';
 
 class SyncService {
   SyncService({
@@ -21,7 +23,10 @@ class SyncService {
     void Function(String event, Map<String, dynamic> data)? onEvent,
     void Function()? onDisconnected,
   }) async {
-    final channel = WebSocketChannel.connect(Uri.parse(websocketUrl));
+    if (!validSyncEndpoint(websocketUrl, websocket: true)) {
+      throw const FormatException('The sync WebSocket URL is invalid.');
+    }
+    final channel = connectSyncSocket(Uri.parse(websocketUrl));
     _channel = channel;
     final authenticated = Completer<bool>();
 

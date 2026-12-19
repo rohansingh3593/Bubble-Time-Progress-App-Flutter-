@@ -329,12 +329,11 @@ No dependency install or production build was performed in this task.
 The README documents these commands from backend/ in an activated Python environment:
 
 ```powershell
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-MongoDB must already be running; these commands do not install it. Use 0.0.0.0 only
-for intentional development network access; the app has no real authentication.
+Start MongoDB before the backend. Configure credentials and any development network access using the [backend deployment guide](BACKEND_DEPLOYMENT.md).
 For a controlled Windows test, existing script parameters support:
 
 ```powershell

@@ -28,7 +28,7 @@ flowchart LR
 | `host-tests` | Windows 2022 | 3–7 minutes | Flutter JSONL, LCOV, application and Magic Todo totals, and per-file instrumentation inventory |
 | Backend and recovery tests | Ubuntu 24.04 | 2–5 minutes | JUnit XML, including the disposable Mongo test |
 | PowerShell and launch guards | Windows 2022 | 1–3 minutes | Script parse and guard outcomes |
-| Security and Python lint | Ubuntu 24.04 | 2–6 minutes | Redacted Gitleaks, Bandit diagnostics, Python, Dart and llama.cpp advisory reports |
+| Security and Python lint | Ubuntu 24.04 | 2–6 minutes | Redacted Gitleaks, Bandit diagnostics, and Python, Dart, web tooling, Gradle and llama.cpp advisory reports |
 | `android-acceptance` | Ubuntu 24.04 | 9–18 minutes | Safe APK metadata and checksum, install and launch logs, Flutter JSONL, failure logcat and screenshots |
 | Web release and Chrome startup | Ubuntu 24.04 | 3–8 minutes | Release compilation, first-frame timing and a failure screenshot |
 | Windows release build and startup | Windows 2022 | 4–12 minutes | Release compilation and runner window check |
@@ -40,7 +40,7 @@ flowchart LR
 ## Validation policy
 
 - Require **Repository quality gate** from GitHub Actions in the `develop` and `main` rulesets after a successful PR run establishes the context. `host-tests` and `android-acceptance` keep their previous names. Remove individual platform job requirements when switching to the consolidated gate so a scoped skip is evaluated by that gate. Require an up-to-date merge ref or use a merge queue. Require review for `.github/**`, `tool/ci/**` and dependency lock changes. Scheduled and manual workflows become available after the workflow reaches the default branch.
-- Flutter jobs resolve the committed pub lock using an exact SDK. Regenerate the Python CI lock with `uv pip compile --python-version 3.12 --universal --generate-hashes --no-header --output-file backend/requirements-ci.txt backend/requirements-ci.in`. Windows and Linux use the same generated lock. Python lint enforces parsing and definite undefined-name errors. The Dart formatter prints all drift and rejects unformatted files outside the measured baseline list. Remove a baseline entry when that file is formatted.
+- Flutter jobs resolve the committed pub lock using an exact SDK. Windows and Linux use the same Python hashes. Follow the [dependency security guide](DEPENDENCY_SECURITY.md) to regenerate the runtime and test locks. Python lint enforces parsing and definite undefined-name errors. The Dart formatter prints all drift and rejects unformatted files outside the measured baseline list. Remove a baseline entry when that file is formatted.
 - The ordinary Flutter suite has one opt-in native speech test, which runs with the speech fixture in the performance job.
 - The Mongo test uses a unique database name on a loopback-only service and drops it after execution. Hive tests use temporary directories. For version rollback to a build with an older adapter, use the verified isolated snapshot restore in [storage upgrade and rollback](STORAGE_UPGRADE_AND_ROLLBACK.md).
 - Android installs only `com.example.momentum.dev` on the job emulator after verifying package, launcher, debuggable flag, release version, checksums and required native libraries across three ABIs. The emulator can exercise recorder start, cancel, navigation and reopen. Operator speech scenarios in `voice_assistant_device_test.dart` still require a physical audio test session.
@@ -66,4 +66,14 @@ python tool/check_magic_todo_coverage.py coverage/lcov.info --minimum-app-line 8
 
 ## Local commands
 
-Run `flutter pub get --enforce-lockfile`, `flutter analyze --no-pub`, `flutter test --no-pub --coverage --branch-coverage --machine` and `python tool/check_magic_todo_coverage.py coverage/lcov.info`. Use a clean checkout for the whole-tree analyzer and generator. Run `powershell -File tool/ci/test_powershell.ps1` for script syntax, cleanup and launch guards. Run the backend suite with `python -m pytest -q backend/test_sync.py tools/data_recovery/test_recover.py tool/ci/test_coverage.py` after installing the locked requirements. Setting `MOMENTUM_TEST_MONGO=1` enables the live Mongo scenario against its temporary loopback service. Set `MOMENTUM_TEST_MONGO_PORT` for a dedicated local service port.
+Run `flutter pub get --enforce-lockfile`, `flutter analyze --no-pub`, `flutter test --no-pub --coverage --branch-coverage --machine` and `python tool/check_magic_todo_coverage.py coverage/lcov.info`. Use a clean checkout for the whole-tree analyzer and generator. Run `powershell -File tool/ci/test_powershell.ps1` for script syntax, cleanup and launch guards.
+
+```bash
+python -m pip install --require-hashes --only-binary=:all: \
+  -r backend/requirements.txt -r backend/requirements-ci.txt
+python -m pytest -q backend/test_sync.py backend/test_security.py backend/test_deployment_dependencies.py \
+  tools/data_recovery/test_recover.py tool/ci/test_coverage.py tool/ci/test_production_release.py \
+  tool/ci/test_android_signing.py tool/ci/test_android_backup_policy.py
+```
+
+Set `MOMENTUM_TEST_MONGO=1` to enable the live Mongo tests against a disposable loopback service. Set `MOMENTUM_TEST_MONGO_PORT` and `MOMENTUM_TEST_MONGO_REPLICA_PORT` to the ports for isolated standalone and replica fixtures.

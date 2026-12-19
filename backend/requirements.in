@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+motor
+pydantic
+python-dotenv
+# Uvicorn loads WebSocket transport support from a separate distribution.
+websockets==17.4

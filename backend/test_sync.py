@@ -11,7 +11,6 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from bson import ObjectId
-from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError
@@ -185,18 +184,21 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([row["task_id"] for row in result], ["existing"])
 
     async def test_websocket_subscribes_only_after_token_verification(self):
+        valid = {"type": "websocket.receive", "text": json.dumps({
+            "event": "authenticate", "token": BOB_TOKEN,
+        })}
+        missing = {"type": "websocket.receive", "text": '{"event":"authenticate","user_id":"bob"}'}
         socket = SimpleNamespace(
             accept=AsyncMock(), close=AsyncMock(), send_json=AsyncMock(),
-            receive_json=AsyncMock(return_value={"event": "authenticate", "token": BOB_TOKEN}),
-            receive_text=AsyncMock(side_effect=WebSocketDisconnect()),
+            receive=AsyncMock(side_effect=[valid, {"type": "websocket.disconnect"}, missing]),
         )
-        with patch.object(main, "token_digests", TEST_DIGESTS), patch.object(main.manager, "connect") as connect:
+        with patch.object(main, "token_digests", TEST_DIGESTS), \
+                patch.object(main.manager, "connect", wraps=main.manager.connect) as connect:
             await main.websocket_endpoint(socket)
             connect.assert_called_once_with("bob", socket)
             socket.send_json.assert_awaited_once_with({"event": "authenticated", "data": {}})
 
             connect.reset_mock()
-            socket.receive_json.return_value = {"event": "authenticate", "user_id": "bob"}
             await main.websocket_endpoint(socket)
             connect.assert_not_called()
             socket.close.assert_awaited_once_with(code=1008)
@@ -566,10 +568,14 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone((await collection.find_one({"task_id": "legacy"})).get("user_id"))
 
     async def test_websocket_protocol_cleans_up_after_invalid_message(self):
+        messages = (
+            json.dumps({"event": "authenticate", "token": ALICE_TOKEN}),
+            '{"event":"ping"}',
+            '{"event":"delete_task"}',
+        )
         socket = SimpleNamespace(
             accept=AsyncMock(), close=AsyncMock(), send_json=AsyncMock(), send_text=AsyncMock(),
-            receive_json=AsyncMock(return_value={"event": "authenticate", "token": ALICE_TOKEN}),
-            receive_text=AsyncMock(side_effect=['{"event":"ping"}', '{"event":"delete_task"}']),
+            receive=AsyncMock(side_effect=[{"type": "websocket.receive", "text": text} for text in messages]),
         )
         manager = main.WebSocketManager()
         with patch.object(main, "token_digests", TEST_DIGESTS), patch.object(main, "manager", manager):

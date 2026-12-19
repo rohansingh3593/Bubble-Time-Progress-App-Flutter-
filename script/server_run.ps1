@@ -150,7 +150,7 @@ else {
 
 if (-not $SkipInstall) {
     Write-Host "[run] installing backend requirements"
-    Invoke-Native -FilePath $venvPython -Arguments @("-m", "pip", "install", "-r", $requirementsPath)
+    Invoke-Native -FilePath $venvPython -Arguments @("-m", "pip", "install", "--require-hashes", "--only-binary=:all:", "-r", $requirementsPath)
     Write-Host "[ok] installed backend requirements"
 }
 else {

@@ -10,7 +10,9 @@ GitHub Actions allocates the release version, tests the selected commit, signs `
 
 ## Configure GitHub once
 
-After the workflow reaches the reviewed default branch, protect that branch and restrict the `production` environment to it. Require release reviewers, disable self-review and administrative bypass where supported, and review any changes to the workflow and release tools. Create `android-release-ledger` from a reviewed commit. Restrict ledger updates to the release GitHub App. Use a separate ruleset without bypass to block deletion and force pushes. Apply the corresponding creation and immutability rules to `android-v*` release tags.
+Before making the credentials available, enable an active ruleset for `main` with a required pull request, at least one approval, dismissal of stale approvals, and no bypass, force pushes, or deletions. In the `production` environment, set **Selected branches and tags** with exactly one branch rule for `main`, add required reviewers, prevent self-review, and disable administrative bypass. Review workflow and release-tool changes in the pull request. The preflight job checks the effective approval rule and environment gates before the approval job can receive secrets.
+
+Create `android-release-ledger` from a reviewed commit. Restrict ledger updates to the release GitHub App. Use a separate ruleset without bypass to block deletion and force pushes. Apply the corresponding creation and immutability rules to `android-v*` release tags.
 
 Install a dedicated GitHub App on this repository with **Contents: Read and write**. Store its ID as the `ANDROID_RELEASE_APP_ID` environment variable and its private key as the `ANDROID_RELEASE_APP_PRIVATE_KEY` environment secret. The workflow's default `GITHUB_TOKEN` is read-only. The App writes version reservations and release receipts to `production/android-ledger.json` on the ledger branch. Keep this branch and its history when changing workflow filenames or CI runners.
 
@@ -25,6 +27,8 @@ Configure the following in the protected `production` environment.
 | `ANDROID_CLOUD_SYNC_ENABLED`, `ANDROID_API_BASE_URL` | Explicitly choose `true` or `false` based on the distributed app's sync configuration. When enabled, supply the approved HTTPS base URL. WebSocket auth uses `/ws` on the same origin and base path. |
 
 Store `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, and `ANDROID_RELEASE_KEY_PASSWORD` as protected environment secrets. Base64 is an encoding for transport into the encrypted secret store. Keep passwords, keystores and GitHub App private keys out of Git, release assets, shell history, and chat. Use an approved secret-management setup procedure to load the credentials directly.
+
+For the cutover, disable the legacy **Verify Production Signing** workflow through GitHub administration and audit its prior runs with secret redaction. Populate the canonical names from the same original key and approved signing inventory, confirm they are scoped only to the protected environment, and remove the four legacy `ANDROID_KEYSTORE_*` / `ANDROID_KEY_*` secrets and the superseded `MOMENTUM_SIGNING_CERT_SHA256` / `MOMENTUM_KEYSTORE_TYPE` variables once the new configuration is verified. Record the shipped APK fingerprint and complete a reviewer-approved `verify_only` dispatch before the first release. The verification uses the same key checks as release builds and does not reserve a version or publish an APK.
 
 ## Release from a new computer
 

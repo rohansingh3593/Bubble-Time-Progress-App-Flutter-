@@ -1,0 +1,33 @@
+# Deploy Momentum cloud sync
+
+Use Python 3.12 and install the production dependencies into a fresh virtual environment with `python -m pip install --require-hashes --only-binary=:all: -r backend/requirements.txt` from the repository root. Run `python -m pip check` before starting the service. See [dependency security](DEPENDENCY_SECURITY.md) for lock maintenance and CI audits.
+
+## Browser origins and transport
+
+| Environment | `MOMENTUM_ENVIRONMENT` | Browser origins |
+|---|---|---|
+| Local development | `development` (the default) | `http://localhost:8080`, `http://127.0.0.1:8080`, and `http://[::1]:8080` |
+| Isolated testing | `testing` | `http://app.test` |
+| Production | `production` | Set `CORS_ALLOWED_ORIGINS` to the exact comma-separated HTTPS origins of the web application. Startup fails if the list is missing or invalid. |
+
+`CORS_ALLOWED_ORIGINS` overrides the defaults. Supply only the scheme, host and optional port. Include the web application's own origin for same-origin deployments that send an `Origin` header. In development, use a fixed browser port such as `flutter run -d chrome --web-port 8080`, or add the exact origin for a different port. Android and Windows synchronization works with requests that omit the browser-specific `Origin` header. Every task and WebSocket operation still requires a valid account credential.
+
+Set `MOMENTUM_ENVIRONMENT=production` in the deployment environment before starting Uvicorn. The application requires HTTPS for REST and WSS for WebSocket in that mode. Configure Flutter's production build with `MOMENTUM_CLOUD_SYNC_ENABLED=true`, an HTTPS `MOMENTUM_API_BASE_URL`, and its WSS `MOMENTUM_WS_URL`. Set a route that accepts the WebSocket upgrade directly. Both sync transports reject redirects.
+
+With a TLS reverse proxy on the same host, expose the proxy only and bind Uvicorn to loopback. Configure the proxy to overwrite forwarding headers from clients using the actual scheme at the proxy and preserve the browser's `Origin` header. Set the Uvicorn trust list to the exact proxy address and restrict access to the upstream. Route health checks through TLS. For a proxy on a separate host, apply upstream network access restrictions and configure that proxy's exact address. For direct Uvicorn TLS, supply its certificate and key and use `--no-proxy-headers`. See the [Uvicorn settings](https://github.com/Kludex/uvicorn/blob/main/docs/settings.md).
+
+```bash
+cd backend
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 \
+  --proxy-headers --forwarded-allow-ips 127.0.0.1 --workers 1 \
+  --ws websockets --ws-max-size 4096 --ws-max-queue 4 \
+  --ws-per-message-deflate false --no-access-log
+```
+
+Use one worker while WebSocket subscriptions are held in process. Configure the proxy to cap bodies at 16 MiB and apply connection and request-rate limits appropriate to the deployment. The app additionally limits incoming WebSocket messages to 4 KiB, pending handshakes to 32, authenticated sockets to 256 per worker and 16 per owner, and initial authentication to five seconds. Keep authorization headers, query strings, WebSocket frames, and request bodies out of proxy logs and telemetry.
+
+## Credentials and rollout
+
+Set `MOMENTUM_SYNC_TOKEN_DIGESTS` through the deployment secret store. Store one digest for each account's randomly generated sync token. Optionally set `MOMENTUM_SYNC_TOKEN_EXPIRATIONS` to a JSON object mapping configured owner IDs to UTC ISO 8601 timestamps. An owner without an expiry retains the prior token lifetime. To revoke a credential, remove or replace its digest and restart the backend so existing WebSockets disconnect.
+
+Deploy the backend with the approved web origins and TLS ingress in place. On staging, confirm an authorized browser, Android, and Windows client can connect, complete a sync, and reconnect with pending offline changes. Verify that rejected origins and expired sessions fail without emitting credential material. Confirm a second synthetic account sees only its own records. Follow the [storage upgrade and rollback guide](STORAGE_UPGRADE_AND_ROLLBACK.md) for legacy owner migration.

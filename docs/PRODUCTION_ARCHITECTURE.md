@@ -79,11 +79,11 @@ backend/
 Install and run the backend from the `backend/` directory:
 
 ```bash
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Use `http://localhost:8000` for the health check. Mobile devices should call the REST API on the host machine IP, for example `http://192.168.1.10:8000/tasks`, and subscribe to live updates at `ws://192.168.1.10:8000/ws?user_id=dev-user`.
+Use `http://localhost:8000` for local health checks. For development from a separate device, bind explicitly to the development host's LAN address and use that address for REST and WebSocket. The WebSocket connects to `/ws` and authenticates in its first message. See the [backend deployment guide](BACKEND_DEPLOYMENT.md).
 
 For production, point clients at `https://api.momentum.com` for REST and `wss://api.momentum.com/ws` for live synchronization.
 
@@ -93,7 +93,7 @@ The working synchronization rule is:
 - Mobile task completion: Mobile Flutter -> REST `PUT /tasks/{id}` -> FastAPI validation -> MongoDB -> WebSocket broadcast -> Windows/Web.
 - Web dashboard change: Flutter Web -> REST create/update/delete -> FastAPI validation -> MongoDB -> WebSocket broadcast -> Windows/Mobile.
 
-The starter implementation uses `X-User-Id: dev-user` as a development owner boundary. Replace that with real access-token verification before production, but keep the same invariant: every MongoDB record carries `user_id`, every query filters by that `user_id`, and every broadcast is scoped to that user.
+The backend resolves the owner from the verified credential. Each task query filters on that owner, and synchronization notifications go only to the associated owner sessions.
 
 ## Recommended Repository Structure
 

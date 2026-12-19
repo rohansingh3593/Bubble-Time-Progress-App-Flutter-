@@ -12,12 +12,75 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import production_release as release
+from check_android_release_eligibility import validate_protections, validate_selection
 from verify_apk import verify_signer
 
 
 BASELINE = {"package": release.PACKAGE, "version": "1.4.8", "code": 257, "signer_sha256": "b" * 64}
 COMMIT_A = "a" * 40
 COMMIT_B = "b" * 40
+
+
+class ReleaseEligibilityTests(unittest.TestCase):
+    def test_only_the_reviewed_protected_main_dispatch_qualifies(self):
+        selection = {
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REF_PROTECTED": "true",
+            "REQUESTED_COMMIT": COMMIT_A,
+            "GITHUB_SHA": COMMIT_A,
+        }
+        validate_selection(selection)
+        rejected = (
+            ("GITHUB_EVENT_NAME", "push"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+            ("GITHUB_REF", "refs/heads/develop"),
+            ("GITHUB_REF", "refs/heads/feature/example"),
+            ("GITHUB_REF", "refs/tags/main"),
+            ("GITHUB_REF_PROTECTED", "false"),
+            ("REQUESTED_COMMIT", ""),
+            ("REQUESTED_COMMIT", COMMIT_B),
+        )
+        for name, value in rejected:
+            with self.subTest(name=name, value=value):
+                with self.assertRaisesRegex(ValueError, "protected main"):
+                    validate_selection({**selection, name: value})
+
+    def test_production_protections_must_all_be_present(self):
+        responses = {
+            "/rules/branches/main": [{"type": "pull_request", "parameters": {
+                "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True,
+            }}],
+            "/environments/production": {
+                "can_admins_bypass": False,
+                "deployment_branch_policy": {"custom_branch_policies": True},
+                "protection_rules": [{"type": "required_reviewers", "prevent_self_review": True,
+                                      "reviewers": [{"type": "Team"}]}],
+            },
+            "/environments/production/deployment-branch-policies": {
+                "total_count": 1, "branch_policies": [{"type": "branch", "name": "main"}],
+            },
+        }
+        github = release.GitHub.__new__(release.GitHub)
+        with patch.object(github, "request", side_effect=lambda method, path: responses[path]):
+            validate_protections(github)
+            for path, change in (
+                ("/rules/branches/main", []),
+                ("/environments/production", {"can_admins_bypass": True}),
+                ("/environments/production", {"protection_rules": []}),
+                ("/environments/production", {"deployment_branch_policy": None}),
+                ("/environments/production/deployment-branch-policies", {"total_count": 0}),
+                ("/environments/production/deployment-branch-policies", {
+                    "total_count": 1, "branch_policies": [{"type": "tag", "name": "main"}],
+                }),
+            ):
+                with self.subTest(path=path, change=change):
+                    rejected = change
+                    if isinstance(change, dict):
+                        rejected = {**responses[path], **change}
+                    with patch.dict(responses, {path: rejected}), self.assertRaises(ValueError):
+                        validate_protections(github)
 
 
 class LedgerFixture:

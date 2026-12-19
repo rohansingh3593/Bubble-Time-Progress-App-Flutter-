@@ -150,15 +150,27 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: backend/requirements-ci.txt
-      - run: python -m pip install --require-hashes -r backend/requirements-ci.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-ci.txt
       - run: |
-          python -m pytest -q backend/test_sync.py tools/data_recovery/test_recover.py \
-            tool/ci/test_coverage.py --junitxml=ci-results/backend.xml
+          python -m pip install --require-hashes --only-binary=:all: \
+            -r backend/requirements.txt -r backend/requirements-ci.txt
+          python -m pip check
+      - run: |
+          python -m pytest -q backend/test_sync.py backend/test_security.py \
+            backend/test_deployment_dependencies.py tools/data_recovery/test_recover.py \
+            tool/ci/test_coverage.py tool/ci/test_production_release.py tool/ci/test_android_signing.py \
+            tool/ci/test_android_backup_policy.py \
+            --junitxml=ci-results/backend.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -198,7 +210,14 @@ jobs:
           enable-cache: false
       - name: Inspect Python sources for correctness
         run: uvx --python "$PYTHON_VERSION" ruff@0.17.7 check --select E9,F63,F7,F82 backend tool tools/data_recovery
-      - name: Audit Python lockfile
+      - name: Audit deployed Python dependencies
+        if: '!cancelled()'
+        run: |
+          mkdir -p ci-results
+          uvx --python "$PYTHON_VERSION" pip-audit@2.10.1 --require-hashes \
+            -r backend/requirements.txt --progress-spinner off \
+            --format json --output ci-results/python-runtime-audit.json
+      - name: Audit Python test dependencies
         if: '!cancelled()'
         run: |
           mkdir -p ci-results
@@ -221,6 +240,26 @@ jobs:
             | jq --arg commit "$LLAMA_REVISION" '{component: "llama.cpp", commit: $commit, advisories: [.vulns[]?.id]}' \
             | tee ci-results/native-audit.json
           jq -e '.advisories == []' ci-results/native-audit.json
+      - name: Audit the pinned Gradle distribution
+        if: '!cancelled()'
+        run: |
+          mkdir -p ci-results
+          version=$(sed -nE 's#^distributionUrl=.*gradle-([0-9]+\.[0-9]+\.[0-9]+)-(all|bin)\.zip$#\1#p' \
+            android/gradle/wrapper/gradle-wrapper.properties)
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Could not determine the pinned Gradle version.' >&2
+            exit 1
+          fi
+          query=$(jq -cn --arg version "$version" \
+            '{package: {name: "org.gradle:gradle-core", ecosystem: "Maven"}, version: $version}')
+          curl --fail --silent --show-error --max-time 30 --json "$query" https://api.osv.dev/v1/query \
+            | jq -e --arg version "$version" \
+              'if type == "object" and ((keys - ["vulns"]) == [])
+                  and ((.vulns // []) | type == "array" and all(.[]; (.id | type == "string"))) then
+                {component: "Gradle", version: $version, advisories: [.vulns[]?.id]}
+               else error("Unexpected OSV response") end' \
+            | tee ci-results/gradle-audit.json
+          jq -e '.advisories == []' ci-results/gradle-audit.json
       - name: Inspect Python sources for security findings
         if: '!cancelled()'
         run: |
