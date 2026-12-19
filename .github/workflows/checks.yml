@@ -165,6 +165,8 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: \
             -r backend/requirements.txt -r backend/requirements-ci.txt
           python -m pip check
+      - name: Start disposable MongoDB replica set
+        run: bash tool/ci/start_mongo_replica.sh
       - run: |
           python -m pytest -q backend/test_sync.py backend/test_security.py \
             backend/test_deployment_dependencies.py tools/data_recovery/test_recover.py \
@@ -361,6 +363,11 @@ jobs:
         with:
           version: ${{ env.FLUTTER_VERSION }}
       - run: flutter build web --no-pub --release --no-web-resources-cdn
+      - name: Verify IndexedDB upgrade and recovery
+        run: |
+          mkdir -p ci-results/web
+          flutter test --no-pub --platform chrome --reporter expanded \
+            test/hive_migration_backup_browser_test.dart | tee ci-results/web/storage.log
       - run: npm ci --prefix tool/ci/web --ignore-scripts --no-audit --no-fund
       - run: |
           mkdir -p ci-results/web

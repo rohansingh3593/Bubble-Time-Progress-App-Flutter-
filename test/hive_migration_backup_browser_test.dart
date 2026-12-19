@@ -6,7 +6,9 @@ import 'package:hive/hive.dart';
 import 'package:momentum/models/task_estimate.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
+import 'package:momentum/services/hive_indexed_db_web.dart';
 import 'package:momentum/services/hive_migration_backup.dart';
+import 'package:momentum/services/hive_service.dart';
 
 class _BackupFaultAdapter extends TaskAdapter {
   _BackupFaultAdapter(this.shouldCorruptEstimate);
@@ -33,6 +35,42 @@ class _BackupFaultAdapter extends TaskAdapter {
 }
 
 void main() {
+  test(
+      'startup keeps a missing IndexedDB database absent when a snapshot exists',
+      () async {
+    final name = 'recovery_fixture_${DateTime.now().microsecondsSinceEpoch}';
+    final snapshotName = '${name}_before_schema_4';
+    addTearDown(() async {
+      await Hive.close();
+      await Hive.deleteBoxFromDisk(snapshotName);
+      await Hive.deleteBoxFromDisk(name);
+    });
+    final box = await Hive.openBox<List>(name);
+    await box.put('__fixture_options__', ['keep these settings']);
+    await backupBeforeMigration(box, 4);
+    await box.close();
+    await Hive.deleteBoxFromDisk(name);
+    expect(await indexedDbExists(name), isFalse);
+
+    final service = HiveService.forTesting(
+      boxName: name,
+      apiBaseUrl: '',
+      webSocketUrl: '',
+      cloudSyncAvailable: false,
+    );
+    await expectLater(
+      service.init(),
+      throwsA(isA<HiveMigrationException>().having(
+        (error) => error.message,
+        'message',
+        contains('active database is missing or empty'),
+      )),
+    );
+    expect(await indexedDbExists(name), isFalse);
+    final snapshot = await Hive.openBox<List>(snapshotName);
+    expect(snapshot.get('__fixture_options__'), ['keep these settings']);
+  });
+
   test('IndexedDB rejects a changed local estimate and verifies a safe retry',
       () async {
     var corruptEstimate = false;
@@ -119,7 +157,8 @@ void main() {
     await Hive.close();
     backup = await Hive.openBox<List>(backupName);
     source = await Hive.openBox<List>(name);
-    expect(backup.get(verifiedKey), [schema]);
+    expect(
+        backup.get(verifiedKey), [schema, matches(RegExp(r'^[0-9a-f]{64}$'))]);
     expect(backup.keys, unorderedEquals([taskKey, metadataKey, verifiedKey]));
     final expectedFields = TaskAdapter.persistedFields(task);
     expect(TaskAdapter.persistedFields(backup.get(taskKey)!.single as Task),
@@ -136,6 +175,16 @@ void main() {
     expect(restored.keys, unorderedEquals([taskKey, metadataKey]));
     expect(TaskAdapter.persistedFields(restored.get(taskKey)!.single as Task),
         expectedFields);
+    expect(restored.get(metadataKey), metadata);
+
+    // A previous verification marker must not authorize a damaged snapshot.
+    await backup.put(metadataKey, ['changed since verification']);
+    await backup.close();
+    await expectLater(
+      backupBeforeMigration(source, schema),
+      throwsA(isA<HiveMigrationException>()),
+    );
+    expect(source.get(metadataKey), metadata);
     expect(restored.get(metadataKey), metadata);
   });
 }

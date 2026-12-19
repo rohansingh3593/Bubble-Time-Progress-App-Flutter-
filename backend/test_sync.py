@@ -104,6 +104,46 @@ async def request(headers, method="GET", path="/tasks", body=None, query=b""):
 
 
 class SyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_legacy_client_round_trip_after_backend_upgrade(self):
+        collection = TaskCollection()
+        alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        bob = [(b"authorization", f"Bearer {BOB_TOKEN}".encode())]
+        stored = {
+            "_id": ObjectId(),
+            "user_id": "alice",
+            "task_id": "legacy-plan",
+            "title": "Before deploy",
+            "due_date": "2026-12-10T09:15:00+05:30",
+            "updated_at": "2026-12-10T04:00:00",
+            "steps": [
+                {"id": "root", "name": "Plan", "minutes": 20},
+                {"id": "child", "name": "Review", "minutes": 7, "parentId": "root"},
+            ],
+        }
+        collection.rows.append(stored)
+        before = {**stored, "_id": str(stored["_id"])}
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main, "token_expirations", {"alice": datetime(2099, 1, 1, tzinfo=timezone.utc)}),
+        ):
+            # The previous client reads only user_id and requests a plain task list.
+            status, session = await request(alice, path="/sync/session")
+            self.assertEqual((status, session["user_id"]), (200, "alice"))
+            self.assertIn("expires_at", session)
+            self.assertEqual(await request(alice), (200, [before]))
+
+            query = urlencode({"expected_updated_at": before["updated_at"]}).encode()
+            update = {"title": "Edited offline"}
+            status, result = await request(alice, "PUT", "/tasks/legacy-plan", update, query)
+            self.assertEqual(status, 200)
+            after = result["task"]
+            self.assertNotEqual(after["updated_at"], before["updated_at"])
+            self.assertEqual(after, {**before, **update, "updated_at": after["updated_at"]})
+            self.assertEqual((await request(alice, "PUT", "/tasks/legacy-plan", update, query))[0], 409)
+            self.assertEqual(await request(alice), (200, [after]))
+            self.assertEqual(await request(bob), (200, collection.rows[1:2]))
+
     async def test_task_metadata_and_revision_are_checked(self):
         collection = TaskCollection()
         headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]

@@ -33,6 +33,7 @@ val releaseSigning = mapOf(
 )
 
 val magicAndroidLibraries = providers.environmentVariable("MOMENTUM_MAGIC_ANDROID_LIBS").orNull
+val productionCommit = providers.environmentVariable("MOMENTUM_RELEASE_COMMIT").orElse("")
 
 android {
     namespace = "com.example.momentum"
@@ -88,6 +89,7 @@ android {
         create("safe") {
             dimension = "environment"
             signingConfig = signingConfigs.getByName("safeReleaseKey")
+            manifestPlaceholders["momentumSourceCommit"] = productionCommit.get()
         }
         create("recovery") {
             dimension = "environment"
@@ -115,6 +117,36 @@ android {
         }
     }
 
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        val flavorSuffix = when (variant.productFlavors.single().second) {
+            "safe" -> ""
+            "recovery" -> ".recovery"
+            "upgrade" -> ".upgrade"
+            else -> error("Assign an isolated application ID before adding a Momentum flavor.")
+        }
+        val buildSuffix = when (variant.buildType) {
+            "release" -> ""
+            "debug" -> ".dev"
+            "profile" -> ".profile"
+            else -> error("Assign an isolated application ID before adding a Momentum build type.")
+        }
+        val expectedId = "com.example.momentum$flavorSuffix$buildSuffix"
+        val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+        val checkApplicationId = tasks.register("verify${variantName}ApplicationId") {
+            inputs.property("applicationId", variant.applicationId)
+            doLast {
+                require(inputs.properties.getValue("applicationId") == expectedId) {
+                    "The $variantName variant must use application ID $expectedId."
+                }
+            }
+        }
+        tasks.matching { it.name == "pre${variantName}Build" }.configureEach {
+            dependsOn(checkApplicationId)
+        }
+    }
 }
 
 val dartTarget = providers.gradleProperty("target").orElse("lib/main.dart")
@@ -170,6 +202,11 @@ tasks.configureEach {
             require(upgradeVariant || !fixtureTarget) {
                 "The synthetic storage fixture may run only in the isolated upgrade flavor."
             }
+            if (name == "preSafeReleaseBuild") {
+                require(target == "lib/main.dart" || target.endsWith("/lib/main.dart")) {
+                    "Production APKs must use the Momentum application entry point."
+                }
+            }
         }
     }
     val releaseVariant = Regex("pre(Safe|Recovery|Upgrade)ReleaseBuild").matchEntire(name)
@@ -197,6 +234,9 @@ tasks.configureEach {
                     reservedCode != null && reservedCode in 1..2100000000 &&
                     flutter.versionName == reservedName && flutter.versionCode == reservedCode) {
                     "Production APK version must match the GitHub release reservation."
+                }
+                require(productionCommit.get().matches(Regex("[a-f0-9]{40}"))) {
+                    "Production release requires the full approved Git commit SHA."
                 }
                 val actualSigner = runCatching {
                     val store = KeyStore.getInstance(inputs.storeType)

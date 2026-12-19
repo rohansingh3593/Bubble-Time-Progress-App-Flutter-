@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:ui' show PlatformDispatcher;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 import 'models/motivation_motto.dart';
 import 'services/hive_service.dart';
 import 'services/hive_migration_backup.dart';
@@ -40,8 +42,9 @@ Future<void> main() async {
 }
 
 Future<void> _initializeStorage() async {
-  await Hive.initFlutter();
-  await HiveService.instance.init();
+  final path = kIsWeb ? null : (await getApplicationDocumentsDirectory()).path;
+  if (path != null) Hive.init(path);
+  await HiveService.instance.init(storagePath: path);
 }
 
 Future<void> runWithMomentumStorage(Widget Function() buildApp) async {

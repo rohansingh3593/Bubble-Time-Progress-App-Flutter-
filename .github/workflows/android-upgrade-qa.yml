@@ -6,10 +6,12 @@ on:
   pull_request:
     paths:
       - '.github/workflows/android-upgrade-qa.yml'
-      - 'android/app/build.gradle.kts'
-      - 'lib/services/**'
+      - 'android/**'
+      - 'lib/**'
+      - 'pubspec.*'
       - 'tool/ci/android_upgrade_*'
       - 'tool/ci/build_android_apk.sh'
+      - 'tool/ci/test_android_upgrade_receipt.py'
       - 'tool/ci/verify_apk.py'
 
 permissions:
@@ -89,7 +91,7 @@ jobs:
       ANDROID_BUILD_TOOLS: '36.0.0'
     strategy:
       matrix:
-        sequence: [consecutive, direct]
+        sequence: [consecutive, direct-offline]
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -101,6 +103,7 @@ jobs:
           java-version: '21'
       - name: Install the pinned Android Build Tools
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;$ANDROID_BUILD_TOOLS" </dev/null'
+      - run: python3 -m unittest discover -s tool/ci -p test_android_upgrade_receipt.py
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: upgrade-apk-*
@@ -125,6 +128,13 @@ jobs:
           cert=$(keytool -exportcert -keystore "$keyfile" -storetype PKCS12 \
             -storepass:env QA_STORE_PASSWORD -alias upgrade | sha256sum | cut -d ' ' -f 1)
           echo "QA_SIGNER_SHA256=$cert" >> "$GITHUB_ENV"
+          if [[ "${{ matrix.sequence }}" == consecutive ]]; then
+            cp qa-apks/C.apk signed-qa-apks/C-incompatible.apk
+            incompatible=$("$apksigner" verify --print-certs qa-apks/C.apk |
+              sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            [[ "$incompatible" =~ ^[0-9a-f]{64}$ && "$incompatible" != "$cert" ]]
+            echo "MOMENTUM_QA_WRONG_SIGNER_SHA256=$incompatible" >> "$GITHUB_ENV"
+          fi
       - name: Enable KVM for the disposable emulator
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
@@ -132,6 +142,7 @@ jobs:
       - uses: ReactiveCircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
         env:
           QA_SEQUENCE: ${{ matrix.sequence }}
+          MOMENTUM_DISPOSABLE_UPGRADE_QA: '1'
         with:
           api-level: 35
           arch: x86_64
@@ -140,4 +151,12 @@ jobs:
           emulator-port: 5554
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
-          script: bash tool/ci/android_upgrade_matrix.sh emulator-5554 MomentumUpgradeQA "$QA_SEQUENCE" signed-qa-apks "$QA_SIGNER_SHA256"
+          script: bash tool/ci/android_upgrade_matrix.sh emulator-5554 MomentumUpgradeQA "$QA_SEQUENCE" signed-qa-apks "$QA_SIGNER_SHA256" "upgrade-reports/$QA_SEQUENCE.json" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: synthetic-upgrade-${{ matrix.sequence }}
+          path: upgrade-reports/${{ matrix.sequence }}.json
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
