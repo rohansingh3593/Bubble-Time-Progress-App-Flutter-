@@ -18,12 +18,11 @@ Opens an independent PowerShell window, selects an AVD through Flutter, waits fo
 to boot, and runs the safe flavor in debug mode.
 
 .PARAMETER AndroidApks
-Cleans generated outputs before each safe APK build. Writes the fresh debug and release
+Cleans generated outputs before each safe APK build. Writes the fresh debug and profile
 APKs to build/app/outputs/flutter-apk and keeps local test reports.
 
 .PARAMETER AndroidDebugKeystore
-Path to the existing keystore for the safe debug APK. The release APK uses the separately
-configured release signing identity.
+Path to the existing keystore for the safe debug APK.
 
 .PARAMETER AndroidUpdateSignerSha256
 Optional 64-character SHA-256 fingerprint of the installed app's signing certificate.
@@ -99,7 +98,7 @@ $projectRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Pr
 $ErrorActionPreference = 'Stop'
 try {
     Import-Module -Name (Join-Path $PSScriptRoot 'LaunchChecks.psm1')
-    Assert-MomentumLaunchInputs -ProjectRoot $projectRoot -Android:($AndroidEmulator -or $AndroidApks) -Release:$AndroidApks
+    Assert-MomentumLaunchInputs -ProjectRoot $projectRoot -Android:($AndroidEmulator -or $AndroidApks)
 }
 catch {
     Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
@@ -315,7 +314,7 @@ try {
             if ($AndroidDebugKeystore) {
                 $env:MOMENTUM_ANDROID_DEBUG_KEYSTORE = $AndroidDebugKeystore
             }
-            foreach ($buildMode in @('debug', 'release')) {
+            foreach ($buildMode in @('debug', 'profile')) {
                 Write-Host "[run] Clean and build safe $buildMode APK"
                 Clear-AndroidBuildOutputs -ProjectRoot $projectRoot
                 $buildStartedUtc = [DateTime]::UtcNow
@@ -328,7 +327,7 @@ try {
                 }
 
                 if ($buildMode -eq 'debug') {
-                    # Save the debug APK while the release build clears the output directory.
+                    # Save the debug APK while the profile build clears the output directory.
                     Move-Item -LiteralPath $apk.FullName -Destination $stagedDebugApk -ErrorAction Stop
                 }
             }

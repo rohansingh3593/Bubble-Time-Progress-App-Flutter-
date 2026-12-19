@@ -530,8 +530,9 @@ class _LifetimePerformanceCard extends StatelessWidget {
         imageQuality: 88,
       );
       if (image == null) return;
-      await hiveService
-          .saveUserProfile(userProfile.copyWith(profilePhotoPath: image.path));
+      final path = await hiveService.persistPickedImage(image.path);
+      await hiveService.saveUserProfile(
+          hiveService.getUserProfile().copyWith(profilePhotoPath: path));
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Profile photo updated')),
@@ -1383,19 +1384,35 @@ class _RewardMoneyCard extends StatelessWidget {
             ElevatedButton(
               onPressed: () {
                 final target = int.tryParse(targetText.trim()) ?? 0;
+                final now = DateTime.now();
+                final base = goal ??
+                    RewardGoal(
+                      id: 'goal_${now.microsecondsSinceEpoch}',
+                      name: 'Reward Goal',
+                      targetAmountRupees: target,
+                      createdAt: now,
+                    );
+                final updatedDeadline = DateTime.tryParse(deadlineText.trim());
+                final images = imagePath == base.imagePath
+                    ? base.images
+                    : [
+                        if (imagePath.isNotEmpty)
+                          RewardGoalImage(path: imagePath, dateAdded: now),
+                        ...base.images.where((image) =>
+                            image.path != base.imagePath &&
+                            image.path != imagePath),
+                      ];
                 Navigator.pop(
                   context,
-                  RewardGoal(
-                    id: goal?.id ??
-                        'goal_${DateTime.now().microsecondsSinceEpoch}',
+                  base.copyWith(
                     name: name.trim().isEmpty ? 'Reward Goal' : name.trim(),
                     targetAmountRupees: target,
-                    savedAmountRupees: goal?.savedAmountRupees ?? 0,
                     imagePath: imagePath,
+                    images: images,
                     description: description.trim(),
-                    deadline: DateTime.tryParse(deadlineText.trim()),
+                    deadline: updatedDeadline,
+                    clearDeadline: updatedDeadline == null,
                     priority: priority,
-                    createdAt: goal?.createdAt ?? DateTime.now(),
                   ),
                 );
               },
@@ -1414,7 +1431,9 @@ class _RewardMoneyCard extends StatelessWidget {
       final picker = ImagePicker();
       final image = await picker.pickImage(
           source: source, maxWidth: 1400, maxHeight: 1400, imageQuality: 88);
-      return image?.path;
+      return image == null
+          ? null
+          : await hiveService.persistPickedImage(image.path);
     } catch (error) {
       if (!context.mounted) return null;
       ScaffoldMessenger.of(context).showSnackBar(

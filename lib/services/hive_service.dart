@@ -18,6 +18,8 @@ import '../utils/entity_id.dart';
 import '../models/user_profile.dart';
 import '../constants/dashboard_themes.dart';
 import '../services/api_client.dart';
+import 'cloud_sync_credentials.dart';
+import 'durable_image_store.dart';
 import 'hive_migration_backup.dart';
 import 'local_recovery.dart';
 import '../services/sync_service.dart';
@@ -59,26 +61,37 @@ class HiveService {
     this.cloudSyncAvailable = _cloudSyncEnabled,
     this.apiBaseUrl = _cloudApiBaseUrl,
     this.webSocketUrl = _cloudWebSocketUrl,
-  });
+    CloudSyncCredentialStore? credentialStore,
+    bool allowInsecureCredentialStore = false,
+  })  : _credentialStore = credentialStore,
+        _allowInsecureCredentialStore = allowInsecureCredentialStore;
 
   @visibleForTesting
   HiveService.forTesting({
     required String boxName,
     required String apiBaseUrl,
     required String webSocketUrl,
+    bool cloudSyncAvailable = true,
+    CloudSyncCredentialStore? credentialStore,
   }) : this._privateConstructor(
           boxName: boxName,
-          cloudSyncAvailable: true,
+          cloudSyncAvailable: cloudSyncAvailable,
           apiBaseUrl: apiBaseUrl,
           webSocketUrl: webSocketUrl,
+          credentialStore: credentialStore,
+          allowInsecureCredentialStore: true,
         );
 
-  static final HiveService instance = HiveService._privateConstructor();
+  static final HiveService instance = HiveService._privateConstructor(
+    credentialStore: platformCloudSyncCredentialStore(),
+  );
 
   final String boxName;
   final bool cloudSyncAvailable;
   final String apiBaseUrl;
   final String webSocketUrl;
+  final CloudSyncCredentialStore? _credentialStore;
+  final bool _allowInsecureCredentialStore;
 
   static const _categoriesKey = '__meta_categories__';
   static const _delegatesKey = '__meta_delegates__';
@@ -168,10 +181,17 @@ class HiveService {
   bool _connectingCloud = false;
   bool _refreshRequested = false;
   Timer? _cloudPullDebounce;
+  Timer? _cloudExpiryTimer;
+  int _cloudSessionGeneration = 0;
   String? _cloudOwner;
   Future<void> _cloudQueue = Future<void>.value();
   Future<void> _cloudShutdown = Future<void>.value();
+  Future<void> _credentialQueue = Future<void>.value();
+  Future<void> _cloudSessionRestoration = Future<void>.value();
   Future<void> _taskWriteQueue = Future<void>.value();
+
+  @visibleForTesting
+  Future<void> get cloudSessionRestoration => _cloudSessionRestoration;
 
   Future<void> init() async {
     if (!Hive.isAdapterRegistered(1)) {
@@ -195,6 +215,7 @@ class HiveService {
       }
       await _recoverPendingTaskMove();
       await _recoverRewardFunding();
+      await _migrateAttachments();
       await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
     } catch (_) {
       try {
@@ -204,15 +225,12 @@ class HiveService {
       }
       rethrow;
     }
+    _cloudSessionRestoration = _restoreCloudSyncSession(box);
   }
 
   static const _pendingCloudPrefix = '__cloud_pending__';
 
-  Future<void> connectCloudSync(String token) async {
-    if (!cloudSyncAvailable || _connectingCloud) {
-      throw const CloudSyncException(
-          'A synchronization attempt is already in progress or unavailable.');
-    }
+  bool _validCloudEndpoints({bool secureOnly = false}) {
     bool validEndpoint(String input, String secure, String debug) {
       final uri = Uri.tryParse(input);
       return uri != null &&
@@ -220,16 +238,90 @@ class HiveService {
           uri.userInfo.isEmpty &&
           !uri.hasFragment &&
           !uri.hasQuery &&
-          (uri.scheme == secure || (kDebugMode && uri.scheme == debug));
+          (uri.scheme == secure ||
+              (!secureOnly && kDebugMode && uri.scheme == debug));
     }
 
-    if (!validEndpoint(apiBaseUrl, 'https', 'http') ||
-        !validEndpoint(webSocketUrl, 'wss', 'ws')) {
+    return validEndpoint(apiBaseUrl, 'https', 'http') &&
+        validEndpoint(webSocketUrl, 'wss', 'ws');
+  }
+
+  Future<T?> _withCloudCredentials<T>(
+      Future<T> Function(CloudSyncCredentialStore store) action) {
+    final store = _credentialStore;
+    if (store == null) return Future<T?>.value();
+    final operation = _credentialQueue.then((_) async {
+      try {
+        return await action(store);
+      } catch (_) {
+        debugPrint('Momentum: secure sync credential storage is unavailable.');
+        return null;
+      }
+    });
+    _credentialQueue = operation.then<void>((_) {});
+    return operation;
+  }
+
+  bool get _canStoreCloudCredentials =>
+      _credentialStore != null &&
+      _validCloudEndpoints(secureOnly: !_allowInsecureCredentialStore);
+
+  Future<void> _restoreCloudSyncSession(Box<List> box) async {
+    if (!cloudSyncAvailable ||
+        !_canStoreCloudCredentials ||
+        !box.containsKey(_cloudAccountKey)) {
+      return;
+    }
+    final generation = _cloudSessionGeneration;
+    final credential = await _withCloudCredentials((store) => store.read());
+    if (credential == null ||
+        !box.isOpen ||
+        !identical(box, _box) ||
+        generation != _cloudSessionGeneration ||
+        _cloudState.value != CloudSyncState.disconnected) {
+      return;
+    }
+    if (credential.apiBaseUrl != apiBaseUrl ||
+        credential.webSocketUrl != webSocketUrl ||
+        !listEquals(
+            box.get(_cloudAccountKey), [apiBaseUrl, credential.owner])) {
+      return;
+    }
+    if (credential.expired) {
+      await _removeRejectedCloudCredential(credential.token);
+      return;
+    }
+    try {
+      await connectCloudSync(credential.token);
+    } on CloudSyncException {
+      // The normal connection status is available in Settings. Local startup
+      // stays usable during outages, rotation or server authentication failures.
+    }
+  }
+
+  Future<void> _removeRejectedCloudCredential(String token) async {
+    await _withCloudCredentials((store) async {
+      final credential = await store.read();
+      if (credential?.token == token &&
+          credential?.apiBaseUrl == apiBaseUrl &&
+          credential?.webSocketUrl == webSocketUrl) {
+        await store.clear();
+      }
+    });
+  }
+
+  Future<void> connectCloudSync(String token) async {
+    if (!cloudSyncAvailable || _connectingCloud) {
+      throw const CloudSyncException(
+          'A synchronization attempt is already in progress or unavailable.');
+    }
+    if (!_validCloudEndpoints()) {
       throw const CloudSyncException(
           'Cloud sync endpoints are invalid. Check the API and WebSocket URLs in the app configuration.');
     }
 
     _connectingCloud = true;
+    _cloudSessionGeneration++;
     _closeCloudSession();
     _cloudState.value = CloudSyncState.connecting;
     cloudSyncError = null;
@@ -241,11 +333,18 @@ class HiveService {
     try {
       await _cloudShutdown;
       _requireCloudSession(apiClient);
-      final owner = await _retryCloudRead(apiClient, apiClient.fetchOwner);
+      final session =
+          await _retryCloudRead(apiClient, apiClient.fetchSyncSession);
       _requireCloudSession(apiClient);
+      final owner = session.owner;
+      final expiresAt = session.expiresAt;
+      if (expiresAt?.isAfter(DateTime.now()) == false) {
+        throw ApiException(401);
+      }
       final account = [apiBaseUrl, owner];
       final existing = _box.get(_cloudAccountKey);
       if (existing != null && !listEquals(existing, account)) {
+        await _removeRejectedCloudCredential(token);
         throw const CloudSyncException(
             'This local database is linked to another sync account.');
       }
@@ -255,8 +354,10 @@ class HiveService {
         onEvent: _handleCloudEvent,
         onDisconnected: () {
           if (identical(sync, _cloudSyncService) && !_connectingCloud) {
-            _cloudFailed(const CloudSyncException(
-                'Cloud sync was disconnected. Reconnect to retry.'));
+            unawaited(_cloudFailed(
+                apiClient,
+                const CloudSyncException(
+                    'Cloud sync was disconnected. Reconnect to retry.')));
           }
         },
       );
@@ -267,26 +368,60 @@ class HiveService {
         throw const CloudSyncException(
             'The live connection closed during sync. Reconnect to retry.');
       }
+      if (expiresAt != null) {
+        final duration = expiresAt.difference(DateTime.now());
+        if (duration <= Duration.zero) throw ApiException(401);
+        _cloudExpiryTimer = Timer(duration, () {
+          if (identical(apiClient, _cloudApiClient)) {
+            unawaited(_cloudFailed(apiClient, ApiException(401)));
+          }
+        });
+      }
+      if (_canStoreCloudCredentials) {
+        await _withCloudCredentials((store) async {
+          if (!identical(apiClient, _cloudApiClient)) return;
+          await store.write(CloudSyncCredential(
+            apiBaseUrl: apiBaseUrl,
+            webSocketUrl: webSocketUrl,
+            owner: owner,
+            token: token,
+            expiresAt: expiresAt,
+          ));
+        });
+        _requireCloudSession(apiClient);
+      }
       _reportCloudOutcome();
       if (_refreshRequested) _scheduleCloudPull();
     } catch (error) {
       if (!identical(apiClient, _cloudApiClient)) return;
-      throw _cloudFailed(error);
+      throw await _cloudFailed(apiClient, error);
     } finally {
       _connectingCloud = false;
     }
   }
 
-  Future<void> disconnectCloudSync() async {
+  Future<void> disconnectCloudSync({bool forgetStoredCredential = true}) async {
+    _cloudSessionGeneration++;
     _closeCloudSession();
     cloudSyncError = null;
     _cloudState.value = CloudSyncState.disconnected;
+    if (forgetStoredCredential && _credentialStore != null) {
+      final cleared = await _withCloudCredentials((store) async {
+        await store.clear();
+        return true;
+      });
+      if (cleared != true) {
+        cloudSyncError = 'Could not remove the saved sync token. Try again.';
+        _cloudState.value = CloudSyncState.failed;
+      }
+    }
     await _cloudShutdown;
     await _cloudQueue;
   }
 
   void _closeCloudSession() {
     _cloudPullDebounce?.cancel();
+    _cloudExpiryTimer?.cancel();
     _cloudOwner = null;
     _refreshRequested = false;
     final sync = _cloudSyncService;
@@ -295,7 +430,8 @@ class HiveService {
     if (sync != null) _cloudShutdown = sync.dispose();
   }
 
-  CloudSyncException _cloudFailed(Object error) {
+  Future<CloudSyncException> _cloudFailed(
+      ApiClient client, Object error) async {
     final message = switch (error) {
       CloudSyncException(:final message) => message,
       ApiException(statusCode: 401 || 403) =>
@@ -306,7 +442,8 @@ class HiveService {
         'The server is limiting sync requests. Wait before reconnecting. Your local edits are saved.',
       FormatException() =>
         'The server returned invalid sync data. Local tasks and pending edits are still available. Check the server before reconnecting.',
-      TimeoutException() || ClientException() =>
+      TimeoutException() ||
+      ClientException() =>
         'The sync connection was interrupted. Your pending edits are saved on this device. Reconnect to check the server.',
       _ when isStorageFull(error) => storageFullMessage,
       _ =>
@@ -315,6 +452,9 @@ class HiveService {
     _closeCloudSession();
     cloudSyncError = message;
     _cloudState.value = CloudSyncState.failed;
+    if (error case ApiException(statusCode: 401 || 403)) {
+      await _removeRejectedCloudCredential(client.accessToken);
+    }
     return CloudSyncException(message);
   }
 
@@ -363,7 +503,9 @@ class HiveService {
         if (identical(apiClient, _cloudApiClient)) _reportCloudOutcome();
       });
     } catch (error) {
-      if (identical(apiClient, _cloudApiClient)) _cloudFailed(error);
+      if (identical(apiClient, _cloudApiClient)) {
+        await _cloudFailed(apiClient, error);
+      }
     }
   }
 
@@ -481,12 +623,13 @@ class HiveService {
               hasEntityId: hasEntityId);
           final existing = matches.firstOrNull?.$2;
           final queued = _box.get('$_pendingCloudPrefix$key') ??
-              (existing == null ? null : _box.get('$_pendingCloudPrefix${_cloudTaskId(existing)}'));
-          final base = queued != null && queued.length > 2
-              ? queued[2] as Task?
-              : null;
-          final task = ApiClient.taskFromPayload(record,
-              existing: base ?? existing);
+              (existing == null
+                  ? null
+                  : _box.get('$_pendingCloudPrefix${_cloudTaskId(existing)}'));
+          final base =
+              queued != null && queued.length > 2 ? queued[2] as Task? : null;
+          final task =
+              ApiClient.taskFromPayload(record, existing: base ?? existing);
           final revision = record['updated_at'];
           if (revision != null && revision is! String) {
             throw const FormatException('Invalid task revision.');
@@ -633,7 +776,8 @@ class HiveService {
         } else if (known || snapshot.present.contains(id)) {
           final remote = snapshot.tasks[id];
           final base = pending.length > 2 ? pending[2] as Task? : null;
-          final changes = remote == null ? null : _cloudChanges(task, base, remote.task);
+          final changes =
+              remote == null ? null : _cloudChanges(task, base, remote.task);
           if (changes == null) {
             unresolved++;
             continue;
@@ -676,19 +820,23 @@ class HiveService {
   }
 
   static const _scheduleFields = {
-    'due_date', 'estimated_minutes', 'start_time', 'end_time'
+    'due_date',
+    'estimated_minutes',
+    'start_time',
+    'end_time'
   };
 
   Map<String, dynamic>? _cloudChanges(Task task, Task? base, Task remote) {
     final localFields = ApiClient.taskUpdateFields(task);
     final remoteFields = ApiClient.taskUpdateFields(remote);
-    final originalFields = base == null
-        ? remoteFields
-        : ApiClient.taskUpdateFields(base);
-    bool sameField(Object? left, Object? right) =>
-        left is List || right is List ? jsonEncode(left) == jsonEncode(right) : left == right;
-    final changed = localFields.keys.where((key) =>
-        !sameField(localFields[key], originalFields[key])).toSet();
+    final originalFields =
+        base == null ? remoteFields : ApiClient.taskUpdateFields(base);
+    bool sameField(Object? left, Object? right) => left is List || right is List
+        ? jsonEncode(left) == jsonEncode(right)
+        : left == right;
+    final changed = localFields.keys
+        .where((key) => !sameField(localFields[key], originalFields[key]))
+        .toSet();
     if (changed.isEmpty) return {};
     if (base == null) return null;
     if (changed.any(_scheduleFields.contains)) changed.addAll(_scheduleFields);
@@ -701,8 +849,7 @@ class HiveService {
     return changes;
   }
 
-  bool get _queuesCloudWrites =>
-      cloudSyncAvailable && _box.containsKey(_cloudAccountKey);
+  bool get _queuesCloudWrites => _box.containsKey(_cloudAccountKey);
 
   void _addPendingCloudWrite(Map<String, List> writes, Task task,
       {Task? previous, bool delete = false}) {
@@ -779,7 +926,8 @@ class HiveService {
     }
 
     if (storedVersion < 4) {
-      await _migrateTaskIdentityAndSteps(generateLegacyAlias: storedVersion < 3);
+      await _migrateTaskIdentityAndSteps(
+          generateLegacyAlias: storedVersion < 3);
       // Drop superseded type-1 frames once the live records and backup are safe.
       await _box.compact();
     }
@@ -1080,8 +1228,11 @@ class HiveService {
             ? tasks[index]
             : findStoredTask(source.id);
     if (occurrence == null) throw StateError('Task no longer exists');
-    if (source.repeatTask && index < 0 &&
-        !_taskDateKeys.any((key) => _box.get(key)!.cast<Task>()
+    if (source.repeatTask &&
+        index < 0 &&
+        !_taskDateKeys.any((key) => _box
+            .get(key)!
+            .cast<Task>()
             .any((task) => _isSameRecurringSeriesIdentity(task, source)))) {
       throw StateError('Routine no longer exists');
     }
@@ -1103,9 +1254,13 @@ class HiveService {
     }
     final laterStreakDates = source.repeatTask &&
             const {'daily', 'weekly'}.contains(source.normalizedRepeatFrequency)
-        ? _taskDateKeys.where((date) => date.compareTo(key) > 0 &&
-            _box.get(date)!.cast<Task>().any((task) =>
-                _isSameRecurringSeriesIdentity(task, source) && _isCompletedTask(task))).toList()
+        ? _taskDateKeys
+            .where((date) =>
+                date.compareTo(key) > 0 &&
+                _box.get(date)!.cast<Task>().any((task) =>
+                    _isSameRecurringSeriesIdentity(task, source) &&
+                    _isCompletedTask(task)))
+            .toList()
         : const <String>[];
     await _writeTaskBuckets({key: tasks},
         queuedIds: {updated.id}, dirtyDates: laterStreakDates);
@@ -1202,7 +1357,8 @@ class HiveService {
     final writes = <String, List>{
       for (final date in dirtyDates) dirtyProductivityKey(date): const [],
     };
-    final queue = _queuesCloudWrites && (queuedIds.isNotEmpty || deletedTask != null);
+    final queue =
+        _queuesCloudWrites && (queuedIds.isNotEmpty || deletedTask != null);
     for (final entry in buckets.entries) {
       final filtered =
           entry.value.where((task) => !_isDailyJournalTask(task)).toList();
@@ -1255,6 +1411,57 @@ class HiveService {
   }
 
   String getUsername() => getUserProfile().displayName;
+
+  Future<String> persistPickedImage(String path) async {
+    final boxPath = _box.path;
+    if (boxPath == null) return path;
+    return DurableImageStore(boxPath).persistPickedImage(path);
+  }
+
+  Future<void> _migrateAttachments() async {
+    final boxPath = _box.path;
+    if (boxPath == null) return;
+
+    final images = DurableImageStore(boxPath);
+    final updates = <String, List<dynamic>>{};
+    final rawProfile = _box.get(_userProfileKey);
+    if (rawProfile != null) {
+      final profile = UserProfile.fromStorageList(rawProfile.cast<dynamic>());
+      final recovered = await images.recoverProfile(profile);
+      if (!identical(profile, recovered)) {
+        final updated = List<dynamic>.of(rawProfile);
+        if (updated.length > 7) updated[7] = recovered.profilePhotoPath;
+        if (updated.length > 8) updated[8] = recovered.photoHistory;
+        updates[_userProfileKey] = updated;
+      }
+    }
+
+    for (final key in _box.keys.whereType<String>()) {
+      final reward = key.startsWith(_rewardGoalPrefix);
+      if (reward || key.startsWith(_instructionPrefix)) {
+        final raw = _box.get(key);
+        if (raw == null) continue;
+        final recovered = reward
+            ? await images.recoverGoal(raw)
+            : await images.recoverInstruction(raw);
+        if (recovered != null) updates[key] = recovered;
+        continue;
+      }
+      if (!key.startsWith('${_journeyPrefix}profile_')) continue;
+      final raw = _box.get(key);
+      if (raw == null || raw.length <= 7 || raw[7] is! String) continue;
+      final oldPath = raw[7] as String;
+      final newPath = await images.recoverLegacyPath(oldPath);
+      if (newPath != oldPath) {
+        updates[key] = List<dynamic>.of(raw)..[7] = newPath;
+      }
+    }
+
+    if (updates.isEmpty) return;
+    await backupBeforeAttachmentMigration(_box);
+    await _box.putAll(updates);
+    await _box.flush();
+  }
 
   Future<void> setUsername(String username) async {
     final trimmed = username.trim();
@@ -1836,8 +2043,8 @@ class HiveService {
     return saved is Map ? MagicFocusCheckpoint.fromMap(saved) : null;
   }
 
-  ({String tool, String title, String input, String background})? magicInputDraft(
-      String scope) {
+  ({String tool, String title, String input, String background})?
+      magicInputDraft(String scope) {
     final draft = _box.get(_magicDraftKey);
     if (draft == null ||
         draft.length != 5 ||
@@ -1853,12 +2060,14 @@ class HiveService {
     );
   }
 
-  Future<void> saveMagicInputDraft(String scope, {
+  Future<void> saveMagicInputDraft(
+    String scope, {
     required String tool,
     required String title,
     required String input,
     required String background,
-  }) => _serializeTaskWrites(() async {
+  }) =>
+      _serializeTaskWrites(() async {
         await _box.put(_magicDraftKey, [scope, tool, title, input, background]);
         await _box.flush();
       });
@@ -1911,7 +2120,8 @@ class HiveService {
         }
         final step = steps[index];
         if (step.isCompleted == completed) return current;
-        if (expectedStep != null && !mapEquals(step.toMap(), expectedStep.toMap())) {
+        if (expectedStep != null &&
+            !mapEquals(step.toMap(), expectedStep.toMap())) {
           throw StaleTaskReference();
         }
         steps[index] = completed
@@ -1957,7 +2167,8 @@ class HiveService {
           final updatedTasks = tasks.toList();
           updatedTasks[i] = normalizedUpdated.copyWith(
               id: candidate.id, legacyCloudId: candidate.legacyCloudId);
-          await _writeTaskBuckets({key: updatedTasks}, queuedIds: {candidate.id});
+          await _writeTaskBuckets({key: updatedTasks},
+              queuedIds: {candidate.id});
           await recalculateProductivitySnapshotForDate(changedDate);
           await _handleRecurringIfNeeded(updated: updatedTasks[i]);
           return true;
@@ -2065,7 +2276,8 @@ class HiveService {
         _withNormalizedTaskName(updated.copyWith(repeatTask: true));
     final buckets = <String, List<Task>>{};
     final changedIds = <String>{};
-    final enabledChanged = normalizedUpdated.routineEnabled != original.routineEnabled;
+    final enabledChanged =
+        normalizedUpdated.routineEnabled != original.routineEnabled;
 
     for (final key in _box.keys) {
       if (key is! String || DateTime.tryParse(key) == null) continue;
@@ -2197,8 +2409,10 @@ class HiveService {
 
   Task _withOccurrenceIdentity(Task task, Task? existing) => task.copyWith(
         newOccurrence: true,
-        id: existing?.id ?? _recurringOccurrenceId(task, _formatKey(task.dueDate)),
-        recurringSeriesId: existing?.recurringSeriesId ?? task.recurringSeriesId,
+        id: existing?.id ??
+            _recurringOccurrenceId(task, _formatKey(task.dueDate)),
+        recurringSeriesId:
+            existing?.recurringSeriesId ?? task.recurringSeriesId,
         legacyCloudId: existing?.legacyCloudId,
       );
 
@@ -2270,8 +2484,12 @@ class HiveService {
   }
 
   Future<void> saveInstruction(InstructionRule instruction) async {
-    await _box.put(
-        _instructionKey(instruction.id), instruction.toStorageList());
+    final stored = instruction.toStorageList();
+    final boxPath = _box.path;
+    final recovered = boxPath == null
+        ? null
+        : await DurableImageStore(boxPath).recoverInstruction(stored);
+    await _box.put(_instructionKey(instruction.id), recovered ?? stored);
   }
 
   Future<void> deleteInstruction(String id) async {
@@ -2485,44 +2703,45 @@ class HiveService {
     );
   }
 
-  Future<void> saveRewardGoal(RewardGoal goal) => _serializeTaskWrites(() async {
-    await _recoverRewardFunding();
-    final existingRaw = _box.get(_rewardGoalKey(goal.id));
-    final existing = existingRaw == null
-        ? null
-        : RewardGoal.fromStorageList(existingRaw.cast<dynamic>());
-    var updated = _normalizeRewardGoal(goal);
-    final history = [...updated.history];
-    if (existing == null) {
-      history.add(RewardGoalHistoryEntry(
-          date: DateTime.now(), title: 'Goal created', note: updated.name));
-    } else {
-      if (existing.imagePath != updated.imagePath ||
-          existing.galleryImages.length != updated.galleryImages.length) {
-        history.add(RewardGoalHistoryEntry(
-            date: DateTime.now(), title: 'Goal image updated'));
-      }
-      if (existing.effectiveStatus != updated.effectiveStatus) {
-        history.add(RewardGoalHistoryEntry(
-            date: DateTime.now(),
-            title: 'Status changed',
-            note: updated.effectiveStatus));
-      }
-      if (!existing.isAchieved && updated.isAchieved) {
-        history.add(RewardGoalHistoryEntry(
-            date: DateTime.now(),
-            title: '🎉 Goal achieved',
-            note: updated.name));
-      }
-    }
-    updated = updated.copyWith(history: history);
-    await _box.put(_rewardGoalKey(updated.id), updated.toStorageList());
-  });
+  Future<void> saveRewardGoal(RewardGoal goal) =>
+      _serializeTaskWrites(() async {
+        await _recoverRewardFunding();
+        final existingRaw = _box.get(_rewardGoalKey(goal.id));
+        final existing = existingRaw == null
+            ? null
+            : RewardGoal.fromStorageList(existingRaw.cast<dynamic>());
+        var updated = _normalizeRewardGoal(goal);
+        final history = [...updated.history];
+        if (existing == null) {
+          history.add(RewardGoalHistoryEntry(
+              date: DateTime.now(), title: 'Goal created', note: updated.name));
+        } else {
+          if (existing.imagePath != updated.imagePath ||
+              existing.galleryImages.length != updated.galleryImages.length) {
+            history.add(RewardGoalHistoryEntry(
+                date: DateTime.now(), title: 'Goal image updated'));
+          }
+          if (existing.effectiveStatus != updated.effectiveStatus) {
+            history.add(RewardGoalHistoryEntry(
+                date: DateTime.now(),
+                title: 'Status changed',
+                note: updated.effectiveStatus));
+          }
+          if (!existing.isAchieved && updated.isAchieved) {
+            history.add(RewardGoalHistoryEntry(
+                date: DateTime.now(),
+                title: '🎉 Goal achieved',
+                note: updated.name));
+          }
+        }
+        updated = updated.copyWith(history: history);
+        await _box.put(_rewardGoalKey(updated.id), updated.toStorageList());
+      });
 
   Future<void> deleteRewardGoal(String id) => _serializeTaskWrites(() async {
-    await _recoverRewardFunding();
-    await _box.delete(_rewardGoalKey(id));
-  });
+        await _recoverRewardFunding();
+        await _box.delete(_rewardGoalKey(id));
+      });
 
   RewardGoal _normalizeRewardGoal(RewardGoal goal) {
     if (goal.targetAmountRupees > 0 &&
@@ -2541,99 +2760,103 @@ class HiveService {
     String goalName = '',
     String note = '',
     DateTime? date,
-  }) => _serializeTaskWrites(() async {
-    await _recoverRewardFunding();
-    final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
-    if (cleanAmount <= 0) {
-      throw ArgumentError('Enter an amount greater than zero.');
-    }
-    final summary = getRewardMoneySummary();
-    if (cleanAmount > summary.availableRupees) {
-      throw ArgumentError('Not enough reward balance available.');
-    }
-    final entry = RewardLedgerEntry(
-      id: newEntityId(),
-      date: date ?? DateTime.now(),
-      type: RewardLedgerEntry.typeWithdrawal,
-      amountRupees: cleanAmount,
-      reason: reason.trim().isEmpty ? 'Reward used' : reason.trim(),
-      goalId: goalId,
-      goalName: goalName,
-      note: note.trim(),
-      balanceAfter: summary.availableRupees - cleanAmount,
-    );
-    await _box.put(_rewardLedgerKey(entry.id), entry.toStorageList());
-  });
+  }) =>
+      _serializeTaskWrites(() async {
+        await _recoverRewardFunding();
+        final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
+        if (cleanAmount <= 0) {
+          throw ArgumentError('Enter an amount greater than zero.');
+        }
+        final summary = getRewardMoneySummary();
+        if (cleanAmount > summary.availableRupees) {
+          throw ArgumentError('Not enough reward balance available.');
+        }
+        final entry = RewardLedgerEntry(
+          id: newEntityId(),
+          date: date ?? DateTime.now(),
+          type: RewardLedgerEntry.typeWithdrawal,
+          amountRupees: cleanAmount,
+          reason: reason.trim().isEmpty ? 'Reward used' : reason.trim(),
+          goalId: goalId,
+          goalName: goalName,
+          note: note.trim(),
+          balanceAfter: summary.availableRupees - cleanAmount,
+        );
+        await _box.put(_rewardLedgerKey(entry.id), entry.toStorageList());
+      });
 
   Future<void> fundRewardGoal({
     required RewardGoal goal,
     required int amountRupees,
     String note = '',
-  }) => _serializeTaskWrites(() async {
-    await _recoverRewardFunding();
-    final raw = _box.get(_rewardGoalKey(goal.id));
-    if (raw == null) throw StateError('The reward goal no longer exists.');
-    final current = RewardGoal.fromStorageList(raw);
-    final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
-    if (cleanAmount <= 0) {
-      throw ArgumentError('Enter an amount greater than zero.');
-    }
-    final summary = getRewardMoneySummary();
-    if (cleanAmount > summary.availableRupees) {
-      throw ArgumentError('Not enough reward balance available.');
-    }
-    final amountToApply =
-        cleanAmount.clamp(0, current.remainingAmountRupees).toInt();
-    if (amountToApply <= 0) return;
-    final newSavedAmount = current.savedAmountRupees + amountToApply;
-    final history = [
-      ...current.history,
-      RewardGoalHistoryEntry(
-        date: DateTime.now(),
-        title: '+ ₹$amountToApply added from reward balance',
-        amountRupees: amountToApply,
-        note: note.trim(),
-      ),
-      if (current.targetAmountRupees > 0 &&
-          newSavedAmount >= current.targetAmountRupees &&
-          !current.isAchieved)
-        RewardGoalHistoryEntry(
-            date: DateTime.now(), title: '🎉 Goal achieved', note: current.name),
-    ];
-    final updatedGoal = _normalizeRewardGoal(
-      current.copyWith(
-        savedAmountRupees: newSavedAmount,
-        status: current.targetAmountRupees > 0 &&
-                newSavedAmount >= current.targetAmountRupees
-            ? RewardGoal.statusAchieved
-            : current.status,
-        completedAt: current.targetAmountRupees > 0 &&
-                newSavedAmount >= current.targetAmountRupees
-            ? (current.completedAt ?? DateTime.now())
-            : current.completedAt,
-        history: history,
-      ),
-    );
-    final entry = RewardLedgerEntry(
-      id: newEntityId(),
-      date: DateTime.now(),
-      type: RewardLedgerEntry.typeGoalFunding,
-      amountRupees: amountToApply,
-      reason: 'Added to reward goal',
-      goalId: current.id,
-      goalName: current.name,
-      note: note.trim(),
-      balanceAfter: summary.availableRupees - amountToApply,
-    );
-    await _box.put(_pendingRewardFundingKey, [
-      _rewardGoalKey(updatedGoal.id),
-      updatedGoal.toStorageList(),
-      _rewardLedgerKey(entry.id),
-      entry.toStorageList(),
-    ]);
-    await _box.flush();
-    await _recoverRewardFunding();
-  });
+  }) =>
+      _serializeTaskWrites(() async {
+        await _recoverRewardFunding();
+        final raw = _box.get(_rewardGoalKey(goal.id));
+        if (raw == null) throw StateError('The reward goal no longer exists.');
+        final current = RewardGoal.fromStorageList(raw);
+        final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
+        if (cleanAmount <= 0) {
+          throw ArgumentError('Enter an amount greater than zero.');
+        }
+        final summary = getRewardMoneySummary();
+        if (cleanAmount > summary.availableRupees) {
+          throw ArgumentError('Not enough reward balance available.');
+        }
+        final amountToApply =
+            cleanAmount.clamp(0, current.remainingAmountRupees).toInt();
+        if (amountToApply <= 0) return;
+        final newSavedAmount = current.savedAmountRupees + amountToApply;
+        final history = [
+          ...current.history,
+          RewardGoalHistoryEntry(
+            date: DateTime.now(),
+            title: '+ ₹$amountToApply added from reward balance',
+            amountRupees: amountToApply,
+            note: note.trim(),
+          ),
+          if (current.targetAmountRupees > 0 &&
+              newSavedAmount >= current.targetAmountRupees &&
+              !current.isAchieved)
+            RewardGoalHistoryEntry(
+                date: DateTime.now(),
+                title: '🎉 Goal achieved',
+                note: current.name),
+        ];
+        final updatedGoal = _normalizeRewardGoal(
+          current.copyWith(
+            savedAmountRupees: newSavedAmount,
+            status: current.targetAmountRupees > 0 &&
+                    newSavedAmount >= current.targetAmountRupees
+                ? RewardGoal.statusAchieved
+                : current.status,
+            completedAt: current.targetAmountRupees > 0 &&
+                    newSavedAmount >= current.targetAmountRupees
+                ? (current.completedAt ?? DateTime.now())
+                : current.completedAt,
+            history: history,
+          ),
+        );
+        final entry = RewardLedgerEntry(
+          id: newEntityId(),
+          date: DateTime.now(),
+          type: RewardLedgerEntry.typeGoalFunding,
+          amountRupees: amountToApply,
+          reason: 'Added to reward goal',
+          goalId: current.id,
+          goalName: current.name,
+          note: note.trim(),
+          balanceAfter: summary.availableRupees - amountToApply,
+        );
+        await _box.put(_pendingRewardFundingKey, [
+          _rewardGoalKey(updatedGoal.id),
+          updatedGoal.toStorageList(),
+          _rewardLedgerKey(entry.id),
+          entry.toStorageList(),
+        ]);
+        await _box.flush();
+        await _recoverRewardFunding();
+      });
 
   Future<void> _recoverRewardFunding() async {
     final pending = _box.get(_pendingRewardFundingKey);
@@ -2668,7 +2891,8 @@ class HiveService {
     await _box.putAll({
       for (final entry in snapshots.entries)
         _productivityKey(entry.key): entry.value.toStorageList(),
-      for (final date in dates) dirtyProductivityKey(_formatKey(date)): const [],
+      for (final date in dates)
+        dirtyProductivityKey(_formatKey(date)): const [],
     });
     final entries = <DateTime, List<JourneyEntry>>{};
     for (final entry in getAllJourneyEntries()) {
@@ -3114,8 +3338,8 @@ class HiveService {
         if (step == 0) continue;
         final key = task.recurringSeriesKey;
         steps[key] = step;
-        (completed[key] ??= {}).add(
-            _currentOccurrenceDate(task.repeatFrequency, task.dueDate));
+        (completed[key] ??= {})
+            .add(_currentOccurrenceDate(task.repeatFrequency, task.dueDate));
       }
     }
     final result = <String, Map<DateTime, int>>{};
@@ -3173,8 +3397,8 @@ class HiveService {
         lines.add('😞 ${task.task} missed today');
       }
 
-      for (final phase in
-          taskLeafSteps(taskSteps(task)).where((phase) => phase.isCompleted)) {
+      for (final phase in taskLeafSteps(taskSteps(task))
+          .where((phase) => phase.isCompleted)) {
         lines.add(
             '🧩 ${task.task} phase completed: ${phase.name} • +${phase.minutes} min');
       }

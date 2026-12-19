@@ -1144,7 +1144,20 @@ class SettingsView extends StatelessWidget {
                                     ? 'Retry cloud sync'
                                     : 'Cloud sync'),
                                 subtitle: Text(status),
-                                trailing: const Icon(Icons.cloud_outlined),
+                                trailing: state == CloudSyncState.connected ||
+                                        review ||
+                                        retry
+                                    ? PopupMenuButton<void>(
+                                        tooltip: 'Cloud sync options',
+                                        itemBuilder: (context) => [
+                                          PopupMenuItem<void>(
+                                            onTap: service.disconnectCloudSync,
+                                            child: const Text(
+                                                'Disconnect and forget token'),
+                                          ),
+                                        ],
+                                      )
+                                    : const Icon(Icons.cloud_outlined),
                                 onTap: review
                                     ? service.pullCloudTasks
                                     : canConnect

@@ -10,6 +10,8 @@ Momentum uses the existing Hive `tasksBox`. Schema 5 adds a recurring-series ID 
 
 Native backups sit next to the box, for example `tasksbox.hive.before-schema-1.backup`. A validated backup is retained on a migration retry. The browser stores the snapshot as a separate Hive/IndexedDB box named `tasksbox_before_schema_1` for schema 1. The backup contains personal data and belongs in the app's private storage or an approved private backup location.
 
+Profile, reward, and instruction images live in the app-private `attachments/` directory beside the Hive box. On native startup, readable legacy images are copied into that directory. The migration verifies a `tasksbox.hive.before-attachments-v1.backup` before changing image references and retains the original files. A path whose image has already been evicted is left intact for recovery. Keep `attachments/` with the matching Hive database when retaining or restoring an app-private snapshot.
+
 ## Rollback and recovery
 
 - Use a schema 5-compatible rollback build to preserve changes made after the upgrade, including nested steps, estimates, focus and draft data, and distinct same-name routine series. Android still requires a compatible version code and signing identity. To use a schema 4 build, restore the schema 4 snapshot into isolated storage. Keep the upgraded database as a separate copy for changes made after the snapshot.
@@ -24,6 +26,8 @@ The migration keeps valid remote mappings. When multiple local tasks have claime
 Deploy the updated API before enabling sync in updated clients. Settings distinguishes a completed sync from a connection with unresolved records or writes. Valid records still download when other rows need correction. Logs identify rejected rows by position and validation reason without printing task content.
 
 New queued edits send changed fields with a server revision check. Non-overlapping edits can sync together. When two edits change the same field, the client keeps its local edit pending and reports an unresolved write. Pending edits from older builds that lack a comparison record require review when they differ from the server.
+
+Linked databases record local changes even when the build has cloud sync disabled. On Android, an encrypted saved token is scoped to the linked server and owner and is verified during reconnection. Upgrading from a build that kept the token in memory requires one sign-in before session restore becomes available. The secure credential file is outside the Hive backup. A restore into a different install may require signing in again.
 
 The client records ownership of synchronized tasks as it observes them. Only a complete, valid snapshot from the linked account can remove those tasks. An absence from a legacy list, failed fetch, partial response or snapshot with unresolved rows leaves local tasks intact. Tasks missing from the server before the client records their ownership stay local. A queued edit to a verified remote deletion also stays local for review and cannot recreate the deleted server record.
 

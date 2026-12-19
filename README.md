@@ -194,8 +194,10 @@ token privately and configure `MOMENTUM_SYNC_TOKEN_DIGESTS` on the server as a
 JSON object mapping owner IDs to lowercase SHA-256 digests of those tokens.
 REST accepts `Authorization: Bearer <token>`. The first WebSocket message is
 `{"event":"authenticate","token":"<token>"}`. Use HTTPS and WSS outside debug
-builds. Enter the token in **Settings → Connect cloud sync** for each app
-session. The local database remembers the linked server and owner.
+builds. Enter the token in **Settings → Connect cloud sync**. Android can
+restore the linked session from encrypted app-private storage after it checks
+the token with the server. A rejected token or explicit disconnect requires
+sign-in again. Other platforms use session-only tokens.
 
 For a legacy single-owner collection, set `MOMENTUM_LEGACY_TASK_OWNER` to its
 verified owner ID before starting the updated service. Startup backfills tasks
@@ -296,19 +298,11 @@ Sparse legacy records preserve fields omitted from the response. An explicit emp
 
 ### Build an Android update
 
-Prepare the verified speech assets with `python tool/prepare_voice_model.py`.
-Use the APK already distributed to users as the package, version, and signing reference.
-Run `./pro.ps1 -InstalledApk 'previous.apk' -KeystorePath 'existing-keystore' -KeyAlias 'alias' -BuildNumber 3`,
-replacing `3` with a build number higher than the reference APK's version code.
-Use `-KeystoreType JKS` for JKS. The script validates the configured signing key, runs analysis and tests,
-builds the safe release APK, and verifies its package, version and signing certificate before writing the
-APK and SHA-256 checksum to the release directory.
-
-For a direct build, configure `MOMENTUM_KEYSTORE_PATH`, `MOMENTUM_KEYSTORE_PASSWORD`,
-`MOMENTUM_KEY_ALIAS`, and `MOMENTUM_KEY_PASSWORD` in the local environment. Set
-`MOMENTUM_KEYSTORE_TYPE=JKS` for JKS. Run `flutter build apk --release --flavor safe --build-number YOUR_NEXT_BUILD_NUMBER`
-with the selected numeric build number. Compare `aapt dump badging` and `apksigner verify --print-certs`
-for the new APK and the distributed APK before handing over the artifact.
+Use the protected GitHub Actions workflow in the [Android release runbook](docs/ANDROID_RELEASE.md).
+Once the production environment is configured, an authorized operator can
+dispatch from any computer with `./pro.ps1 -Commit <full-sha> -Bump patch` or use
+the GitHub Actions web interface. Download the verified APK and checksum from
+GitHub Releases after the deployment has been approved and completed.
 
 See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
 database snapshots, schema compatibility, and legacy cloud identity conflicts.
@@ -323,8 +317,10 @@ flutter pub get
 flutter build apk --debug --flavor safe
 ```
 
-The safe debug package is `com.example.momentum.dev`. Release and profile builds use `com.example.momentum`.
-Verify the APK's package before device QA and use a disposable emulator for profile benchmarks.
+The safe debug and profile packages are `com.example.momentum.dev` and
+`com.example.momentum.profile`. The production release uses `com.example.momentum`.
+Recovery and release-shaped QA use `com.example.momentum.recovery` and
+`com.example.momentum.upgrade`. Verify the package before device QA.
 Magic Todo uses the built-in offline breakdown without the optional language runtime. Rewrite, Tone,
 Explain, and Decide require a build with the native bridge and a supported GGUF model imported on the device.
 For Android, build [the bridge](native/magic_todo/CMakeLists.txt) with the Android NDK for each distributed ABI

@@ -11,7 +11,10 @@ def main():
     for file in files:
         source = file.read_text(encoding="utf-8")
         for action in re.findall(r"^\s*(?:- )?uses:\s+([^\s#]+)", source, re.M):
-            if action.startswith("./"):
+            if re.fullmatch(r"\./\.github/workflows/[\w.-]+\.ya?ml", action):
+                if not Path(action).is_file():
+                    missing.add(f"{file}: missing local workflow {action}")
+            elif action.startswith("./"):
                 if not any((Path(action) / name).is_file() for name in ("action.yml", "action.yaml")):
                     missing.add(f"{file}: missing local action {action}")
             elif not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action):

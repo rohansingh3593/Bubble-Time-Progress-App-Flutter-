@@ -1,5 +1,7 @@
 import groovy.json.JsonSlurper
+import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
@@ -8,17 +10,27 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val momentumStorePath =
-    providers.environmentVariable("MOMENTUM_KEYSTORE_PATH").orNull
+data class ApkSigningInputs(
+    val storePath: String?,
+    val storeType: String,
+    val storePassword: String?,
+    val keyAlias: String?,
+    val keyPassword: String?,
+)
 
-val momentumStorePassword =
-    providers.environmentVariable("MOMENTUM_KEYSTORE_PASSWORD").orNull
+fun signingInputs(prefix: String) = ApkSigningInputs(
+    providers.environmentVariable("${prefix}KEYSTORE_PATH").orNull,
+    providers.environmentVariable("${prefix}KEYSTORE_TYPE").orElse("PKCS12").get(),
+    providers.environmentVariable("${prefix}KEYSTORE_PASSWORD").orNull,
+    providers.environmentVariable("${prefix}KEY_ALIAS").orNull,
+    providers.environmentVariable("${prefix}KEY_PASSWORD").orNull,
+)
 
-val momentumKeyAlias =
-    providers.environmentVariable("MOMENTUM_KEY_ALIAS").orNull
-
-val momentumKeyPassword =
-    providers.environmentVariable("MOMENTUM_KEY_PASSWORD").orNull
+val releaseSigning = mapOf(
+    "safe" to signingInputs("MOMENTUM_"),
+    "recovery" to signingInputs("MOMENTUM_RECOVERY_"),
+    "upgrade" to signingInputs("MOMENTUM_UPGRADE_"),
+)
 
 val magicAndroidLibraries = providers.environmentVariable("MOMENTUM_MAGIC_ANDROID_LIBS").orNull
 
@@ -54,40 +66,42 @@ android {
     }
 
 
+    val existingDebugKeystore = providers.environmentVariable("MOMENTUM_ANDROID_DEBUG_KEYSTORE").orNull
+    if (!existingDebugKeystore.isNullOrBlank()) {
+        signingConfigs.getByName("debug").storeFile = file(existingDebugKeystore)
+    }
+
+    signingConfigs {
+        releaseSigning.forEach { (flavor, inputs) ->
+            create("${flavor}ReleaseKey") {
+                storeType = inputs.storeType
+                storeFile = inputs.storePath?.let { file(it) }
+                storePassword = inputs.storePassword
+                keyAlias = inputs.keyAlias
+                keyPassword = inputs.keyPassword
+            }
+        }
+    }
+
     flavorDimensions += "environment"
     productFlavors {
         create("safe") {
             dimension = "environment"
+            signingConfig = signingConfigs.getByName("safeReleaseKey")
         }
         create("recovery") {
             dimension = "environment"
+            signingConfig = signingConfigs.getByName("recoveryReleaseKey")
             applicationIdSuffix = ".recovery"
             manifestPlaceholders["appLabel"] = "Momentum Recovery"
         }
-    }
-
-    val existingDebugKeystore = providers.environmentVariable("MOMENTUM_ANDROID_DEBUG_KEYSTORE").orNull
-    if (!existingDebugKeystore.isNullOrBlank()) {
-        val keystoreFile = file(existingDebugKeystore)
-        require(keystoreFile.isFile) { "Android debug keystore file not found: $keystoreFile" }
-        signingConfigs.getByName("debug").storeFile = keystoreFile
-    }
-
-    signingConfigs {
-        create("production") {
-            storeType = providers.environmentVariable("MOMENTUM_KEYSTORE_TYPE")
-                .orElse("PKCS12").get()
-
-            storeFile = momentumStorePath?.let { file(it) }
-
-            storePassword = momentumStorePassword
-
-            keyAlias = momentumKeyAlias
-
-            keyPassword = momentumKeyPassword
+        create("upgrade") {
+            dimension = "environment"
+            signingConfig = signingConfigs.getByName("upgradeReleaseKey")
+            applicationIdSuffix = ".upgrade"
+            manifestPlaceholders["appLabel"] = "Momentum Upgrade QA"
         }
     }
-
 
     buildTypes {
         debug {
@@ -95,8 +109,9 @@ android {
             versionNameSuffix = "-dev"
         }
 
-        release {
-            signingConfig = signingConfigs.getByName("production")
+        getByName("profile") {
+            applicationIdSuffix = ".profile"
+            versionNameSuffix = "-profile"
         }
     }
 
@@ -140,8 +155,9 @@ tasks.configureEach {
     if (name.startsWith("compileFlutterBuild")) {
         dependsOn(verifyOfflineVoiceAssets)
     }
-    if (name.matches(Regex("pre(Safe|Recovery)(Debug|Profile|Release)Build"))) {
+    if (name.matches(Regex("pre(Safe|Recovery|Upgrade)(Debug|Profile|Release)Build"))) {
         val recoveryVariant = name.startsWith("preRecovery")
+        val upgradeVariant = name.startsWith("preUpgrade")
         doFirst {
             val target = dartTarget.get().replace('\\', '/')
             val recoveryTarget = target == "lib/recovery_main.dart" ||
@@ -149,31 +165,49 @@ tasks.configureEach {
             require(recoveryVariant == recoveryTarget) {
                 "Use --flavor recovery --target lib/recovery_main.dart for Momentum Recovery."
             }
+            val fixtureTarget = target == "tool/ci/android_upgrade_fixture.dart" ||
+                target.endsWith("/tool/ci/android_upgrade_fixture.dart")
+            require(upgradeVariant || !fixtureTarget) {
+                "The synthetic storage fixture may run only in the isolated upgrade flavor."
+            }
         }
     }
-    if (
-        name.startsWith("pre") &&
-        name.endsWith("ReleaseBuild")
-    ) {
+    val releaseVariant = Regex("pre(Safe|Recovery|Upgrade)ReleaseBuild").matchEntire(name)
+    if (releaseVariant != null) {
+        val flavor = releaseVariant.groupValues[1].lowercase()
+        val inputs = releaseSigning.getValue(flavor)
         doFirst {
-            require(!momentumStorePath.isNullOrBlank()) {
-                "Production keystore path is missing."
+            val storePath = inputs.storePath
+            val storePassword = inputs.storePassword
+            val keyAlias = inputs.keyAlias
+            val keyPassword = inputs.keyPassword
+            require(!storePath.isNullOrBlank() && file(storePath).isFile &&
+                !storePassword.isNullOrBlank() && !keyAlias.isNullOrBlank() &&
+                !keyPassword.isNullOrBlank()) {
+                "The $flavor release requires an explicit keystore, alias and passwords."
             }
-
-            require(file(momentumStorePath!!).isFile) {
-                "Production keystore file does not exist."
-            }
-
-            require(!momentumStorePassword.isNullOrBlank()) {
-                "Production keystore password is missing."
-            }
-
-            require(!momentumKeyAlias.isNullOrBlank()) {
-                "Production key alias is missing."
-            }
-
-            require(!momentumKeyPassword.isNullOrBlank()) {
-                "Production key password is missing."
+            if (flavor == "safe") {
+                val approvedSigner = providers.environmentVariable("MOMENTUM_RELEASE_CERT_SHA256").orNull
+                val reservedName = providers.environmentVariable("MOMENTUM_RELEASE_VERSION_NAME").orNull
+                val reservedCode = providers.environmentVariable("MOMENTUM_RELEASE_VERSION_CODE").orNull?.toIntOrNull()
+                require(approvedSigner != null && approvedSigner.matches(Regex("[a-fA-F0-9]{64}"))) {
+                    "Production release requires the approved certificate fingerprint."
+                }
+                require(reservedName != null && reservedName.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) &&
+                    reservedCode != null && reservedCode in 1..2100000000 &&
+                    flutter.versionName == reservedName && flutter.versionCode == reservedCode) {
+                    "Production APK version must match the GitHub release reservation."
+                }
+                val actualSigner = runCatching {
+                    val store = KeyStore.getInstance(inputs.storeType)
+                    file(storePath).inputStream().use { store.load(it, storePassword.toCharArray()) }
+                    check(store.getKey(keyAlias, keyPassword.toCharArray()) is PrivateKey)
+                    MessageDigest.getInstance("SHA-256").digest(store.getCertificate(keyAlias).encoded)
+                        .joinToString("") { "%02x".format(it) }
+                }.getOrNull()
+                require(actualSigner != null && actualSigner.equals(approvedSigner, ignoreCase = true)) {
+                    "Production signing credentials do not match the approved certificate."
+                }
             }
         }
     }
