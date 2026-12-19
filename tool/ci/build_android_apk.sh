@@ -1,12 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+keep_central_fallback=false
+if [[ ${1:-} == --keep-central-fallback ]]; then
+  keep_central_fallback=true
+  shift
+fi
+
 log=$(mktemp)
 init_script=
 trap 'rm -f -- "$log" ${init_script:+"$init_script"}' EXIT
 
+maven_central_reported_missing_pom() {
+  awk '
+    /Could not find [^[:space:]]+:[^[:space:]]+:[^[:space:]]+[[:space:]]*$/ { state = 1; next }
+    state == 1 && /Searched in the following locations:/ { state = 2; next }
+    state == 2 && /^[[:space:]]*-[[:space:]]/ {
+      if ($0 ~ /^[[:space:]]*-[[:space:]]+https:\/\/repo\.maven\.apache\.org\/maven2\/[^[:space:]]+\.pom[[:space:]]*$/) {
+        found = 1
+        exit
+      }
+      next
+    }
+    { state = 0 }
+    END { exit !found }
+  ' "$log"
+}
+
 for attempt in 1 2 3 4; do
   if flutter build apk "$@" 2>&1 | tee "$log"; then
+    # The disposable acceptance runner may build more APKs in its test step.
+    if [[ "$keep_central_fallback" == true ]]; then
+      init_script=
+    fi
     exit 0
   else
     status=("${PIPESTATUS[@]}")
@@ -14,7 +40,15 @@ for attempt in 1 2 3 4; do
   if (( status[1] != 0 )); then
     exit "${status[1]}"
   fi
-  if (( attempt == 4 )) || ! grep -Fq 'Received status code 429' "$log"; then
+  if (( attempt == 4 )); then
+    exit "${status[0]}"
+  fi
+
+  if grep -Fq 'Received status code 429' "$log"; then
+    retry_reason='Gradle dependency download was rate limited (HTTP 429).'
+  elif [[ -z "$init_script" ]] && maven_central_reported_missing_pom; then
+    retry_reason='Gradle could not find a dependency POM at Maven Central.'
+  else
     exit "${status[0]}"
   fi
 
@@ -27,6 +61,6 @@ for attempt in 1 2 3 4; do
   fi
 
   delay=$((30 << (attempt - 1)))
-  echo "Gradle dependency download was rate limited (HTTP 429). Retrying in ${delay}s."
+  echo "$retry_reason Retrying in ${delay}s."
   sleep "$delay"
 done
