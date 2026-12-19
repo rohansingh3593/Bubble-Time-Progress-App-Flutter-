@@ -39,7 +39,7 @@ adb -s "$device" shell pidof "$package"
 adb -s "$device" shell dumpsys meminfo "$package" | awk '/TOTAL PSS/' | tee "$out/startup-memory.txt"
 
 result=0
-dds_start_failed_before_tests() {
+vm_service_attach_timed_out_before_tests() {
   jq -es '
     map(select(.type == "testStart") | .test) as $started
     | map(select(.type == "error")) as $errors
@@ -50,7 +50,7 @@ dds_start_failed_before_tests() {
       and $errors[0].isFailure == false
       and $errors[0].error == (
         "Failed to load \"" + ($started[0].name | ltrimstr("loading "))
-        + "\": Failed to start Dart Development Service"
+        + "\": TimeoutException: Connecting to the VM Service timed out."
       )
   ' "$1" > /dev/null
 }
@@ -65,7 +65,8 @@ run_test() {
     fi
     printf 'Running Android suite %s\n' "$attempt_report"
     passed=false
-    if flutter test --no-pub -d "$device" --flavor safe --machine "$@" \
+    # Connect directly to the test app's VM service, as the drive test does.
+    if flutter test --no-pub --no-dds -d "$device" --flavor safe --machine "$@" \
       | redact_vm_service | tee "$out/$attempt_report.log"; then
       passed=true
     fi
@@ -76,8 +77,8 @@ run_test() {
 
     adb -s "$device" logcat -d -t 3000 | redact_vm_service > "$out/$attempt_report-logcat.txt" || true
     adb -s "$device" exec-out screencap -p > "$out/$attempt_report-failure.png" || true
-    if (( attempt == 1 )) && dds_start_failed_before_tests "$out/$attempt_report.jsonl"; then
-      printf '::warning::Dart Development Service did not start for %s. Retrying on a fresh install.\n' "$report"
+    if (( attempt == 1 )) && vm_service_attach_timed_out_before_tests "$out/$attempt_report.jsonl"; then
+      printf '::warning::Flutter timed out connecting to the Dart VM service for %s. Retrying on a fresh install.\n' "$report"
       clear_safe_install
     else
       printf '::error::Android suite %s failed. See %s/%s.log.\n' "$report" "$out" "$attempt_report"
