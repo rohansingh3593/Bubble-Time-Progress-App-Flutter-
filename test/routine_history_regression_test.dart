@@ -33,7 +33,8 @@ void main() {
     final records = <Task>[];
     for (var offset = 0; offset < 4; offset++) {
       final dueDate = DateTime(2024, 12, 29 + offset * step);
-      final occurrence = storage.getMasterTaskOccurrencesForDate(dueDate).single;
+      final occurrence =
+          storage.getMasterTaskOccurrencesForDate(dueDate).single;
       await storage.setTaskOccurrenceCompleted(occurrence, dueDate, true);
       records.add(storage.findStoredTask(occurrence.id)!);
     }
@@ -47,8 +48,10 @@ void main() {
     final summary = storage.getAllJourneyEntries().singleWhere((entry) =>
         entry.isAutoDailySummary &&
         DateTime(entry.date.year, entry.date.month, entry.date.day) ==
-            DateTime(record.dueDate.year, record.dueDate.month, record.dueDate.day));
-    expect(summary.description.contains('3-day streak milestone'), points == 10);
+            DateTime(
+                record.dueDate.year, record.dueDate.month, record.dueDate.day));
+    expect(
+        summary.description.contains('3-day streak milestone'), points == 10);
   }
 
   for (final (frequency, step) in [('Daily', 1), ('Weekly', 7)]) {
