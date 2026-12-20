@@ -29,6 +29,8 @@ import '../services/sync_endpoint.dart';
 import '../services/sync_service.dart';
 import '../utils/task_time_utils.dart';
 
+part 'cloud_conflict_resolution.dart';
+
 enum CloudSyncState {
   disconnected,
   connecting,
@@ -207,6 +209,7 @@ class HiveService {
   Future<void> _credentialQueue = Future<void>.value();
   Future<void> _cloudSessionRestoration = Future<void>.value();
   Future<void> _taskWriteQueue = Future<void>.value();
+  bool _hasAcceptedCloudResolution = false;
 
   @visibleForTesting
   Future<void> get cloudSessionRestoration => _cloudSessionRestoration;
@@ -250,6 +253,8 @@ class HiveService {
         );
       }
       await _recoverPendingTaskMove();
+      _hasAcceptedCloudResolution = _pendingCloudKeys
+          .any((key) => _box.get(key)!.length > _resolutionIndex);
       await _recoverRewardFunding();
       await _migrateAttachments();
       await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
@@ -706,17 +711,22 @@ class HiveService {
   }
 
   Future<void> _synchronizeCloud(ApiClient client, String owner) async {
-    Future<_CloudSnapshotResult> refresh() async {
-      final snapshot =
-          await _retryCloudRead(client, () => client.fetchTaskSnapshot(owner));
-      return _applyCloudSnapshot(client, owner, snapshot.records,
-          authoritative: snapshot.authoritative);
-    }
-
-    var snapshot = await refresh();
+    var snapshot = await _refreshCloudSnapshot(client, owner);
+    await _recordCloudConflicts(client, snapshot);
     final writes = await _sendPendingCloudWrites(client, snapshot);
-    if (writes.sent) snapshot = await refresh();
+    if (writes.sent) {
+      snapshot = await _refreshCloudSnapshot(client, owner);
+      await _recordCloudConflicts(client, snapshot);
+    }
     cloudSyncIssueCount = snapshot.unresolved + writes.unresolved;
+  }
+
+  Future<_CloudSnapshotResult> _refreshCloudSnapshot(
+      ApiClient client, String owner) async {
+    final snapshot =
+        await _retryCloudRead(client, () => client.fetchTaskSnapshot(owner));
+    return _applyCloudSnapshot(client, owner, snapshot.records,
+        authoritative: snapshot.authoritative);
   }
 
   void _reportCloudOutcome() {
@@ -994,7 +1004,10 @@ class HiveService {
       final delete = pending[0] == true;
       final knownId = _knownCloudTasks[id]?.localId;
       final known = knownId == task.id;
-      if (_legacyCloudConflicts.contains(id) ||
+      final alreadyDeleted =
+          delete && snapshot.canReconcile && !snapshot.present.contains(id);
+      if ((_recordedCloudConflict(id, pending) != null && !alreadyDeleted) ||
+          _legacyCloudConflicts.contains(id) ||
           snapshot.blocked.contains(id) ||
           (knownId != null && !known) ||
           (!delete &&
@@ -1050,8 +1063,8 @@ class HiveService {
       } on ApiException catch (error) {
         if (error.statusCode == 409 || error.statusCode == 404) {
           unresolved++;
-          // Refresh a raced delete so the user can review the latest task.
-          if (delete && error.statusCode == 409) sent = true;
+          // Refresh raced mutations so the user can review the latest task.
+          sent = true;
           continue;
         }
         rethrow;
@@ -1071,7 +1084,7 @@ class HiveService {
         final latest = _box.get(key);
         final revision = insertedRevision;
         if (identical(latest, pending)) {
-          await _box.delete(key);
+          await _box.deleteAll([key, '$_conflictPrefix$id']);
         } else if (!delete && latest != null && latest[0] != true) {
           await _box.put(key, [false, latest[1], task]);
         } else if (revision != null &&
@@ -2574,7 +2587,10 @@ class HiveService {
   }
 
   Future<T> _serializeTaskWrites<T>(Future<T> Function() action) {
-    final operation = _taskWriteQueue.then((_) => action());
+    final operation = _taskWriteQueue.then((_) async {
+      if (_hasAcceptedCloudResolution) await _recoverAcceptedCloudResolutions();
+      return action();
+    });
     _taskWriteQueue = operation.then<void>((_) {}, onError: (Object _) {});
     return operation;
   }

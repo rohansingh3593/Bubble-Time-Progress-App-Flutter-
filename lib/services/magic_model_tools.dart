@@ -11,6 +11,7 @@ class MagicToolSettings {
     this.includeReply = false,
     this.simplicity = 'Beginner',
     this.background = '',
+    this.previousRewrite = '',
   });
 
   final String tone;
@@ -18,6 +19,7 @@ class MagicToolSettings {
   final bool includeReply;
   final String simplicity;
   final String background;
+  final String previousRewrite;
 }
 
 /// The user input is provided as data inside a Qwen chat turn.
@@ -35,6 +37,7 @@ String magicModelPrompt(MagicRequest request, MagicToolSettings settings) {
           'Keep the original speaker, recipient and direction of each action. '
           'A request must remain a request from the same person. Never write a reply to the input. '
           'Preserve names, dates, amounts, negations, deadlines and commitments. '
+          '${settings.previousRewrite.isEmpty ? '' : 'Use wording different from previous_rewrite. '}'
           'Do not invent information. Put the revised message in rewrite.',
     MagicTool.tone =>
       'Give two distinct plausible readings of this exact message, one literal and one alternative. '
@@ -66,6 +69,8 @@ String magicModelPrompt(MagicRequest request, MagicToolSettings settings) {
         'text': request.context,
         'tone': settings.tone,
         'strength': settings.strength,
+        if (settings.previousRewrite.isNotEmpty)
+          'previous_rewrite': settings.previousRewrite,
       },
     MagicTool.tone => {
         'text': request.context,

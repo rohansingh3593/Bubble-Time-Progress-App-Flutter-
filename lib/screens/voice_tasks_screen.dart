@@ -155,17 +155,24 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
   @override
   Widget build(BuildContext context) {
     final ready = !_voiceBusy && !_saving;
+    final recordingSupported =
+        widget.capture != null || OfflineVoiceService.recordingSupported;
     return PopScope(
         canPop: !_saving,
         child: Scaffold(
-          appBar: AppBar(title: const Text('Offline voice tasks')),
+          appBar: AppBar(
+              title: Text(recordingSupported
+                  ? 'Offline voice tasks'
+                  : 'Typed task commands')),
           body: Center(
               child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
             child: ListView(padding: const EdgeInsets.all(16), children: [
-              const Text(
-                  'Record in Hindi, English, or both. Audio stays on this device.'),
-              const SizedBox(height: 16),
+              if (recordingSupported) ...[
+                const Text(
+                    'Record in Hindi, English, or both. Audio stays on this device.'),
+                const SizedBox(height: 16),
+              ],
               VoiceAssistant(
                 capture: widget.capture,
                 enabled: !_saving,

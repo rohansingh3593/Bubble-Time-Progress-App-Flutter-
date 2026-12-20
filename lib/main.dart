@@ -424,10 +424,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   final _canGoBack = List.filled(4, false);
   Timer? _mottoTimer;
   bool _mottoDialogOpen = false;
-  DateTime? _mottoSnoozedUntil;
-  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
   Listenable? _mottoStorageListenable;
   String? _mottoReminderSignature;
+
+  bool get _appIsActive =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
   @override
   void initState() {
     super.initState();
@@ -449,13 +451,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _lifecycleState = state;
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(_flushLocalStorage());
     }
-    if (state == AppLifecycleState.resumed) _scheduleMottoReminder();
+    _scheduleMottoReminder();
   }
 
   Future<void> _flushLocalStorage() async {
@@ -479,30 +480,27 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         .where((motto) => motto.enabled)
         .map((motto) => motto.id)
         .join(',');
-    return '${settings.popupEnabled}|${settings.frequencyMinutes}|${settings.activeOnly}|$activeMottoIds';
+    return '${settings.popupEnabled}|${settings.effectiveFrequencyMinutes}|$activeMottoIds';
   }
 
   void _scheduleMottoReminder() {
     _mottoTimer?.cancel();
-    if (!mounted || _mottoDialogOpen) return;
+    if (!mounted || !_appIsActive || _mottoDialogOpen) return;
     _mottoReminderSignature = _currentMottoReminderSignature();
     final settings = widget.hiveService.getMottoReminderSettings();
     if (!settings.popupEnabled ||
         widget.hiveService.getNextMotivationMotto() == null) {
       return;
     }
-    var interval = Duration(minutes: settings.frequencyMinutes.clamp(15, 120));
-    final snooze = _mottoSnoozedUntil?.difference(DateTime.now());
-    if (snooze != null && snooze > interval) interval = snooze;
+    final interval = Duration(minutes: settings.effectiveFrequencyMinutes);
     _mottoTimer = Timer(interval, () => unawaited(_showMottoReminderIfReady()));
   }
 
   Future<void> _showMottoReminderIfReady() async {
-    if (!mounted || _mottoDialogOpen) return;
+    if (!mounted || !_appIsActive || _mottoDialogOpen) return;
     final settings = widget.hiveService.getMottoReminderSettings();
     if (!settings.popupEnabled) return;
-    if (_lifecycleState != AppLifecycleState.resumed ||
-        _canGoBack[_selectedIndex] ||
+    if (_canGoBack[_selectedIndex] ||
         ModalRoute.of(context)?.isCurrent != true ||
         FocusManager.instance.primaryFocus?.context
                 ?.findAncestorWidgetOfExactType<EditableText>() !=

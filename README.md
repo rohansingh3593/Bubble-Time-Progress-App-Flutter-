@@ -334,6 +334,18 @@ directory before configuring the build. Use the audited llama.cpp revision pinne
 workflow and verify the packaged bridge, model import, and generation on each target ABI before distribution.
 [Repository checks](docs/CI.md) · [llama.cpp security advisories](https://github.com/ggml-org/llama.cpp/security/advisories)
 
+In Magic Todo, choose up to three Rewrite tones, then compare the alternatives
+against the original. Select an alternative to edit, copy, or apply. You can reject
+individual alternatives and regenerate with the selected tones.
+
+Open a task's **Saved checklist** and select **Export checklist** to preview or
+save a Markdown, Todoist CSV, or Notion CSV file. Markdown retains nested
+checkboxes. Todoist CSV represents the original status in descriptions and
+imports tasks as open. Notion CSV records parent IDs, positions, and depth as
+properties so the hierarchy can be reconstructed after import. Download or save
+the file locally, then import it in the destination app if desired.
+[Todoist CSV format](https://www.todoist.com/help/account-and-billing/security/import-or-export-a-project-as-a-csv-file-in-todoist-YC8YvN) · [Notion CSV import](https://www.notion.com/help/import-data-into-notion#csv)
+
 ---
 
 ## 🎯 Core Logic

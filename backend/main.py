@@ -438,6 +438,29 @@ async def update_task(
     user_id: SyncOwner,
     expected_updated_at: str | None = None,
 ):
+    return await apply_task_update(task_id, task, user_id, expected_updated_at)
+
+
+@app.put("/tasks/{task_id}/revision")
+async def update_task_revision(
+    task_id: str,
+    task: TaskUpdatePayload,
+    user_id: SyncOwner,
+    expected_updated_at: Annotated[str, Query(min_length=1)],
+    expected_record_id: Annotated[str, Query(min_length=1)],
+):
+    return await apply_task_update(
+        task_id, task, user_id, expected_updated_at, expected_record_id
+    )
+
+
+async def apply_task_update(
+    task_id: str,
+    task: TaskUpdatePayload,
+    user_id: str,
+    expected_updated_at: str | None,
+    expected_record_id: str | None = None,
+):
     task_data = task.model_dump(exclude_unset=True)
     task_data.pop("user_id", None)
     task_data.pop("_id", None)
@@ -450,6 +473,13 @@ async def update_task(
     if expected_updated_at is not None:
         # An empty expectation represents a legacy row without a timestamp.
         query = {**identity, "updated_at": expected_updated_at or None}
+    if expected_record_id is not None:
+        record_id = (
+            ObjectId(expected_record_id)
+            if ObjectId.is_valid(expected_record_id)
+            else expected_record_id
+        )
+        query = {**query, "_id": record_id}
     schedule_changed = not SCHEDULE_FIELDS.isdisjoint(task_data)
     persisted = None
     for _ in range(3):
@@ -459,7 +489,7 @@ async def update_task(
         previous = current.get("updated_at")
         changes = normalize_schedule(task_data, current) if schedule_changed else task_data
         persisted = await tasks_collection.find_one_and_update(
-            {**query, "updated_at": previous},
+            {**query, "_id": current["_id"], "updated_at": previous},
             {"$set": {**changes, "updated_at": utc_now_iso(previous)}},
             return_document=ReturnDocument.AFTER,
         )

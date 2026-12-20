@@ -30,7 +30,6 @@ class _MotivationMottoDashboardViewState
     'Spiritual',
     'Custom'
   ];
-  static const frequencies = [15, 30, 60, 120];
   MottoReminderSettings? _pendingReminderSettings;
   bool _savingReminderSettings = false;
   bool _quoteActionPending = false;
@@ -41,7 +40,6 @@ class _MotivationMottoDashboardViewState
           palette: widget.hiveService.getDashboardPalette());
 
   String _frequencyLabel(int minutes) {
-    if (minutes <= 0) return '30 sec';
     if (minutes == 60) return '1 hour';
     if (minutes == 120) return '2 hours';
     return '$minutes min';
@@ -111,9 +109,7 @@ class _MotivationMottoDashboardViewState
   Widget _settingsCard() {
     final settings = widget.hiveService.getMottoReminderSettings();
     final pending = _pendingReminderSettings;
-    final selectedFrequency = frequencies.contains(settings.frequencyMinutes)
-        ? settings.frequencyMinutes
-        : 15;
+    final selectedFrequency = settings.effectiveFrequencyMinutes;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -135,7 +131,7 @@ class _MotivationMottoDashboardViewState
             key: ValueKey((selectedFrequency, pending != null)),
             initialValue: selectedFrequency,
             decoration: const InputDecoration(labelText: 'Frequency'),
-            items: frequencies
+            items: MottoReminderSettings.supportedFrequencies
                 .map((m) =>
                     DropdownMenuItem(value: m, child: Text(_frequencyLabel(m))))
                 .toList(),
@@ -150,18 +146,9 @@ class _MotivationMottoDashboardViewState
                   }
                 : null,
           ),
-          SwitchListTile(
-            value: settings.activeOnly,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Show only while app is active'),
-            subtitle: const Text('Background notifications are unavailable.'),
-            onChanged: pending == null
-                ? (value) => _saveReminderSettings(MottoReminderSettings(
-                      popupEnabled: settings.popupEnabled,
-                      frequencyMinutes: settings.frequencyMinutes,
-                      activeOnly: value,
-                    ))
-                : null,
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text('Background notifications are unavailable.'),
           ),
           if (_savingReminderSettings) const Text('Saving reminder settings…'),
           if (pending != null && !_savingReminderSettings) ...[

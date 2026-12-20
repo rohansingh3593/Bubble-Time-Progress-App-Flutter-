@@ -72,6 +72,8 @@ class Task {
   @HiveField(20)
   final TaskEstimate? magicEstimate;
 
+  bool get isCompleted => done || status.toLowerCase() == 'completed';
+
   String get recurringSeriesKey => recurringSeriesId == null
       ? 'legacy:${task.trim().toLowerCase()}|${category.trim().toLowerCase()}|$normalizedRepeatFrequency'
       : 'series:$recurringSeriesId';

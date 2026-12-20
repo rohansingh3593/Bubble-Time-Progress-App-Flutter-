@@ -207,6 +207,40 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await request(headers, "PUT", "/tasks/revision", {"title": "Stale"}, query))[0], 409)
                 previous = current
 
+    async def test_resolution_update_requires_reviewed_owner_record_and_revision(self):
+        alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        bob = [(b"authorization", f"Bearer {BOB_TOKEN}".encode())]
+        path = "/tasks/review/revision"
+        task = {"task_id": "review", "entity_id": "stable-id", "title": "Before review"}
+        changes = {"entity_id": "stable-id", "title": "Resolved"}
+        with (
+            patch.object(main, "tasks_collection", TaskCollection()),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            status, created = await request(alice, "POST", body=task)
+            self.assertEqual(status, 200)
+            record = created["task"]
+            guards = {
+                "expected_record_id": record["_id"],
+                "expected_updated_at": record["updated_at"],
+            }
+            query = urlencode(guards).encode()
+            broadcast.reset_mock()
+            self.assertEqual((await request(bob, "PUT", path, changes, query))[0], 404)
+            self.assertEqual((await request(alice, "PUT", path, changes,
+                                            b"expected_updated_at=only"))[0], 422)
+            wrong_record = urlencode({**guards, "expected_record_id": "replacement"}).encode()
+            self.assertEqual((await request(alice, "PUT", path, changes, wrong_record))[0], 409)
+            self.assertEqual(await request(alice), (200, [record]))
+            broadcast.assert_not_awaited()
+            status, response = await request(alice, "PUT", path, changes, query)
+            self.assertEqual(status, 200)
+            self.assertEqual(response["task"]["_id"], record["_id"])
+            self.assertEqual(response["task"]["title"], "Resolved")
+            self.assertEqual((await request(alice, "PUT", path, changes, query))[0], 409)
+            broadcast.assert_awaited_once()
+
     async def test_disconnect_during_broadcast_keeps_next_peer(self):
         manager = main.WebSocketManager()
         first_send = asyncio.Event()
@@ -731,8 +765,16 @@ class MongoSyncTests(unittest.TestCase):
                     self.assertEqual(client.get("/tasks", headers=bob).json(), [])
                     self.assertEqual(client.put("/tasks/shared", headers=bob, json={"title": "Other"}).status_code, 404)
                     revision = {"expected_updated_at": original["updated_at"]}
-                    self.assertEqual(client.put("/tasks/shared", headers=alice, params=revision,
+                    guarded_update = {**revision, "expected_record_id": original["_id"]}
+                    self.assertEqual(client.put("/tasks/shared/revision", headers=bob,
+                                                params=guarded_update,
+                                                json={"title": "Other"}).status_code, 404)
+                    self.assertEqual(client.put("/tasks/shared/revision", headers=alice,
+                                                params=guarded_update,
                                                 json={"title": "Revised"}).status_code, 200)
+                    self.assertEqual(client.put("/tasks/shared/revision", headers=alice,
+                                                params=guarded_update,
+                                                json={"title": "Stale"}).status_code, 409)
                     self.assertEqual(client.put("/tasks/shared", headers=alice, params=revision,
                                                 json={"title": "Stale"}).status_code, 409)
                     self.assertEqual(client.post("/tasks", headers=alice,

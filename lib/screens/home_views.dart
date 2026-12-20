@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../services/cloud_sync_credentials.dart';
 import '../services/hive_service.dart';
+import '../services/offline_voice_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
 import '../utils/calendar_dates.dart';
@@ -23,6 +24,7 @@ import 'goal_dashboard_view.dart';
 import 'reward_money_history_view.dart';
 import 'motivation_motto_dashboard_view.dart';
 import 'voice_tasks_screen.dart';
+import 'cloud_conflicts_screen.dart';
 
 const _todayTaskPreviewLimit = 3;
 const _todayMaxWidth = 840.0;
@@ -736,6 +738,7 @@ class MoreView extends StatefulWidget {
 
 class _MoreViewState extends State<MoreView> {
   final _search = TextEditingController();
+
   @override
   void dispose() {
     _search.dispose();
@@ -745,32 +748,45 @@ class _MoreViewState extends State<MoreView> {
   @override
   Widget build(BuildContext context) {
     final service = widget.service;
-    final groups =
-        <String, List<(String, String, IconData, Widget Function())>>{
+    final recordingSupported = OfflineVoiceService.recordingSupported;
+    final commandLabel = recordingSupported ? 'Add by voice' : 'Type a command';
+    final commandIcon =
+        recordingSupported ? Icons.mic_outlined : Icons.keyboard_outlined;
+    VoidCallback open(Widget Function() buildPage) =>
+        () => openPage(context, buildPage());
+    final groups = <String, List<(String, String, IconData, VoidCallback)>>{
       'Plan and act': [
         (
           'Tasks',
           'Find, edit and organize all tasks',
           Icons.task_alt,
-          () => TaskScreen(date: DateTime.now(), hiveService: service)
+          open(() => TaskScreen(date: DateTime.now(), hiveService: service))
         ),
         (
           'Routines and streaks',
           'Build habits with a daily checklist',
           Icons.repeat,
-          () => StreakView(hiveService: service)
+          open(() => StreakView(hiveService: service))
         ),
         (
           'Instructions',
           'Manage rules and task checklists',
           Icons.rule,
-          () => InstructionDashboardView(hiveService: service)
+          open(() => InstructionDashboardView(hiveService: service))
         ),
         (
-          'Add by voice',
-          'Capture tasks using your microphone',
-          Icons.mic_outlined,
-          () => VoiceTasksScreen(hiveService: service)
+          commandLabel,
+          recordingSupported
+              ? 'Record or type task commands'
+              : 'Use typed task commands. Voice recording requires Android or Windows.',
+          commandIcon,
+          open(() => VoiceTasksScreen(hiveService: service))
+        ),
+        (
+          'Magic Todo',
+          'Rewrite, check tone, explain and compare decisions',
+          Icons.auto_awesome_outlined,
+          () => openMagicTodoLanguageTools(context, service)
         ),
       ],
       'Reflect': [
@@ -778,19 +794,19 @@ class _MoreViewState extends State<MoreView> {
           'Journal',
           'Write and revisit daily reflections',
           Icons.edit_note_outlined,
-          () => JournalView(hiveService: service)
+          open(() => JournalView(hiveService: service))
         ),
         (
           'Journey',
           'Remember milestones and meaningful moments',
           Icons.timeline,
-          () => JourneyTimelineView(hiveService: service)
+          open(() => JourneyTimelineView(hiveService: service))
         ),
         (
           'Motivation',
           'Quotes and optional reminders',
           Icons.lightbulb_outline,
-          () => MotivationMottoDashboardView(hiveService: service)
+          open(() => MotivationMottoDashboardView(hiveService: service))
         ),
       ],
       'Rewards': [
@@ -798,19 +814,19 @@ class _MoreViewState extends State<MoreView> {
           'Log & Earn',
           'Review completed tasks and earned rewards',
           Icons.checklist,
-          () => LogEarnView(hiveService: service)
+          open(() => LogEarnView(hiveService: service))
         ),
         (
           'Reward goals',
           'Plan what you are saving towards',
           Icons.flag_outlined,
-          () => GoalDashboardView(hiveService: service)
+          open(() => GoalDashboardView(hiveService: service))
         ),
         (
           'Reward budget',
           'Track reward money and spending',
           Icons.account_balance_wallet_outlined,
-          () => RewardMoneyHistoryView(hiveService: service)
+          open(() => RewardMoneyHistoryView(hiveService: service))
         ),
       ],
       'Preferences': [
@@ -818,7 +834,7 @@ class _MoreViewState extends State<MoreView> {
           'Settings',
           'Appearance, text size, start screen and reminders',
           Icons.settings_outlined,
-          () => SettingsView(service: service)
+          open(() => SettingsView(service: service))
         ),
       ],
     };
@@ -841,11 +857,7 @@ class _MoreViewState extends State<MoreView> {
         Icons.edit_note_outlined,
         () => JournalView(hiveService: service)
       ),
-      (
-        'Add by voice',
-        Icons.mic_outlined,
-        () => VoiceTasksScreen(hiveService: service)
-      ),
+      (commandLabel, commandIcon, () => VoiceTasksScreen(hiveService: service)),
       (
         'Settings',
         Icons.settings_outlined,
@@ -933,7 +945,7 @@ class _MoreViewState extends State<MoreView> {
                           title: Text(item.$1),
                           subtitle: Text(item.$2),
                           trailing: const Icon(Icons.chevron_right, size: 20),
-                          onTap: () => openPage(context, item.$4()),
+                          onTap: item.$4,
                         ),
                       ],
                     ],
@@ -1223,6 +1235,15 @@ class SettingsView extends StatelessWidget {
                                 ],
                               );
                             },
+                          ),
+                        if (service.cloudSyncAvailable &&
+                            service.cloudTaskConflicts.isNotEmpty)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Review sync conflicts'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => openPage(context,
+                                CloudConflictsScreen(service: service)),
                           ),
                         if (service.cloudSyncAvailable &&
                             service.legacyCloudConflictCount > 0)

@@ -17,11 +17,20 @@ const _success = 'Imported into recovery app. Verify against original.';
 const _refreshWarning =
     'Import saved. Restart Momentum to refresh productivity totals.';
 
-String _reviewedBundle() => jsonEncode({
+String _reviewedBundle({bool includeArchived = false}) => jsonEncode({
       'schema': 1,
       'source': 'com.example.momentum',
       'sections': {
         for (final name in RecoveryImportService.sections) name: [],
+        if (includeArchived)
+          'rewards': [
+            {
+              'id': 'reward-1',
+              'reviewed': true,
+              'evidence': ['capture-2'],
+              'amount': 12.5,
+            },
+          ],
         'tasks': [
           {
             'id': 'task-1',
@@ -143,5 +152,48 @@ void main() {
     expect(box.containsKey(RecoveryImportService.archiveKey), isTrue);
     expect(box.containsKey(HiveService.dirtyProductivityKey(_date)), isTrue);
     expect(tester.widget<FilledButton>(importButton).onPressed, isNotNull);
+  });
+
+  testWidgets('archived records can be read after reopening the recovery app',
+      (tester) async {
+    await tester.runAsync(() async {
+      await RecoveryImportService(box)
+          .importReviewed(_reviewedBundle(includeArchived: true));
+      await Hive.close();
+      await HiveService.instance.init();
+      box = Hive.box<List>('tasksBox');
+    });
+    final archive = List.of(box.get(RecoveryImportService.archiveKey)!);
+    await tester.pumpWidget(const MaterialApp(home: RecoveryScreen()));
+    await tester.tap(find.text('View recovery archive'));
+    await tester.pumpAndSettle();
+    expect(find.text('Recovery archive'), findsOneWidget);
+    expect(find.text('Tasks'), findsNothing);
+    await tester.tap(find.text('Rewards'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('reward-1'));
+    await tester.pumpAndSettle();
+    final text = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(text.data, contains('"amount": 12.5'));
+    expect(text.data, contains('"capture-2"'));
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Momentum Recovery'), findsOneWidget);
+    expect(box.get(RecoveryImportService.archiveKey), archive);
+    expect(storedIds(), ['existing', 'recovery:task-1']);
+  });
+
+  testWidgets('an unreadable archive stays stored and shows recovery guidance',
+      (tester) async {
+    await tester.runAsync(
+        () => box.put(RecoveryImportService.archiveKey, ['invalid archive']));
+    await tester.pumpWidget(const MaterialApp(home: RecoveryScreen()));
+    await tester.tap(find.text('View recovery archive'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Keep your original reviewed JSON'),
+        findsOneWidget);
+    expect(box.get(RecoveryImportService.archiveKey), ['invalid archive']);
   });
 }

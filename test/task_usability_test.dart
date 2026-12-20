@@ -11,6 +11,8 @@ import 'package:momentum/screens/task_screen.dart';
 import 'package:momentum/widgets/quick_add_task_dialog.dart';
 import 'package:momentum/widgets/task_row.dart';
 
+import 'support/hive_widget_interaction.dart';
+
 class _ObservedTaskStorage extends HiveService {
   _ObservedTaskStorage()
       : super.forTesting(boxName: 'tasksBox', apiBaseUrl: '', webSocketUrl: '');
@@ -154,9 +156,14 @@ void main() {
       if (ids.length == 1) throw StateError('post-write failure');
     });
     await tester.enterText(find.byType(TextField).first, 'One task only');
-    await save(tester);
-    expect(find.textContaining('Could not save'), findsOneWidget);
-    await save(tester);
+    final saveButton = find.widgetWithText(ElevatedButton, 'Save task');
+    final saveError = find.textContaining('Could not save');
+    await tapAndWaitForHive(tester, saveButton, () => tester.any(saveError),
+        expected: 'The injected post-write failure is shown');
+    expect(saveError, findsOneWidget);
+    await tapAndWaitForHive(
+        tester, saveButton, () => !tester.any(find.byType(AlertDialog)),
+        expected: 'The editor closes after retrying the task save');
     expect(ids, hasLength(2));
     expect(ids[0], ids[1]);
     expect(
@@ -227,13 +234,18 @@ void main() {
     });
     await tester.enterText(find.byType(TextField).first, 'Edited task');
 
-    await save(tester);
+    final saveButton = find.widgetWithText(ElevatedButton, 'Save task');
+    final saveError = find.textContaining('Could not save');
+    await tapAndWaitForHive(tester, saveButton, () => tester.any(saveError),
+        expected: 'The closed-storage save failure is shown');
     expect(find.text('Edited task'), findsOneWidget);
-    expect(find.textContaining('Could not save'), findsOneWidget);
+    expect(saveError, findsOneWidget);
     expect(find.text('Save task'), findsOneWidget);
     expect(service.findStoredTask(original.id)?.task, 'Original task');
 
-    await save(tester);
+    await tapAndWaitForHive(
+        tester, saveButton, () => !tester.any(find.byType(AlertDialog)),
+        expected: 'The editor closes after saving to reopened storage');
     expect(service.findStoredTask(original.id)?.task, 'Edited task');
     expect(
         service
@@ -264,9 +276,13 @@ void main() {
     await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
     await tester.pumpAndSettle();
 
-    await save(tester);
-    expect(
-        find.textContaining('Task saved. Some instructions'), findsOneWidget);
+    final saveError = find.textContaining('Task saved. Some instructions');
+    await tapAndWaitForHive(
+        tester,
+        find.widgetWithText(ElevatedButton, 'Save task'),
+        () => tester.any(saveError),
+        expected: 'The instruction failure is shown after the task is saved');
+    expect(saveError, findsOneWidget);
     await tester.runAsync(service.init);
     expect(
         service
@@ -275,7 +291,11 @@ void main() {
         hasLength(1));
     expect(service.getInstructions(), isEmpty);
 
-    await save(tester, label: 'Retry instructions');
+    await tapAndWaitForHive(
+        tester,
+        find.widgetWithText(ElevatedButton, 'Retry instructions'),
+        () => !tester.any(find.byType(AlertDialog)),
+        expected: 'The editor closes after saving the remaining instructions');
     expect(taskWrites, 1);
     expect(service.getInstructions().single.name, 'First step');
     await finish(tester);

@@ -94,11 +94,19 @@ class ApiClient {
     Task task,
     Map<String, dynamic> changes, {
     required String? expectedUpdatedAt,
+    String? expectedRecordId,
   }) async {
+    final uri = _taskUri(taskCloudId(task));
     final response = await _sendSyncRequest(
       'PUT',
-      _taskUri(taskCloudId(task)).replace(
-          queryParameters: {'expected_updated_at': expectedUpdatedAt ?? ''}),
+      uri.replace(
+        pathSegments:
+            expectedRecordId == null ? null : [...uri.pathSegments, 'revision'],
+        queryParameters: {
+          'expected_updated_at': expectedUpdatedAt ?? '',
+          if (expectedRecordId != null) 'expected_record_id': expectedRecordId,
+        },
+      ),
       body: {...changes, 'entity_id': task.id},
     );
     _ensureSuccess(response);

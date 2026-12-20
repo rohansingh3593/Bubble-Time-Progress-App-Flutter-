@@ -66,7 +66,10 @@ class RecoveryImportService {
         decoded['sections'] is! Map) {
       throw const FormatException('Invalid reviewed recovery bundle');
     }
-    final source = decoded['sections'] as Map;
+    return _parseSections(decoded['sections'] as Map);
+  }
+
+  static Map<String, List<Map>> _parseSections(Map source) {
     final result = <String, List<Map>>{};
     for (final section in sections) {
       final rows = source[section];
@@ -88,6 +91,21 @@ class RecoveryImportService {
       }).toList();
     }
     return result;
+  }
+
+  Map<String, List<Map>> archivedSections() {
+    final stored = box.get(archiveKey);
+    if (stored == null) return const {};
+    if (stored.length != 1 || stored.single is! String) {
+      throw const FormatException('Invalid reviewed recovery archive');
+    }
+    final decoded = jsonDecode(stored.single as String);
+    if (decoded is! Map) {
+      throw const FormatException('Invalid reviewed recovery archive');
+    }
+    return _parseSections(decoded)
+      ..remove('tasks')
+      ..remove('journals');
   }
 
   Map<String, List> plan(String input) {

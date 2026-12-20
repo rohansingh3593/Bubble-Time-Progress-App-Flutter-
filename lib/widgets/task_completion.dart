@@ -4,8 +4,7 @@ import '../models/instruction.dart';
 import '../services/hive_service.dart';
 import '../screens/journal_view.dart';
 
-bool taskCompleted(Task task) =>
-    task.done || task.status.toLowerCase() == 'completed';
+bool taskCompleted(Task task) => task.isCompleted;
 
 Future<bool> changeTaskCompletion(BuildContext context, HiveService service,
     Task task, DateTime date, bool complete) async {

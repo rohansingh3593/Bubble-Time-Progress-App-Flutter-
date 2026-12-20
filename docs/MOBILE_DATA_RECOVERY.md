@@ -61,9 +61,15 @@ explicit approval. Paste reviewed-import.json using a trusted local workflow,
 Validate, then Import. It rejects previously imported IDs, existing journal
 dates or existing recovery archive. Writes only to its own Hive box.
 Recovery entrypoint appears on each launch; Open Momentum shows normal UI.
-Ordinary I/O errors attempt rollback; power loss is not transaction-safe.
-Keep reviewed JSON independently backed up. Productivity may be recomputed
-and is NOT claimed to match old data. Startup dedupe skips imported IDs.
+After import, open **View recovery archive** to inspect the reviewed reward,
+productivity, instruction and settings records in this app. Expand a section
+and select a record to see its stored fields and evidence references. Open
+Momentum to see active tasks and journals.
+
+Keep the reviewed JSON in an independent private backup. If an import is
+interrupted, reopen Momentum Recovery so the import journal can roll back the
+partial writes before you retry. Productivity totals may be recomputed from
+the restored records. Startup dedupe skips imported IDs.
 
 ## Tests
 
