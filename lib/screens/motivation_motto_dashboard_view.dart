@@ -5,6 +5,7 @@ import '../constants/dashboard_themes.dart';
 import '../models/motivation_motto.dart';
 import '../utils/text_formatters.dart';
 import '../services/hive_service.dart';
+import '../services/recovery_diagnostics.dart';
 
 class MotivationMottoDashboardView extends StatefulWidget {
   final HiveService hiveService;
@@ -30,6 +31,10 @@ class _MotivationMottoDashboardViewState
     'Custom'
   ];
   static const frequencies = [15, 30, 60, 120];
+  MottoReminderSettings? _pendingReminderSettings;
+  bool _savingReminderSettings = false;
+  bool _quoteActionPending = false;
+  bool _editorOpen = false;
 
   DashboardThemeStyle get style =>
       DashboardThemeStyle.of(widget.hiveService.getDashboardTheme(),
@@ -48,7 +53,7 @@ class _MotivationMottoDashboardViewState
       appBar: AppBar(title: const Text('Motivation')),
       floatingActionButton: FloatingActionButton.extended(
         key: const ValueKey('add-motivation-motto'),
-        onPressed: () => _showMottoEditor(),
+        onPressed: _quoteActionPending ? null : () => _showMottoEditor(),
         icon: const Icon(Icons.add),
         label: const Text('Add quote'),
       ),
@@ -105,6 +110,7 @@ class _MotivationMottoDashboardViewState
 
   Widget _settingsCard() {
     final settings = widget.hiveService.getMottoReminderSettings();
+    final pending = _pendingReminderSettings;
     final selectedFrequency = frequencies.contains(settings.frequencyMinutes)
         ? settings.frequencyMinutes
         : 15;
@@ -117,43 +123,97 @@ class _MotivationMottoDashboardViewState
             contentPadding: EdgeInsets.zero,
             title: const Text('Quote reminders'),
             subtitle: const Text('Show quotes while using the app'),
-            onChanged: (value) => widget.hiveService.saveMottoReminderSettings(
-                MottoReminderSettings(
-                    popupEnabled: value,
-                    frequencyMinutes: settings.frequencyMinutes,
-                    activeOnly: settings.activeOnly)),
+            onChanged: pending == null
+                ? (value) => _saveReminderSettings(MottoReminderSettings(
+                      popupEnabled: value,
+                      frequencyMinutes: settings.frequencyMinutes,
+                      activeOnly: settings.activeOnly,
+                    ))
+                : null,
           ),
           DropdownButtonFormField<int>(
+            key: ValueKey((selectedFrequency, pending != null)),
             initialValue: selectedFrequency,
             decoration: const InputDecoration(labelText: 'Frequency'),
             items: frequencies
                 .map((m) =>
                     DropdownMenuItem(value: m, child: Text(_frequencyLabel(m))))
                 .toList(),
-            onChanged: (value) {
-              if (value != null) {
-                widget.hiveService.saveMottoReminderSettings(
-                    MottoReminderSettings(
-                        popupEnabled: settings.popupEnabled,
-                        frequencyMinutes: value,
-                        activeOnly: settings.activeOnly));
-              }
-            },
+            onChanged: pending == null
+                ? (value) async {
+                    if (value == null) return;
+                    await _saveReminderSettings(MottoReminderSettings(
+                      popupEnabled: settings.popupEnabled,
+                      frequencyMinutes: value,
+                      activeOnly: settings.activeOnly,
+                    ));
+                  }
+                : null,
           ),
           SwitchListTile(
             value: settings.activeOnly,
             contentPadding: EdgeInsets.zero,
             title: const Text('Show only while app is active'),
             subtitle: const Text('Background notifications are unavailable.'),
-            onChanged: (value) => widget.hiveService.saveMottoReminderSettings(
-                MottoReminderSettings(
-                    popupEnabled: settings.popupEnabled,
-                    frequencyMinutes: settings.frequencyMinutes,
-                    activeOnly: value)),
+            onChanged: pending == null
+                ? (value) => _saveReminderSettings(MottoReminderSettings(
+                      popupEnabled: settings.popupEnabled,
+                      frequencyMinutes: settings.frequencyMinutes,
+                      activeOnly: value,
+                    ))
+                : null,
           ),
+          if (_savingReminderSettings) const Text('Saving reminder settings…'),
+          if (pending != null && !_savingReminderSettings) ...[
+            const Text('Could not save reminder settings. Please retry.'),
+            Wrap(spacing: 8, children: [
+              TextButton(
+                  onPressed: () => _saveReminderSettings(pending),
+                  child: const Text('Retry')),
+              TextButton(
+                  onPressed: () =>
+                      setState(() => _pendingReminderSettings = null),
+                  child: const Text('Dismiss')),
+            ]),
+          ],
         ]),
       ),
     );
+  }
+
+  Future<void> _saveReminderSettings(MottoReminderSettings settings) async {
+    if (_savingReminderSettings) return;
+    setState(() {
+      _savingReminderSettings = true;
+      _pendingReminderSettings = settings;
+    });
+    try {
+      await widget.hiveService.saveMottoReminderSettings(settings);
+      if (mounted) _pendingReminderSettings = null;
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('reminder.save_settings', error, stackTrace);
+    } finally {
+      if (mounted) setState(() => _savingReminderSettings = false);
+    }
+  }
+
+  Future<void> _changeQuote(Future<void> Function() change) async {
+    if (!mounted || _quoteActionPending) return;
+    setState(() => _quoteActionPending = true);
+    try {
+      await change();
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('motto.update', error, stackTrace);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('Could not update the quote. Please retry.'),
+          action: SnackBarAction(
+              label: 'Retry', onPressed: () => _changeQuote(change)),
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _quoteActionPending = false);
+    }
   }
 
   Widget _emptyCard() => Card(
@@ -189,20 +249,26 @@ class _MotivationMottoDashboardViewState
               FilterChip(
                   label: const Text('Favorite'),
                   selected: motto.favorite,
-                  onSelected: (_) => widget.hiveService.setMotivationMottoFlag(
-                      motto.id,
-                      favorite: !motto.favorite)),
+                  onSelected: _quoteActionPending
+                      ? null
+                      : (selected) => _changeQuote(() => widget.hiveService
+                          .setMotivationMottoFlag(motto.id,
+                              favorite: selected))),
               FilterChip(
                   label: const Text('Pinned'),
                   selected: motto.pinned,
-                  onSelected: (_) => widget.hiveService
-                      .setMotivationMottoFlag(motto.id, pinned: !motto.pinned)),
+                  onSelected: _quoteActionPending
+                      ? null
+                      : (selected) => _changeQuote(() => widget.hiveService
+                          .setMotivationMottoFlag(motto.id, pinned: selected))),
               FilterChip(
                   label: const Text('Today’s Motto'),
                   selected: motto.todaysMotto,
-                  onSelected: (_) => widget.hiveService.setMotivationMottoFlag(
-                      motto.id,
-                      todaysMotto: !motto.todaysMotto)),
+                  onSelected: _quoteActionPending
+                      ? null
+                      : (selected) => _changeQuote(() => widget.hiveService
+                          .setMotivationMottoFlag(motto.id,
+                              todaysMotto: selected))),
             ]),
             Padding(
               padding: const EdgeInsets.all(8),
@@ -212,25 +278,32 @@ class _MotivationMottoDashboardViewState
                 spacing: 8,
                 children: [
                   TextButton(
-                    onPressed: () => _showMottoEditor(motto: motto),
+                    onPressed: _quoteActionPending
+                        ? null
+                        : () => _showMottoEditor(motto: motto),
                     child: const Text('Edit'),
                   ),
                   TextButton(
-                    onPressed: () => widget.hiveService.setMotivationMottoFlag(
-                      motto.id,
-                      enabled: !motto.enabled,
-                    ),
+                    onPressed: _quoteActionPending
+                        ? null
+                        : () => _changeQuote(() => widget.hiveService
+                            .setMotivationMottoFlag(motto.id,
+                                enabled: !motto.enabled)),
                     child: Text(motto.enabled ? 'Disable' : 'Enable'),
                   ),
                   TextButton(
-                    onPressed: () => recoverableDelete(
-                      context,
-                      label: 'quote',
-                      remove: () =>
-                          widget.hiveService.deleteMotivationMotto(motto.id),
-                      restore: () =>
-                          widget.hiveService.saveMotivationMotto(motto),
-                    ),
+                    onPressed: _quoteActionPending
+                        ? null
+                        : () => _changeQuote(() async {
+                              await recoverableDelete(
+                                context,
+                                label: 'quote',
+                                remove: () => widget.hiveService
+                                    .deleteMotivationMotto(motto.id),
+                                restore: () => widget.hiveService
+                                    .saveMotivationMotto(motto),
+                              );
+                            }),
                     child: const Text('Delete'),
                   ),
                 ],
@@ -258,8 +331,11 @@ class _MotivationMottoDashboardViewState
       );
 
   Future<void> _showMottoEditor({MotivationMotto? motto}) async {
+    if (_editorOpen || _quoteActionPending) return;
+    _editorOpen = true;
     bool saving = false;
     String? error;
+    final draft = motto ?? MotivationMotto.create(quote: '');
     final title =
         TextEditingController(text: motto?.title ?? motto?.description ?? '');
     final quote = TextEditingController(text: motto?.quote ?? '');
@@ -268,95 +344,119 @@ class _MotivationMottoDashboardViewState
     var category =
         categories.contains(motto?.category) ? motto!.category : 'Focus';
     var enabled = motto?.enabled ?? true;
-    await showDialog<void>(
+    RawDialogRoute<Object?>? editorRoute;
+    try {
+      await showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (context) => StatefulBuilder(
-            builder: (context, setDialogState) => AlertDialog(
-                  title: Text(motto == null
-                      ? 'Add Motivation Motto'
-                      : 'Edit Motivation Motto'),
-                  content: SingleChildScrollView(
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    TextField(
-                        controller: title,
-                        decoration: const InputDecoration(
-                            labelText: 'Title (Optional)')),
-                    TextField(
-                        controller: quote,
-                        maxLines: 3,
-                        decoration: InputDecoration(
-                            labelText: 'Quote / Motto *', errorText: error)),
-                    TextField(
-                        controller: author,
-                        decoration: const InputDecoration(
-                            labelText: 'Author / Source (Optional)')),
-                    DropdownButtonFormField<String>(
-                        initialValue: category,
-                        decoration:
-                            const InputDecoration(labelText: 'Category'),
-                        items: categories
-                            .map((c) =>
-                                DropdownMenuItem(value: c, child: Text(c)))
-                            .toList(),
-                        onChanged: (v) =>
-                            setDialogState(() => category = v ?? category)),
-                    TextField(
-                        controller: mood,
-                        decoration: const InputDecoration(labelText: 'Mood')),
-                    SwitchListTile(
-                        value: enabled,
-                        title: const Text('Enable'),
-                        onChanged: (v) => setDialogState(() => enabled = v)),
-                  ])),
-                  actions: [
-                    TextButton(
-                        onPressed: saving ? null : () => Navigator.pop(context),
-                        child: const Text('Cancel')),
-                    ElevatedButton(
-                        onPressed: saving
-                            ? null
-                            : () async {
-                                if (quote.text.trim().isEmpty) {
-                                  setDialogState(() => error = 'Enter a quote');
-                                  return;
+        builder: (context) {
+          final route = ModalRoute.of(context);
+          if (route is RawDialogRoute<Object?>) editorRoute = route;
+          return StatefulBuilder(
+            builder: (context, setDialogState) => PopScope(
+              canPop: !saving,
+              child: AlertDialog(
+                title: Text(motto == null
+                    ? 'Add Motivation Motto'
+                    : 'Edit Motivation Motto'),
+                content: SingleChildScrollView(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  TextField(
+                      enabled: !saving,
+                      controller: title,
+                      decoration:
+                          const InputDecoration(labelText: 'Title (Optional)')),
+                  TextField(
+                      enabled: !saving,
+                      controller: quote,
+                      maxLines: 3,
+                      decoration: InputDecoration(
+                          labelText: 'Quote / Motto *', errorText: error)),
+                  TextField(
+                      enabled: !saving,
+                      controller: author,
+                      decoration: const InputDecoration(
+                          labelText: 'Author / Source (Optional)')),
+                  DropdownButtonFormField<String>(
+                      initialValue: category,
+                      decoration: const InputDecoration(labelText: 'Category'),
+                      items: categories
+                          .map(
+                              (c) => DropdownMenuItem(value: c, child: Text(c)))
+                          .toList(),
+                      onChanged: saving
+                          ? null
+                          : (v) =>
+                              setDialogState(() => category = v ?? category)),
+                  TextField(
+                      enabled: !saving,
+                      controller: mood,
+                      decoration: const InputDecoration(labelText: 'Mood')),
+                  SwitchListTile(
+                      value: enabled,
+                      title: const Text('Enable'),
+                      onChanged: saving
+                          ? null
+                          : (v) => setDialogState(() => enabled = v)),
+                ])),
+                actions: [
+                  TextButton(
+                      onPressed: saving ? null : () => Navigator.pop(context),
+                      child: const Text('Cancel')),
+                  ElevatedButton(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              if (saving) return;
+                              if (quote.text.trim().isEmpty) {
+                                setDialogState(() => error = 'Enter a quote');
+                                return;
+                              }
+                              setDialogState(() {
+                                saving = true;
+                                error = null;
+                              });
+                              final titleText = title.text.trim();
+                              final saved = draft.copyWith(
+                                  quote: quote.text.trim(),
+                                  title: titleText,
+                                  description: titleText,
+                                  category: toTitleCase(category),
+                                  mood: toTitleCase(mood.text.trim()),
+                                  author: author.text.trim(),
+                                  enabled: enabled);
+                              try {
+                                await widget.hiveService
+                                    .saveMotivationMotto(saved);
+                              } catch (failure, stackTrace) {
+                                recordRecoveryFailure(
+                                    'motto.save', failure, stackTrace);
+                                if (context.mounted) {
+                                  error = 'Could not save. Please retry.';
                                 }
-                                setDialogState(() {
-                                  saving = true;
-                                  error = null;
-                                });
-                                final titleText = title.text.trim();
-                                final saved = (motto ??
-                                        MotivationMotto.create(
-                                            quote: quote.text.trim()))
-                                    .copyWith(
-                                        quote: quote.text.trim(),
-                                        title: titleText,
-                                        description: titleText,
-                                        category: toTitleCase(category),
-                                        mood: toTitleCase(mood.text.trim()),
-                                        author: author.text.trim(),
-                                        enabled: enabled);
-                                try {
-                                  await widget.hiveService
-                                      .saveMotivationMotto(saved);
-                                  if (context.mounted) Navigator.pop(context);
-                                } catch (_) {
-                                  if (context.mounted) {
-                                    setDialogState(() {
-                                      saving = false;
-                                      error = 'Could not save. Please retry.';
-                                    });
-                                  }
+                              } finally {
+                                if (context.mounted) {
+                                  setDialogState(() => saving = false);
                                 }
-                              },
-                        child: const Text('Save'))
-                  ],
-                )));
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    title.dispose();
-    quote.dispose();
-    author.dispose();
-    mood.dispose();
+                              }
+                              if (context.mounted && error == null) {
+                                Navigator.pop(context);
+                              }
+                            },
+                      child: const Text('Save'))
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    } finally {
+      await editorRoute?.completed;
+      _editorOpen = false;
+      title.dispose();
+      quote.dispose();
+      author.dispose();
+      mood.dispose();
+    }
   }
 }

@@ -11,18 +11,19 @@ from typing import Annotated
 from bson import ObjectId
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from pymongo import ReadPreference, ReturnDocument
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from database import tasks_collection
 from models import BroadcastEvent, TaskPayload, TaskUpdatePayload, WebSocketEvent
+from request_errors import install_request_errors, log_failure
 from security import (
     MAX_SOCKET_MESSAGE_BYTES,
     install_transport_policy,
     load_token_expirations,
 )
-from websocket_manager import WebSocketManager
+from websocket_manager import SOCKET_SEND_TIMEOUT_SECONDS, WebSocketManager
 
 app = FastAPI(title="Momentum Task Sync Backend")
 manager = WebSocketManager()
@@ -47,6 +48,7 @@ token_expirations = load_token_expirations(
     os.getenv("MOMENTUM_SYNC_TOKEN_EXPIRATIONS", "{}"), token_digests,
 )
 
+install_request_errors(app)
 install_transport_policy(app, os.environ)
 
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -74,16 +76,24 @@ async def configure_database_indexes():
             unique=True,
         )
     except DuplicateKeyError as error:
+        log_failure(error, operation="startup.database.index", category="database_conflict")
         raise RuntimeError(
             "Duplicate task identities prevent creation of the owner/task unique index. "
             "Reconcile the records before retrying."
-        ) from error
+        ) from None
+    except PyMongoError as error:
+        log_failure(error, operation="startup.database.index", category="database_setup_failed")
+        raise RuntimeError("Could not prepare task storage. Check MongoDB and restart the backend.") from None
 
-    if owner:
-        migrated = await migrate_legacy_task_owner(owner)
-        logger.info("Assigned %d legacy tasks to the configured owner.", migrated)
-    elif await tasks_collection.find_one({"user_id": None}, {"_id": 1}):
-        logger.warning("Legacy tasks have no owner. Set MOMENTUM_LEGACY_TASK_OWNER to migrate them.")
+    try:
+        if owner:
+            migrated = await migrate_legacy_task_owner(owner)
+            logger.info("Assigned %d legacy tasks to the configured owner.", migrated)
+        elif await tasks_collection.find_one({"user_id": None}, {"_id": 1}):
+            logger.warning("Legacy tasks have no owner. Set MOMENTUM_LEGACY_TASK_OWNER to migrate them.")
+    except PyMongoError as error:
+        log_failure(error, operation="startup.database.migrate", category="database_setup_failed")
+        raise RuntimeError("Could not verify or migrate task storage. Check MongoDB and restart the backend.") from None
 
 
 def verify_legacy_migration_owner(binding: dict | None, owner: str) -> None:
@@ -162,7 +172,8 @@ async def migrate_legacy_task_owner(owner: str) -> int:
             )
         except DuplicateKeyError as error:
             verify_legacy_migration_owner(await migrations.find_one(LEGACY_OWNER_MIGRATION), owner)
-            raise legacy_task_owner_conflict() from error
+            log_failure(error, operation="startup.database.migrate", category="database_conflict")
+            raise legacy_task_owner_conflict() from None
 
 
 def utc_now_iso(previous: object = None) -> str:
@@ -530,20 +541,30 @@ async def receive_socket_message(websocket: WebSocket, timeout: float | None):
     return json.loads(text)
 
 
+async def close_sync_socket(websocket: WebSocket, code: int):
+    try:
+        await asyncio.wait_for(websocket.close(code=code), SOCKET_SEND_TIMEOUT_SECONDS)
+    except (TimeoutError, WebSocketDisconnect, OSError, RuntimeError) as error:
+        logger.debug("sync.socket.close_failed type=%s", type(error).__name__)
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     if not manager.begin_handshake():
-        await websocket.close(code=1013)
+        await close_sync_socket(websocket, 1013)
         return
     try:
-        await websocket.accept()
+        await asyncio.wait_for(websocket.accept(), SOCKET_SEND_TIMEOUT_SECONDS)
         try:
             credentials = await receive_socket_message(websocket, timeout=5)
         except (ValueError, TimeoutError, RecursionError):
-            await websocket.close(code=1008)
+            await close_sync_socket(websocket, 1008)
             return
-        except WebSocketDisconnect:
-            return
+    except WebSocketDisconnect:
+        return
+    except TimeoutError:
+        await close_sync_socket(websocket, 1013)
+        return
     finally:
         manager.finish_handshake()
 
@@ -551,25 +572,37 @@ async def websocket_endpoint(websocket: WebSocket):
     if isinstance(credentials, dict) and credentials.get("event") == "authenticate":
         user_id = authenticate_token(credentials.get("token"))
     if not user_id:
-        await websocket.close(code=1008)
+        await close_sync_socket(websocket, 1008)
         return
 
     if not manager.connect(user_id, websocket):
-        await websocket.close(code=1013)
+        await close_sync_socket(websocket, 1013)
         return
 
+    expiry = token_expirations.get(user_id)
     try:
-        await websocket.send_json({"event": "authenticated", "data": {}})
-        expiry = token_expirations.get(user_id)
+        await asyncio.wait_for(
+            websocket.send_json({"event": "authenticated", "data": {}}),
+            SOCKET_SEND_TIMEOUT_SECONDS,
+        )
         while True:
             remaining = (expiry - datetime.now(timezone.utc)).total_seconds() if expiry else None
+            if remaining is not None and remaining <= 0:
+                await close_sync_socket(websocket, 1008)
+                return
             message = WebSocketEvent.model_validate(await receive_socket_message(websocket, remaining))
             if message.event == "ping":
-                await websocket.send_text(json.dumps({"event": "pong", "data": {}}))
+                await asyncio.wait_for(
+                    websocket.send_text(json.dumps({"event": "pong", "data": {}})),
+                    SOCKET_SEND_TIMEOUT_SECONDS,
+                )
 
     except WebSocketDisconnect:
         pass
-    except (ValueError, TimeoutError, RecursionError):
-        await websocket.close(code=1008)
+    except TimeoutError:
+        expired = expiry is not None and expiry <= datetime.now(timezone.utc)
+        await close_sync_socket(websocket, 1008 if expired else 1011)
+    except (ValueError, RecursionError):
+        await close_sync_socket(websocket, 1008)
     finally:
         manager.disconnect(user_id, websocket)

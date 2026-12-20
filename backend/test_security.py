@@ -90,6 +90,7 @@ def test_browser_origin_on_rest_preflight_read_and_write(production_client):
     created = production_client.post("/tasks", headers=headers, json={"task_id": "allowed"})
     assert created.status_code == 200
     assert created.headers["access-control-allow-origin"] == WEB_ORIGIN
+    assert "retry-after" in created.headers["access-control-expose-headers"].lower()
     native = production_client.get("/tasks", headers={"Authorization": f"Bearer {ALICE_TOKEN}"})
     assert [task["task_id"] for task in native.json()] == ["allowed"]
 

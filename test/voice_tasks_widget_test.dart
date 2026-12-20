@@ -36,11 +36,13 @@ class FakeCapture implements VoiceCapture {
 class MemoryVoiceTasks extends VoiceTaskService {
   MemoryVoiceTasks(super.store);
   final saved = <Task>[];
+  bool rejectSave = false;
   @override
   List<Task> get tasks => saved;
   @override
   Future<void> apply(VoiceTaskDraft draft, Task reviewed,
       {Task? source, String? expectedFingerprint}) async {
+    if (rejectSave) throw StateError('Injected voice task storage failure');
     saved.add(reviewed);
   }
 }
@@ -99,12 +101,14 @@ void main() {
 
   testWidgets('microphone denial keeps typed commands available',
       (tester) async {
+    const permissionMessage =
+        'Microphone permission is needed. Enable it in device settings, or type your command.';
     final capture = FakeCapture()
-      ..startError = StateError('Microphone permission is needed.');
+      ..startError = VoiceCaptureFailure(permissionMessage);
     await open(tester, capture);
     await tester.tap(find.text('Record a command'));
     await tester.pumpAndSettle();
-    expect(find.text('Microphone permission is needed.'), findsOneWidget);
+    expect(find.text(permissionMessage), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Add walk for five minutes');
     await tester.tap(find.text('Analyse command'));
     await tester.pumpAndSettle();
@@ -112,6 +116,33 @@ void main() {
     expect(taskService.tasks, isEmpty);
     await tester.pumpWidget(const SizedBox());
     expect(capture.disposed, isTrue);
+  });
+
+  testWidgets('failed voice task persistence keeps reviewed edits for retry',
+      (tester) async {
+    await open(tester, FakeCapture());
+    await tester.enterText(find.byType(TextField), 'Add walk for five minutes');
+    await tester.tap(find.text('Analyse command'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review and save'));
+    await tester.pumpAndSettle();
+    final taskName = find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField)).first;
+    await tester.enterText(taskName, 'Walk with a reminder');
+    final save = find.widgetWithText(ElevatedButton, 'Save task');
+
+    taskService.rejectSave = true;
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Walk with a reminder'), findsOneWidget);
+    expect(find.textContaining('Could not save'), findsOneWidget);
+    expect(taskService.saved, isEmpty);
+
+    taskService.rejectSave = false;
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(taskService.saved.single.task, 'Walk with a reminder');
+    expect(find.text('Saved'), findsOneWidget);
   });
 
   testWidgets('listening trace follows microphone levels and stops on cancel',

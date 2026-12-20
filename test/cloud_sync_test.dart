@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:material_ui/material_ui.dart';
@@ -143,6 +145,55 @@ void main() {
     await first.cloudSessionRestoration;
     expect(first.cloudSyncState.value, CloudSyncState.disconnected);
     expect(cloud.sessionRequests, sessionChecks + 1);
+  });
+
+  test('failed secure write leaves no saved session to restore', () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final credentials = _TestCredentialStore()..rejectWrites = true;
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.connectCloudSync(_token);
+    expect(credentials.credential, isNull);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(first.cloudSyncCredentialState.value,
+        CloudSyncCredentialState.saveFailed);
+    await first.addTask(
+        _day, Task(id: 'during-session', task: 'Keep', dueDate: _day));
+    await _until(() => cloud.rows.containsKey('during-session'));
+    final sessionChecks = cloud.sessionRequests;
+
+    await first.disconnectCloudSync(forgetStoredCredential: false);
+    await Hive.box<List>('client_a').close();
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(first.cloudSyncState.value, CloudSyncState.disconnected);
+    expect(cloud.sessionRequests, sessionChecks);
+    expect(_saved(first).single.id, 'during-session');
+    expect(
+        Hive.box<List>('client_a').values.toString(), isNot(contains(_token)));
+  });
+
+  test('malformed secure credential data cannot leak into exceptions',
+      () async {
+    const channel = MethodChannel('momentum/cloud_sync_credentials');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    messenger.setMockMethodCallHandler(
+        channel, (_) async => '{"token":"$_token');
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    await expectLater(
+        platformCloudSyncCredentialStore()!.read(),
+        throwsA(isA<FormatException>()
+            .having((error) => error.source, 'source', isNull)
+            .having((error) => error.toString(), 'message',
+                isNot(contains(_token)))));
   });
 
   test(
@@ -805,6 +856,147 @@ void main() {
     expect(cloud.rows[task.id]!['description'], 'Offline edit');
   });
 
+  test('a dropped socket reconciles missed events and queued edits once',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final local = Task(id: 'pending-reconnect', task: 'Local', dueDate: _day);
+    final remote = Task(id: 'missed-change', task: 'Remote', dueDate: _day);
+    await first.connectCloudSync(_token);
+    final initialSessions = cloud.sessionRequests;
+    await cloud.sockets.single.close(WebSocketStatus.goingAway);
+    cloud.seed(remote);
+    await first.addTask(_day, local);
+    expect(_saved(first).single.id, local.id);
+
+    await _until(() =>
+        first.cloudSyncState.value == CloudSyncState.connected &&
+        cloud.successfulWrites.contains(local.id) &&
+        _saved(first).any((task) => task.id == remote.id));
+    expect(cloud.sessionRequests, initialSessions + 1);
+    expect(cloud.successfulWrites, [local.id]);
+    expect(cloud.sockets, hasLength(1));
+    expect(cloud.maxSockets, 1);
+  });
+
+  test('socket recovery stops when the authenticated owner changes', () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    final initialReads = cloud.getRequests;
+    cloud.sessionOwner = 'different-owner';
+    await cloud.sockets.single.close(WebSocketStatus.goingAway);
+    final local = Task(id: 'private-pending', task: 'Local', dueDate: _day);
+    await first.addTask(_day, local);
+
+    await _until(() => first.cloudSyncState.value == CloudSyncState.failed);
+    expect(first.cloudSyncError, contains('different sync account'));
+    expect(cloud.getRequests, initialReads);
+    expect(cloud.successfulWrites, isEmpty);
+    expect(_saved(first).single.id, local.id);
+    expect(cloud.sockets, isEmpty);
+  });
+
+  test('repeated rate limits with Retry-After stop after three safe reads',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final local = Task(id: 'rate-limited', task: 'Local', dueDate: _day);
+    await first.addTask(_day, local);
+    final initialReads = cloud.getRequests;
+    cloud.snapshotStatus = 429;
+    cloud.retryAfter = '0';
+
+    await expectLater(
+        first.connectCloudSync(_token), throwsA(isA<CloudSyncException>()));
+    expect(cloud.getRequests, initialReads + 3);
+    expect(cloud.successfulWrites, isEmpty);
+    expect(_saved(first).single.id, local.id);
+
+    cloud.snapshotStatus = 200;
+    await first.connectCloudSync(_token);
+    expect(cloud.successfulWrites, [local.id]);
+  });
+
+  test('a longer server Retry-After defers immediate manual reconnects',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    cloud.snapshotStatus = 429;
+    cloud.retryAfter = HttpDate.format(
+      DateTime.now().toUtc().add(const Duration(minutes: 1)),
+    );
+
+    await expectLater(
+        first.connectCloudSync(_token), throwsA(isA<CloudSyncException>()));
+    expect(cloud.getRequests, 1);
+    await expectLater(
+      first.connectCloudSync(_token),
+      throwsA(isA<CloudSyncException>().having(
+          (error) => error.message, 'message', contains('asked you to wait'))),
+    );
+    expect(cloud.sessionRequests, 1);
+    expect(cloud.getRequests, 1);
+  });
+
+  test('malformed snapshot JSON leaves pending writes for a known-good retry',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final local = Task(id: 'bad-json', task: 'Local', dueDate: _day);
+    await first.addTask(_day, local);
+    final initialReads = cloud.getRequests;
+    cloud.malformedSnapshot = true;
+
+    await expectLater(
+        first.connectCloudSync(_token), throwsA(isA<CloudSyncException>()));
+    expect(first.cloudSyncError, contains('invalid sync data'));
+    expect(cloud.getRequests, initialReads + 1);
+    expect(cloud.successfulWrites, isEmpty);
+    expect(_saved(first).single.id, local.id);
+
+    cloud.malformedSnapshot = false;
+    await first.connectCloudSync(_token);
+    expect(cloud.successfulWrites, [local.id]);
+  });
+
+  test('a slow HTTP response reaches the single-request deadline', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) {
+      // Withhold both headers and body until the caller aborts the request.
+    });
+    final api = ApiClient(
+        baseUrl: 'http://127.0.0.1:${server.port}', accessToken: _token);
+    addTearDown(api.close);
+
+    await expectLater(api.fetchSyncSession(), throwsA(isA<TimeoutException>()));
+  });
+
+  test('a silent socket triggers a disconnect when a heartbeat expires',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final socket = SyncService(
+      websocketUrl: 'ws://127.0.0.1:${cloud.server.port}/ws',
+      apiClient: ApiClient(baseUrl: cloud.api, accessToken: _token),
+      heartbeatInterval: const Duration(milliseconds: 20),
+      heartbeatTimeout: const Duration(milliseconds: 20),
+    );
+    addTearDown(socket.dispose);
+    cloud.respondToHeartbeat = false;
+    final disconnected = Completer<void>();
+    await socket.connect(onDisconnected: disconnected.complete);
+    await disconnected.future.timeout(const Duration(seconds: 2));
+    expect(socket.isConnected, isFalse);
+    await socket.disconnectSocket();
+    await _until(() => cloud.sockets.isEmpty);
+  });
+
   test('incomplete snapshots cannot create placeholders or change local data',
       () async {
     await initialize();
@@ -1175,6 +1367,54 @@ void main() {
     expect(cloud.maxSockets, 1);
   });
 
+  testWidgets('Settings explains and retries a failed secure credential write',
+      (tester) async {
+    final credentials = _TestCredentialStore()..rejectWrites = true;
+    await tester.runAsync(() async {
+      await initialize();
+      first = cloud.client('client_a', credentialStore: credentials);
+      await first.init();
+      await first.connectCloudSync(_token);
+    });
+    addTearDown(cleanUp);
+    await tester.pumpWidget(MaterialApp(home: SettingsView(service: first)));
+    final retry = find.text('Retry saving sync token');
+    await tester.scrollUntilVisible(find.text('Cloud sync'), 350);
+    expect(retry, findsOneWidget);
+    expect(find.textContaining('Could not save the sync token securely'),
+        findsOneWidget);
+    expect(find.text('Connected and synchronized'), findsNothing);
+    expect(find.textContaining(_token), findsNothing);
+    expect(credentials.writeAttempts, 1);
+    final sessionChecks = cloud.sessionRequests;
+
+    credentials.rejectWrites = false;
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(retry);
+      await _until(() => credentials.credential != null);
+    });
+    await tester.pumpAndSettle();
+    expect(credentials.writeAttempts, 2);
+    expect(cloud.sessionRequests, sessionChecks);
+    expect(cloud.maxSockets, 1);
+    expect(find.text('Connected and synchronized'), findsOneWidget);
+    expect(retry, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() async {
+      await first.disconnectCloudSync(forgetStoredCredential: false);
+      await Hive.box<List>('client_a').close();
+      first = cloud.client('client_a', credentialStore: credentials);
+      await first.init();
+      await first.cloudSessionRestoration;
+    });
+    expect(
+        first.cloudSyncCredentialState.value, CloudSyncCredentialState.saved);
+    expect(cloud.sessionRequests, sessionChecks + 1);
+    expect(credentials.writeAttempts, 2);
+  });
+
   testWidgets(
       'Settings displays a retry after an initial 503 and success on retry',
       (tester) async {
@@ -1200,7 +1440,7 @@ void main() {
     await tester.pumpAndSettle();
     final retry = find.text('Retry cloud sync');
     expect(retry, findsOneWidget);
-    expect(find.textContaining('could not finish'), findsOneWidget);
+    expect(find.textContaining('temporarily unavailable'), findsOneWidget);
     expect(find.textContaining('connected and synchronized'), findsNothing);
     cloud.unavailable = false;
     await tester.runAsync(() async {
@@ -1209,7 +1449,7 @@ void main() {
           () => first.cloudSyncState.value == CloudSyncState.connected);
     });
     await tester.pumpAndSettle();
-    expect(find.text('Connected and synchronized'), findsOneWidget);
+    expect(find.textContaining('Connected for this session'), findsOneWidget);
     expect(retry, findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
@@ -1232,12 +1472,16 @@ Future<void> _until(bool Function() ready) async {
 
 class _TestCredentialStore implements CloudSyncCredentialStore {
   CloudSyncCredential? credential;
+  bool rejectWrites = false;
+  int writeAttempts = 0;
 
   @override
   Future<CloudSyncCredential?> read() async => credential;
 
   @override
   Future<void> write(CloudSyncCredential value) async {
+    writeAttempts++;
+    if (rejectWrites) throw StateError('Injected secure storage failure');
     credential = value;
   }
 
@@ -1260,12 +1504,15 @@ class _ControlledCloud {
   bool legacySnapshot = false;
   bool guardedDeletesSupported = true;
   int snapshotStatus = 200;
+  String? retryAfter;
+  bool malformedSnapshot = false;
   String sessionOwner = 'fixture-owner';
   String snapshotOwner = 'fixture-owner';
   final unavailableWrites = <String>{};
   final deleteBeforePut = <String>{};
   final successfulWrites = <String>[];
   bool withholdAuthentication = false;
+  bool respondToHeartbeat = true;
   bool tokenRevoked = false;
   int sessionRequests = 0;
   int getRequests = 0;
@@ -1324,6 +1571,10 @@ class _ControlledCloud {
           if (!withholdAuthentication) {
             socket.add(jsonEncode({'event': 'authenticated', 'data': {}}));
           }
+        } else if (data['event'] == 'ping' && sockets.contains(socket)) {
+          if (respondToHeartbeat) {
+            socket.add(jsonEncode({'event': 'pong', 'data': {}}));
+          }
         } else {
           unawaited(socket.close(1008));
         }
@@ -1370,6 +1621,14 @@ class _ControlledCloud {
     } else if (request.method == 'GET') {
       getRequests++;
       response.statusCode = snapshotStatus;
+      if (malformedSnapshot) {
+        response.write('{');
+        await response.close();
+        return;
+      }
+      if (retryAfter case final value?) {
+        response.headers.set('retry-after', value);
+      }
       data =
           !legacySnapshot && request.uri.queryParameters['snapshot'] == 'true'
               ? {

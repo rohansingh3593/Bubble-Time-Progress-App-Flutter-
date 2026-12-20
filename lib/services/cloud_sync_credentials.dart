@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+enum CloudSyncCredentialState { sessionOnly, saving, saveFailed, saved }
+
 class CloudSyncCredential {
   const CloudSyncCredential({
     required this.apiBaseUrl,
@@ -41,15 +43,35 @@ class _AndroidCredentialStore implements CloudSyncCredentialStore {
   Future<CloudSyncCredential?> read() async {
     final encoded = await _channel.invokeMethod<String>('read');
     if (encoded == null) return null;
-    final data = jsonDecode(encoded) as Map<String, dynamic>;
-    final expiry = data['expiresAt'] as String?;
-    return CloudSyncCredential(
-      apiBaseUrl: data['apiBaseUrl'] as String,
-      webSocketUrl: data['webSocketUrl'] as String,
-      owner: data['owner'] as String,
-      token: data['token'] as String,
-      expiresAt: expiry == null ? null : DateTime.parse(expiry),
-    );
+    final Object? data;
+    try {
+      data = jsonDecode(encoded);
+    } on FormatException catch (_, stackTrace) {
+      // JSON decoding errors can include the input, which contains the token.
+      Error.throwWithStackTrace(
+          const FormatException('Invalid saved sync credential'), stackTrace);
+    }
+    if (data
+        case final Map<String, dynamic> values &&
+            {
+              'apiBaseUrl': final String apiBaseUrl,
+              'webSocketUrl': final String webSocketUrl,
+              'owner': final String owner,
+              'token': final String token,
+            }) {
+      final expiry = values['expiresAt'];
+      final expiresAt = expiry is String ? DateTime.tryParse(expiry) : null;
+      if (expiry == null || expiresAt != null) {
+        return CloudSyncCredential(
+          apiBaseUrl: apiBaseUrl,
+          webSocketUrl: webSocketUrl,
+          owner: owner,
+          token: token,
+          expiresAt: expiresAt,
+        );
+      }
+    }
+    throw const FormatException('Invalid saved sync credential');
   }
 
   @override

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../services/offline_voice_service.dart';
 import '../../services/local_recovery.dart';
+import '../../services/recovery_diagnostics.dart';
 import '../../widgets/voice_listening_indicator.dart';
 
 Future<String?> showMagicDictation(BuildContext context,
@@ -57,8 +58,8 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
   Future<void> _disposeCapture() async {
     try {
       await _voice.dispose();
-    } catch (_) {
-      // The dialog is closed and late capture results are invalidated.
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('dictation.dispose', error, stackTrace);
     }
   }
 
@@ -81,7 +82,8 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
     });
     try {
       await _voice.cancel().timeout(const Duration(seconds: 5));
-    } catch (_) {
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('dictation.interrupt', error, stackTrace);
       if (mounted) {
         setState(() {
           _needsClose = true;
@@ -119,7 +121,11 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
         final text = await _voice
             .stopAndTranscribe()
             .timeout(const Duration(seconds: 50));
-        if (!mounted || request != _request) return;
+        if (!mounted ||
+            request != _request ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
         if (text.trim().isEmpty) {
           setState(() =>
               _error = 'No speech detected. Try again or type your input.');
@@ -128,18 +134,25 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
         }
       } else {
         await _voice.start().timeout(const Duration(seconds: 60));
-        if (!mounted || request != _request) return;
+        if (!mounted ||
+            request != _request ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
         setState(() => _recording = true);
         _limit = Timer(
             const Duration(seconds: OfflineVoiceService.maxSeconds), _toggle);
       }
-    } on TimeoutException {
+    } on TimeoutException catch (error, stackTrace) {
+      recordRecoveryFailure('dictation.capture', error, stackTrace,
+          category: 'timeout');
       if (mounted && request == _request) {
         setState(() => _needsClose = true);
         await _interrupt(
             'Voice input timed out. Close this dialog and type your input, or reopen it to record again.');
       }
-    } catch (error) {
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('dictation.capture', error, stackTrace);
       if (mounted && request == _request) {
         setState(() => _error = error is VoiceCaptureFailure
             ? error.message

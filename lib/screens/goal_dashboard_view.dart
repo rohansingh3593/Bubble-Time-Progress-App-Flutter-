@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -7,6 +8,9 @@ import '../utils/text_formatters.dart';
 
 import '../models/reward_money.dart';
 import '../services/hive_service.dart';
+import '../services/image_attachment_picker.dart';
+import '../services/local_recovery.dart';
+import '../services/recovery_diagnostics.dart';
 
 class GoalDashboardView extends StatefulWidget {
   final HiveService hiveService;
@@ -190,6 +194,8 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
   Future<void> _showGoalForm([RewardGoal? goal]) async {
     final formKey = GlobalKey<FormState>();
     bool saving = false;
+    bool picking = false;
+    final goalId = goal?.id ?? 'goal_${DateTime.now().microsecondsSinceEpoch}';
     String? error;
     final nameController = TextEditingController(text: goal?.name ?? '');
     final descriptionController =
@@ -218,6 +224,32 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
         RewardGoalMilestone(id: 'ms_100', percent: 100, title: 'Goal achieved'),
       ];
     }
+    Future<void> pickImage(ImageSource source, BuildContext dialogContext,
+        StateSetter update) async {
+      if (picking || saving || !dialogContext.mounted) return;
+      update(() {
+        picking = true;
+        error = null;
+      });
+      try {
+        final path = await pickDurableImage(source,
+            persist: widget.hiveService.persistPickedImage);
+        if (!dialogContext.mounted || path == null) return;
+        update(() {
+          if (!images.any((image) => image.path == path)) {
+            images.add(RewardGoalImage(path: path, dateAdded: DateTime.now()));
+          }
+        });
+      } catch (failure, stackTrace) {
+        recordRecoveryFailure('goal.attachment.pick', failure, stackTrace);
+        if (dialogContext.mounted) {
+          update(() => error = imageAttachmentFailureMessage(failure, source));
+        }
+      } finally {
+        if (dialogContext.mounted) update(() => picking = false);
+      }
+    }
+
     await showDialog<RewardGoal>(
       context: context,
       barrierDismissible: false,
@@ -388,32 +420,18 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                       runSpacing: 8,
                       children: [
                         OutlinedButton.icon(
-                          onPressed: () async {
-                            final path =
-                                await _pickGoalImage(ImageSource.gallery);
-                            if (path != null) {
-                              setDialogState(() => images = [
-                                    ...images,
-                                    RewardGoalImage(
-                                        path: path, dateAdded: DateTime.now())
-                                  ]);
-                            }
-                          },
+                          onPressed: picking || saving
+                              ? null
+                              : () => pickImage(
+                                  ImageSource.gallery, context, setDialogState),
                           icon: Icon(Icons.photo_library_outlined),
                           label: Text('Add from Gallery'),
                         ),
                         OutlinedButton.icon(
-                          onPressed: () async {
-                            final path =
-                                await _pickGoalImage(ImageSource.camera);
-                            if (path != null) {
-                              setDialogState(() => images = [
-                                    ...images,
-                                    RewardGoalImage(
-                                        path: path, dateAdded: DateTime.now())
-                                  ]);
-                            }
-                          },
+                          onPressed: picking || saving
+                              ? null
+                              : () => pickImage(
+                                  ImageSource.camera, context, setDialogState),
                           icon: Icon(Icons.photo_camera_outlined),
                           label: Text('Add from Camera'),
                         ),
@@ -489,9 +507,10 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                 onPressed: saving ? null : () => Navigator.pop(context),
                 child: Text('Cancel')),
             ElevatedButton(
-              onPressed: saving
+              onPressed: saving || picking
                   ? null
                   : () async {
+                      if (saving || picking || !context.mounted) return;
                       if (!formKey.currentState!.validate()) return;
                       final start = DateTime.tryParse(startDateController.text);
                       final deadline =
@@ -512,8 +531,7 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                       final savedAmount =
                           int.tryParse(savedController.text.trim()) ?? 0;
                       final result = RewardGoal(
-                        id: goal?.id ??
-                            'goal_${DateTime.now().microsecondsSinceEpoch}',
+                        id: goalId,
                         name: nameController.text.trim().isEmpty
                             ? 'Reward Goal'
                             : nameController.text.trim(),
@@ -524,7 +542,7 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                         deadline:
                             DateTime.tryParse(deadlineController.text.trim()),
                         imagePath: images.isEmpty ? '' : images.first.path,
-                        images: images,
+                        images: [...images],
                         milestones: milestones,
                         startDate:
                             DateTime.tryParse(startDateController.text.trim()),
@@ -537,13 +555,20 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                       );
                       try {
                         await widget.hiveService.saveRewardGoal(result);
-                        if (context.mounted) Navigator.pop(context, result);
-                      } catch (_) {
+                        if (context.mounted &&
+                            ModalRoute.of(context)?.isCurrent == true) {
+                          Navigator.pop(context, result);
+                        }
+                      } catch (failure, stackTrace) {
+                        recordRecoveryFailure('goal.save', failure, stackTrace);
                         if (context.mounted) {
-                          setDialogState(() {
-                            saving = false;
-                            error = 'Could not save. Please retry.';
-                          });
+                          setDialogState(() => error = localWriteMessage(
+                              failure,
+                              'Could not save this goal. Your changes are still here. Try again.'));
+                        }
+                      } finally {
+                        if (context.mounted) {
+                          setDialogState(() => saving = false);
                         }
                       }
                     },
@@ -610,14 +635,8 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
                     final image = goal.galleryImages[index];
                     return ClipRRect(
                       borderRadius: BorderRadius.circular(18),
-                      child: Image.file(File(image.path),
-                          width: 190,
-                          height: 150,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                              width: 190,
-                              color: Theme.of(context).colorScheme.surface,
-                              child: Icon(Icons.image_not_supported_outlined))),
+                      child:
+                          _GoalAttachment(image.path, width: 190, height: 150),
                     );
                   },
                 ),
@@ -655,20 +674,43 @@ class _GoalDashboardViewState extends State<GoalDashboardView> {
       ),
     );
   }
+}
 
-  Future<String?> _pickGoalImage(ImageSource source) async {
-    try {
-      final image = await ImagePicker().pickImage(
-          source: source, maxWidth: 1400, maxHeight: 1400, imageQuality: 88);
-      return image == null
-          ? null
-          : await widget.hiveService.persistPickedImage(image.path);
-    } catch (error) {
-      if (!mounted) return null;
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open image picker: $error')));
-      return null;
+class _GoalAttachment extends StatelessWidget {
+  const _GoalAttachment(this.path, {required this.width, required this.height});
+
+  final String path;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget placeholder(String message) => Tooltip(
+          message: message,
+          child: Container(
+            width: width,
+            height: height,
+            color: Theme.of(context).colorScheme.surface,
+            child: const Icon(Icons.image_not_supported_outlined),
+          ),
+        );
+
+    if (kIsWeb) {
+      return placeholder(
+          'Open the original image in the Android or Windows app.');
     }
+    return Image.file(File(path),
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (_, error, __) => placeholder(switch (error) {
+              PathNotFoundException() =>
+                'Image file missing. Reattach the original in Edit Goal.',
+              PathAccessException() =>
+                'Image file cannot be read. Check file access.',
+              _ =>
+                'Image could not be decoded. Choose a supported image in Edit Goal.',
+            }));
   }
 }
 
@@ -698,15 +740,7 @@ class _GoalImageThumb extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(14),
-                child: Image.file(File(image.path),
-                    width: 120,
-                    height: 82,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                        width: 120,
-                        height: 82,
-                        color: Theme.of(context).colorScheme.surface,
-                        child: Icon(Icons.image_not_supported_outlined))),
+                child: _GoalAttachment(image.path, width: 120, height: 82),
               ),
               if (isCover)
                 Positioned(
@@ -916,15 +950,8 @@ class _GoalCard extends StatelessWidget {
                             child: Icon(Icons.flag_outlined,
                                 color: Theme.of(context).colorScheme.primary,
                                 size: 32))
-                        : Image.file(File(goal.coverImagePath),
-                            width: 72,
-                            height: 72,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                                width: 72,
-                                height: 72,
-                                color: Theme.of(context).colorScheme.surface,
-                                child: Icon(Icons.flag_outlined))),
+                        : _GoalAttachment(goal.coverImagePath,
+                            width: 72, height: 72),
                   ),
                   SizedBox(width: 12),
                   Expanded(
