@@ -1,7 +1,8 @@
 allprojects {
     repositories {
-        google()
-        mavenCentral()
+        // The Flutter SDK plugin adds the engine's Maven repository.
+        google { content { excludeGroup("io.flutter") } }
+        mavenCentral { content { excludeGroup("io.flutter") } }
     }
 }
 
