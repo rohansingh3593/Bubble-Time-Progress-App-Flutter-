@@ -2,6 +2,24 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'recovery_diagnostics.dart';
+
+enum AttachmentIssue { missing, invalid, verification }
+
+class AttachmentCopyException extends FileSystemException {
+  AttachmentCopyException(this.issue)
+      : super(switch (issue) {
+          AttachmentIssue.missing =>
+            'This image file is missing. Choose it again.',
+          AttachmentIssue.invalid =>
+            'This image file is empty. Choose another image.',
+          AttachmentIssue.verification =>
+            'An attachment failed verification. Keep the original and choose another image.',
+        });
+
+  final AttachmentIssue issue;
+}
+
 /// Image files live beside the native Hive box so they share its app-private
 /// lifetime and can be included with it in backups.
 class DurableImageStore {
@@ -20,6 +38,13 @@ class DurableImageStore {
 
   Future<String> _persistImage(String path, {String? expectedDigest}) async {
     final source = File(path);
+    final sourceType = await FileSystemEntity.type(path);
+    if (sourceType == FileSystemEntityType.notFound) {
+      throw AttachmentCopyException(AttachmentIssue.missing);
+    }
+    if (sourceType != FileSystemEntityType.file) {
+      throw const FileSystemException('The attachment path is not a file.');
+    }
     if (await _entryType(directory.path) == FileSystemEntityType.notFound) {
       await directory.create(recursive: true);
     }
@@ -34,7 +59,7 @@ class DurableImageStore {
       final handle = await copy.open(mode: FileMode.append);
       try {
         if (await handle.length() == 0) {
-          throw const FileSystemException('The selected image is empty.');
+          throw AttachmentCopyException(AttachmentIssue.invalid);
         }
         await handle.flush();
       } finally {
@@ -42,19 +67,21 @@ class DurableImageStore {
       }
       final digest = (await sha256.bind(copy.openRead()).single).toString();
       if (expectedDigest != null && digest != expectedDigest) {
-        throw const FileSystemException(
-            'The original attachment failed verification.');
+        throw AttachmentCopyException(AttachmentIssue.verification);
       }
       final destination = _attachmentFile(digest);
       if (await _entryType(destination.path) != FileSystemEntityType.notFound) {
         if (await _matchesDigest(destination, digest)) return destination.path;
-        throw const FileSystemException(
-            'An existing attachment failed verification.');
+        throw AttachmentCopyException(AttachmentIssue.verification);
       }
       await copy.rename(destination.path);
       return destination.path;
     } finally {
-      await staging.delete(recursive: true);
+      try {
+        await staging.delete(recursive: true);
+      } on FileSystemException catch (error, stackTrace) {
+        recordRecoveryFailure('attachment.cleanup', error, stackTrace);
+      }
     }
   }
 
@@ -80,8 +107,9 @@ class DurableImageStore {
           } else if (source.isAbsolute && await source.exists()) {
             return await persistPickedImage(path);
           }
-        } on FileSystemException {
+        } on FileSystemException catch (error, stackTrace) {
           // Report the issue without discarding the reference or source file.
+          recordRecoveryFailure('attachment.recover', error, stackTrace);
         }
         _unavailable.add(digest ?? path);
         return path;

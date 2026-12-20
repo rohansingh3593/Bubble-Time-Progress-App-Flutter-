@@ -222,6 +222,44 @@ void main() {
     expect(capture.disposals, 1);
   });
 
+  testWidgets('a late dictation result cannot close the route under the dialog',
+      (tester) async {
+    final transcript = Completer<String>();
+    final capture = _FaultyCapture(transcript: transcript.future)..starts = 1;
+    addTearDown(capture.level.dispose);
+    final results = <String?>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(builder: (context) {
+        return TextButton(
+          onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+            builder: (routeContext) => Scaffold(
+                body: TextButton(
+              onPressed: () async => results.add(
+                  await showMagicDictation(routeContext, capture: capture)),
+              child: const Text('Open dictation'),
+            )),
+          )),
+          child: const Text('Open task editor'),
+        );
+      }),
+    ));
+    await tester.tap(find.text('Open task editor'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open dictation'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Record'));
+    await tester.pump();
+    await tester.tap(find.text('Stop and transcribe'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    transcript.complete('Discard this late transcription');
+    await tester.pumpAndSettle();
+    expect(find.text('Open dictation'), findsOneWidget);
+    expect(results, [null]);
+    expect(capture.disposals, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('suggestion times out, skips double taps and ignores late output',
       (tester) async {
     final work = Completer<MagicSuggestion>();
@@ -283,6 +321,9 @@ void main() {
 }
 
 class _FaultyCapture implements VoiceCapture {
+  _FaultyCapture({this.transcript});
+
+  final Future<String>? transcript;
   @override
   final ValueNotifier<double> level = ValueNotifier<double>(0);
   var starts = 0;
@@ -298,7 +339,8 @@ class _FaultyCapture implements VoiceCapture {
   }
 
   @override
-  Future<String> stopAndTranscribe({String language = ''}) async => '';
+  Future<String> stopAndTranscribe({String language = ''}) async =>
+      await transcript ?? '';
 
   @override
   Future<void> cancel() async {

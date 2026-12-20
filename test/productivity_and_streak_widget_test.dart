@@ -180,6 +180,55 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('failed reward goal save retains input and retries the same ID',
+      (tester) async {
+    await open(tester, ProductivityTimelineView(hiveService: service));
+    await tapBelow(tester, find.text('Profile, photos and reward budget'));
+    await tapBelow(tester, find.text('Add Goal'));
+    final dialog = find.byType(AlertDialog);
+    final fields =
+        find.descendant(of: dialog, matching: find.byType(TextField));
+    await tester.enterText(fields.at(0), 'Synthetic reward');
+    await tester.enterText(fields.at(1), '25');
+    service.failNextGoalSave = true;
+    final save = find.widgetWithText(ElevatedButton, 'Save Goal');
+    await tapAndWaitForHive(tester, save, () => service.goalSaveIds.isNotEmpty,
+        expected: 'The failing write was attempted');
+    expect(dialog, findsOneWidget);
+    expect(service.getRewardGoals(), isEmpty);
+    expect(tester.widget<TextField>(fields.at(0)).controller!.text,
+        'Synthetic reward');
+    expect(find.text('Could not save the goal. Please retry.'), findsOneWidget);
+    await tapAndWaitForHive(tester, save,
+        () => service.getRewardGoals().length == 1 && !tester.any(dialog),
+        expected: 'The retained draft can be saved');
+    expect(service.goalSaveIds, hasLength(2));
+    expect(service.goalSaveIds.toSet(), hasLength(1));
+    expect(service.getRewardGoals().single.name, 'Synthetic reward');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('repeating reward ledger operations debits each intent once', () async {
+    await service.addTask(today, doneTask('Earn fixture rewards', today));
+    final goal = RewardGoal(
+      id: 'fixture-fund-goal',
+      name: 'Fixture reward',
+      targetAmountRupees: 5,
+      createdAt: today,
+    );
+    await service.saveRewardGoal(goal);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await service.withdrawRewardMoney(
+          amountRupees: 1, reason: 'Fixture', operationId: 'fixture-withdraw');
+      await service.fundRewardGoal(
+          goal: goal, amountRupees: 1, operationId: 'fixture-fund');
+    }
+    expect(service.getRewardLedgerEntries().map((entry) => entry.id),
+        unorderedEquals(['fixture-withdraw', 'fixture-fund']));
+    expect(service.getRewardGoals().single.savedAmountRupees, 1);
+  });
+
   testWidgets('progress counts follow the selected calendar period',
       (tester) async {
     final previousYear = DateTime(today.year - 1, 12, 31);
@@ -507,6 +556,18 @@ class _ObservedHiveService extends HiveService {
 
   int taskUpdates = 0;
   int journeySaves = 0;
+  bool failNextGoalSave = false;
+  final goalSaveIds = <String>[];
+
+  @override
+  Future<void> saveRewardGoal(RewardGoal goal) async {
+    goalSaveIds.add(goal.id);
+    if (failNextGoalSave) {
+      failNextGoalSave = false;
+      throw const FileSystemException('Synthetic goal write failure');
+    }
+    await super.saveRewardGoal(goal);
+  }
 
   @override
   Future<bool> updateTaskByReference(Task original, Task updated) async {

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/user_profile.dart';
@@ -69,17 +70,12 @@ class ProfileAvatar extends StatelessWidget {
 
   Widget _avatarContent(BuildContext context) {
     final path = profile.profilePhotoPath.trim();
-    if (path.isNotEmpty) {
-      final file = File(path);
-      if (file.existsSync()) {
-        return Image.file(
-          file,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) => _fallbackAvatar(),
-        );
-      }
-    }
-    return _fallbackAvatar();
+    if (path.isEmpty || kIsWeb) return _fallbackAvatar();
+    return Image.file(
+      File(path),
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) => _fallbackAvatar(),
+    );
   }
 
   Widget _fallbackAvatar() {

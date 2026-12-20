@@ -7,6 +7,24 @@ import 'package:momentum/models/task_model.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:path_provider/path_provider.dart';
 
+Future<void> _tapVisible(WidgetTester tester, Finder finder,
+    {bool settle = true}) async {
+  final target = finder.hitTestable();
+  final wait = Stopwatch()..start();
+  // Route animations and Android keyboard insets can move or cover a control
+  // after its text is discoverable.
+  while (target.evaluate().length != 1 &&
+      wait.elapsed < const Duration(seconds: 15)) {
+    if (finder.evaluate().length == 1) {
+      await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(target, findsOneWidget, reason: 'Control did not become tappable');
+  await tester.tap(target);
+  if (settle) await tester.pumpAndSettle();
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -38,13 +56,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<void> tap(Finder finder, {bool settle = true}) async {
-      expect(finder, findsOneWidget);
-      await tester.ensureVisible(finder);
-      await tester.pump();
-      await tester.tap(finder);
-      if (settle) await tester.pumpAndSettle();
-    }
+    Future<void> tap(Finder finder, {bool settle = true}) =>
+        _tapVisible(tester, finder, settle: settle);
 
     Future<void> waitFor(Finder finder, {int count = 1}) async {
       final clock = Stopwatch()..start();
@@ -194,19 +207,7 @@ void main() {
     final assumption = find.widgetWithText(TextField, 'Assumptions');
     await input(assumption, 'Planning with current references.');
     final applyEstimate = find.widgetWithText(FilledButton, 'Apply to task');
-    final tappableEstimate = applyEstimate.hitTestable();
-    final applyWait = Stopwatch()..start();
-    while (tappableEstimate.evaluate().isEmpty &&
-        applyWait.elapsed < const Duration(seconds: 15)) {
-      // The footer moves when the Android keyboard closes.
-      if (applyEstimate.evaluate().length == 1) {
-        await Scrollable.ensureVisible(tester.element(applyEstimate),
-            alignment: 0.5);
-      }
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    expect(tappableEstimate, findsOneWidget);
-    await tester.tap(tappableEstimate);
+    await tap(applyEstimate, settle: false);
     await waitFor(assumption, count: 0);
     await waitFor(find.text('Planning with current references.'));
     final range = storage.findStoredTask(existing.id)?.magicEstimate;
@@ -255,13 +256,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<void> tap(Finder finder) async {
-      expect(finder, findsOneWidget);
-      await tester.ensureVisible(finder);
-      await tester.pump();
-      await tester.tap(finder);
-      await tester.pumpAndSettle();
-    }
+    Future<void> tap(Finder finder) => _tapVisible(tester, finder);
 
     await mount();
     final magic = find.byTooltip('Magic Todo for Review the briefing');

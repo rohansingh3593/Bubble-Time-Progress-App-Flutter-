@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:momentum/main.dart';
 import 'package:momentum/models/motivation_motto.dart';
 import 'package:momentum/screens/motivation_motto_dashboard_view.dart';
 import 'package:momentum/services/hive_service.dart';
@@ -214,6 +216,110 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('failed reminder preference retains the selection for retry',
+      (tester) async {
+    final store = await _openStore(tester);
+    await _mount(tester, store);
+    await tapVisible(tester, find.text('Reminder settings'));
+    final dropdown = find.byType(DropdownButtonFormField<int>);
+    await tapVisible(tester, dropdown);
+    store.failNextReminderSettings = true;
+    await tapAndWaitForHive(
+      tester,
+      find.text('2 hours').hitTestable().last,
+      () => store.reminderSettingsAttempts == 1,
+      expected: 'The selected frequency was attempted once',
+    );
+    expect(store.getMottoReminderSettings().frequencyMinutes, 15);
+    expect(
+        tester
+            .widget<DropdownButton<int>>(find.byType(DropdownButton<int>))
+            .value,
+        15);
+    final retry = find.widgetWithText(TextButton, 'Retry');
+    expect(retry, findsOneWidget);
+    await tapAndWaitForHive(
+      tester,
+      retry,
+      () =>
+          store.getMottoReminderSettings().frequencyMinutes == 120 &&
+          !tester.any(retry),
+      expected: 'Retry persists the original selection',
+    );
+    expect(store.reminderSettingsAttempts, 2);
+    await _restart(tester, store);
+    expect(store.getMottoReminderSettings().frequencyMinutes, 120);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'failed reminder history retries once and later alerts still open',
+      (tester) async {
+    final store = await _openStore(tester);
+    final first = MotivationMotto(
+      id: 'motto_test_first',
+      quote: 'Synthetic first',
+      createdAt: DateTime.utc(2026, 1, 1),
+    );
+    final second = MotivationMotto(
+      id: 'motto_test_second',
+      quote: 'Synthetic second',
+      createdAt: DateTime.utc(2026, 1, 2),
+    );
+    await tester.runAsync(() async {
+      await store.saveMotivationMotto(first);
+      await store.saveMotivationMotto(second);
+      await store.saveMottoReminderSettings(
+        const MottoReminderSettings(popupEnabled: true),
+      );
+      await Hive.box<List>(store.boxName).close();
+      await store.init();
+    });
+    final initial = store.getNextMotivationMotto()!;
+    final next = store.getNextMotivationMotto(excludeId: initial.id)!;
+    int count(String id) => store
+        .getMotivationMottos()
+        .singleWhere((motto) => motto.id == id)
+        .showCount;
+    store.failNextReminderHistory = true;
+    await tester.pumpWidget(MaterialApp(home: MainScreen(hiveService: store)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(minutes: 15));
+    await tester.pumpAndSettle();
+
+    final heading = find.textContaining('Daily Motivation');
+    final retry = find.widgetWithText(TextButton, 'Retry');
+    expect(heading, findsOneWidget);
+    expect(retry, findsOneWidget);
+    expect(count(initial.id), 0);
+    await tapAndWaitForHive(
+      tester,
+      retry,
+      () => count(initial.id) == 1 && !tester.any(retry),
+      expected: 'Retry records just one appearance of the same quote',
+    );
+    expect(store.reminderHistoryAttempts, [initial.id, initial.id]);
+
+    store.failNextReminderHistory = true;
+    await tapVisible(tester, find.widgetWithText(TextButton, 'Next Quote'));
+    expect(retry, findsOneWidget);
+    expect(find.text(initial.quote), findsWidgets);
+    expect(count(next.id), 0);
+    await tapVisible(tester, find.widgetWithText(TextButton, 'Close'));
+    expect(heading, findsNothing);
+    await tester.pump(const Duration(minutes: 15));
+    await tester.pumpAndSettle();
+    expect(heading, findsOneWidget);
+    expect(store.reminderHistoryAttempts,
+        [initial.id, initial.id, next.id, next.id]);
+    await tester.runAsync(() => store.reminderHistoryWrite!);
+    await tester.pumpAndSettle();
+    expect(count(next.id), 1);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 }
 
 Finder _field(String label) => find.byWidgetPredicate(
@@ -225,7 +331,7 @@ Future<_MottoStore> _openStore(WidgetTester tester) async {
   tester.view.physicalSize = const Size(530, 1050);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
-  final store = _MottoStore();
+  final store = (await tester.runAsync(() async => _MottoStore()))!;
   final directory = (await tester.runAsync(
     () => Directory.systemTemp.createTemp('momentum-motto-'),
   ))!;
@@ -261,6 +367,34 @@ class _MottoStore extends HiveService {
             boxName: 'motto_widget_qa', apiBaseUrl: '', webSocketUrl: '');
 
   bool failNextSave = false;
+  bool failNextReminderSettings = false;
+  bool failNextReminderHistory = false;
+  int reminderSettingsAttempts = 0;
+  final reminderHistoryAttempts = <String>[];
+  final _ioZone = Zone.current;
+  Future<void>? reminderHistoryWrite;
+
+  @override
+  Future<void> saveMottoReminderSettings(MottoReminderSettings settings) async {
+    reminderSettingsAttempts++;
+    if (failNextReminderSettings) {
+      failNextReminderSettings = false;
+      throw const FileSystemException(
+          'Fixture reminder preference write failed');
+    }
+    await super.saveMottoReminderSettings(settings);
+  }
+
+  @override
+  Future<void> markMotivationMottoShown(String id) async {
+    reminderHistoryAttempts.add(id);
+    if (failNextReminderHistory) {
+      failNextReminderHistory = false;
+      throw const FileSystemException('Fixture reminder history write failed');
+    }
+    await (reminderHistoryWrite =
+        _ioZone.run(() => super.markMotivationMottoShown(id)));
+  }
 
   @override
   Future<void> saveMotivationMotto(MotivationMotto motto) async {

@@ -227,6 +227,25 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(broadcast, 2)
         second.send_text.assert_awaited_once()
 
+    async def test_stalled_broadcast_closes_socket_without_blocking_owner_peer(self):
+        manager = main.WebSocketManager()
+
+        async def stall(_message):
+            await asyncio.Future()
+
+        first = SimpleNamespace(send_text=AsyncMock(side_effect=stall), close=AsyncMock())
+        peer = SimpleNamespace(send_text=AsyncMock())
+        other_owner = SimpleNamespace(send_text=AsyncMock())
+        manager.connect("alice", first)
+        manager.connect("alice", peer)
+        manager.connect("bob", other_owner)
+        with patch("websocket_manager.SOCKET_SEND_TIMEOUT_SECONDS", 0.01):
+            await asyncio.wait_for(manager.broadcast("alice", {"event": "task_updated"}), 0.5)
+        first.close.assert_awaited_once_with(code=1011)
+        peer.send_text.assert_awaited_once()
+        other_owner.send_text.assert_not_awaited()
+        self.assertEqual(manager.active_connections["alice"], [peer])
+
     async def test_startup_without_configured_legacy_owner_preserves_records(self):
         collection = TaskCollection()
         with (
@@ -341,8 +360,9 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                 ))[0], 422)
             with patch.object(collection, "find_one_and_update",
                               side_effect=RuntimeError("fixture write failure")):
-                with self.assertRaisesRegex(RuntimeError, "fixture write failure"):
-                    await request(headers, "PUT", "/tasks/owned", {"done": True})
+                code, response = await request(headers, "PUT", "/tasks/owned", {"done": True})
+                self.assertEqual(code, 500)
+                self.assertEqual(response, {"detail": "The server could not complete the request."})
             broadcast.assert_not_awaited()
 
     async def test_complete_snapshot_is_opt_in_and_owner_scoped(self):

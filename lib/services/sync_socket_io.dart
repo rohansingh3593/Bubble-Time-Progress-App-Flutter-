@@ -2,6 +2,10 @@ import 'dart:io';
 
 import 'package:web_socket_channel/io.dart';
 
+bool isSyncTlsFailure(Object error) => error is TlsException;
+
+bool isSyncNetworkFailure(Object error) => error is SocketException;
+
 IOWebSocketChannel connectSyncSocket(Uri uri) {
   final client = _SyncHandshakeClient();
   final socket = WebSocket.connect(uri.toString(), customClient: client)

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:hive/hive.dart' show HiveError;
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/instruction.dart';
@@ -8,6 +9,8 @@ import '../models/task_step.dart';
 import '../models/task_estimate.dart';
 import '../screens/magic_todo/magic_todo_screen.dart';
 import '../services/hive_service.dart';
+import '../services/local_recovery.dart';
+import '../services/recovery_diagnostics.dart';
 import '../services/voice_task_service.dart';
 import '../utils/calendar_dates.dart';
 import '../utils/entity_id.dart';
@@ -77,6 +80,7 @@ Future<Task?> showTaskFormDialog(
   final isEditing = initialTask != null;
   final taskId = initialTask?.id ?? newEntityId();
   bool saving = false;
+  Task? committedTask;
   bool advanced = isEditing;
   String? nameError;
   String? saveError;
@@ -249,7 +253,12 @@ Future<Task?> showTaskFormDialog(
 
   bool confirmingExit = false;
   Future<void> cancel(BuildContext dialogContext) async {
-    if (saving || confirmingExit) return;
+    if (saving ||
+        confirmingExit ||
+        !dialogContext.mounted ||
+        ModalRoute.of(dialogContext)?.isCurrent != true) {
+      return;
+    }
     if (nameController.text.trim().isNotEmpty ||
         descriptionController.text.trim().isNotEmpty ||
         isEditing ||
@@ -257,24 +266,34 @@ Future<Task?> showTaskFormDialog(
         taskTime != originalTaskTime ||
         repeatTask) {
       confirmingExit = true;
-      final discard = await showDialog<bool>(
-          context: dialogContext,
-          builder: (confirmContext) => AlertDialog(
-                title: const Text('Discard task changes?'),
-                content: const Text('Your changes have not been saved.'),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(confirmContext, false),
-                      child: const Text('Keep editing')),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(confirmContext, true),
-                      child: const Text('Discard'))
-                ],
-              ));
-      confirmingExit = false;
+      final bool? discard;
+      try {
+        discard = await showDialog<bool>(
+            context: dialogContext,
+            builder: (confirmContext) => AlertDialog(
+                  title: Text(committedTask == null
+                      ? 'Discard task changes?'
+                      : 'Discard unsaved instructions?'),
+                  content: Text(committedTask == null
+                      ? 'Your changes have not been saved.'
+                      : 'The task and any instructions already saved will be kept.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(confirmContext, false),
+                        child: const Text('Keep editing')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(confirmContext, true),
+                        child: const Text('Discard'))
+                  ],
+                ));
+      } finally {
+        confirmingExit = false;
+      }
       if (discard != true) return;
     }
-    if (dialogContext.mounted) Navigator.pop(dialogContext);
+    if (dialogContext.mounted) {
+      _closeTaskEditorDialog(dialogContext, committedTask);
+    }
   }
 
   RawDialogRoute<Object?>? dialogRoute;
@@ -296,7 +315,7 @@ Future<Task?> showTaskFormDialog(
                   borderRadius: BorderRadius.circular(22)),
               title: Text(title),
               content: AbsorbPointer(
-                  absorbing: saving,
+                  absorbing: saving || committedTask != null,
                   child: SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -309,7 +328,7 @@ Future<Task?> showTaskFormDialog(
                           ),
                         TextField(
                           controller: nameController,
-                          enabled: !saving,
+                          enabled: !saving && committedTask == null,
                           decoration: InputDecoration(
                               errorText: nameError,
                               labelText: 'Task Name *',
@@ -449,10 +468,6 @@ Future<Task?> showTaskFormDialog(
                                   ? 'Hide options'
                                   : 'Repeat and more options'),
                             )),
-                        if (saveError != null)
-                          Text(saveError!,
-                              style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error)),
                         if (advanced) ...[
                           TextField(
                             controller: descriptionController,
@@ -1197,6 +1212,16 @@ Future<Task?> showTaskFormDialog(
                     ),
                   )),
               actions: [
+                if (saveError case final message?)
+                  SizedBox(
+                    width: double.infinity,
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(message,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error)),
+                    ),
+                  ),
                 if (isEditing &&
                     initialTask.repeatTask == false &&
                     onDelete != null)
@@ -1204,17 +1229,21 @@ Future<Task?> showTaskFormDialog(
                     onPressed: saving
                         ? null
                         : () async {
+                          if (saving || confirmingExit || route?.isCurrent != true) {
+                            return;
+                          }
+                          setDialogState(() {
+                            saving = true;
+                            saveError = null;
+                          });
+                          try {
                             if (onRestore != null) {
-                              setDialogState(() => saving = true);
                               final removed = await recoverableDelete(context,
                                   label: 'task',
                                   remove: onDelete,
                                   restore: onRestore);
-                              if (!context.mounted) return;
-                              if (removed) {
-                                Navigator.of(context).pop();
-                              } else {
-                                setDialogState(() => saving = false);
+                              if (removed && context.mounted) {
+                                _closeTaskEditorDialog(context);
                               }
                               return;
                             }
@@ -1239,23 +1268,23 @@ Future<Task?> showTaskFormDialog(
                                 ],
                               ),
                             );
-                            if (confirmed == true) {
-                              setDialogState(() => saving = true);
-                              try {
-                                await onDelete();
-                                if (context.mounted) {
-                                  Navigator.of(context).pop();
-                                }
-                              } catch (_) {
-                                if (context.mounted) {
-                                  setDialogState(() {
-                                    saving = false;
-                                    saveError =
-                                        'Could not delete. Your task is still here. Please retry.';
-                                  });
-                                }
-                              }
+                            if (confirmed == true &&
+                                context.mounted &&
+                                route?.isActive == true) {
+                              await onDelete();
+                              if (context.mounted) _closeTaskEditorDialog(context);
                             }
+                          } catch (error, stackTrace) {
+                            recordRecoveryFailure(
+                                'task.form.delete', error, stackTrace);
+                            saveError = localWriteMessage(error,
+                                'Could not finish deleting the task. Check the task and retry.');
+                          } finally {
+                            saving = false;
+                            if (context.mounted && route?.isActive == true) {
+                              setDialogState(() {});
+                            }
+                          }
                           },
                     child: const Text('Delete Task',
                         style: TextStyle(color: Colors.redAccent)),
@@ -1270,6 +1299,9 @@ Future<Task?> showTaskFormDialog(
                   onPressed: saving
                       ? null
                       : () async {
+                          if (saving || confirmingExit || route?.isCurrent != true) {
+                            return;
+                          }
                           final name = nameController.text.trim();
                           if (name.isEmpty) {
                             setDialogState(
@@ -1332,7 +1364,7 @@ Future<Task?> showTaskFormDialog(
                             nameError = null;
                           });
                           try {
-                            final result = Task(
+                            final result = committedTask ?? Task(
                               id: taskId,
                               legacyCloudId: initialTask?.legacyCloudId,
                               recurringSeriesId: initialTask?.recurringSeriesId,
@@ -1365,28 +1397,50 @@ Future<Task?> showTaskFormDialog(
                               routineEnabled:
                                   repeatTask ? routineEnabled : true,
                             );
-                            if (onSave != null) await onSave(result);
-                            for (final instruction in draftInstructions) {
+                            if (onSave != null && committedTask == null) {
+                              await onSave(result);
+                              committedTask = result;
+                            }
+                            while (draftInstructions.isNotEmpty) {
+                              final instruction = draftInstructions.first;
                               await hiveService.saveInstruction(
                                 instruction.copyWith(
-                                    linkedTask:
-                                        InstructionRule.encodeLinks([name])),
+                                    linkedTask: InstructionRule.encodeLinks(
+                                        [result.task])),
                               );
+                              draftInstructions.removeAt(0);
                             }
                             if (context.mounted) {
-                              Navigator.of(context).pop(result);
+                              _closeTaskEditorDialog(context, result);
                             }
-                          } catch (_) {
-                            if (context.mounted) {
-                              setDialogState(() {
-                                saving = false;
-                                saveError =
-                                    'Could not save. Your input is still here. Please retry.';
-                              });
+                          } catch (error, stackTrace) {
+                            recordRecoveryFailure(
+                                committedTask == null
+                                    ? 'task.form.save'
+                                    : 'task.form.save_instructions',
+                                error,
+                                stackTrace);
+                            if (committedTask == null) {
+                              saveError = localWriteMessage(error,
+                                  'Could not save. Your input is still here. Please retry.');
+                            } else {
+                              final instructionError = localWriteMessage(error,
+                                  'Retry saving the remaining instructions.');
+                              saveError =
+                                  'Task saved. Some instructions could not be saved. $instructionError';
+                            }
+                          } finally {
+                            saving = false;
+                            if (context.mounted && route?.isActive == true) {
+                              setDialogState(() {});
                             }
                           }
                         },
-                  child: Text(saving ? 'Saving...' : actionLabel),
+                  child: Text(saving
+                      ? 'Saving...'
+                      : committedTask == null
+                          ? actionLabel
+                          : 'Retry instructions'),
                 ),
               ],
             )),
@@ -1400,6 +1454,18 @@ Future<Task?> showTaskFormDialog(
     for (final phase in projectPhases) {
       phase.dispose();
     }
+  }
+}
+
+void _closeTaskEditorDialog(BuildContext context, [Object? result]) {
+  if (!context.mounted) return;
+  final route = ModalRoute.of(context);
+  final navigator = route?.navigator;
+  if (route == null || navigator == null || !route.isActive) return;
+  if (route.isCurrent) {
+    navigator.pop(result);
+  } else {
+    navigator.removeRoute(route, result);
   }
 }
 
@@ -1422,8 +1488,17 @@ class _TaskInstructionSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final linked =
-        draftInstructions ?? _linkedInstructionsForTask(hiveService, taskName);
+    final List<InstructionRule> linked;
+    try {
+      linked =
+          draftInstructions ?? _linkedInstructionsForTask(hiveService, taskName);
+    } on HiveError catch (error, stackTrace) {
+      recordRecoveryFailure('task.instructions.load', error, stackTrace);
+      return const _TaskFormSection(
+        child: Text(
+            'Task instructions are unavailable. Reopen the task when storage is available.'),
+      );
+    }
     final isDraftMode = draftInstructions != null;
     return _TaskFormSection(
       child: Column(
@@ -1484,6 +1559,7 @@ class _TaskInstructionSection extends StatelessWidget {
                         initialInstruction: instruction,
                         saveImmediately: !isDraftMode,
                       );
+                      if (!context.mounted) return;
                       if (updated != null && isDraftMode) {
                         draftInstructions![index] = updated;
                       }
@@ -1494,7 +1570,7 @@ class _TaskInstructionSection extends StatelessWidget {
                       } else {
                         await hiveService.deleteInstruction(instruction.id);
                       }
-                      onChanged();
+                      if (context.mounted) onChanged();
                     } else if (action == 'up' && isDraftMode && index > 0) {
                       final drafts = draftInstructions!;
                       final item = drafts.removeAt(index);
@@ -1538,6 +1614,7 @@ class _TaskInstructionSection extends StatelessWidget {
                           phaseNames,
                           saveImmediately: !isDraftMode,
                         );
+                        if (!context.mounted) return;
                         if (instruction != null && isDraftMode) {
                           draftInstructions!.add(instruction);
                         }
@@ -1593,194 +1670,269 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
       ? initialInstruction!.options
       : const [
           InstructionOption(
-              id: 'option_normal',
-              name: 'Normal Juice',
-              bonusPoints: 10,
-              pointsEarned: 2,
-              emoji: '🥤'),
+            id: 'option_normal',
+            name: 'Normal Juice',
+            bonusPoints: 10,
+            pointsEarned: 2,
+            emoji: '🥤',
+          ),
           InstructionOption(
-              id: 'option_beetroot',
-              name: 'Beetroot Juice',
-              bonusPoints: 20,
-              pointsEarned: 5,
-              emoji: '🥤'),
+            id: 'option_beetroot',
+            name: 'Beetroot Juice',
+            bonusPoints: 20,
+            pointsEarned: 5,
+            emoji: '🥤',
+          ),
           InstructionOption(
-              id: 'option_orange',
-              name: 'Orange Juice',
-              bonusPoints: 40,
-              pointsEarned: 8,
-              emoji: '🍊'),
+            id: 'option_orange',
+            name: 'Orange Juice',
+            bonusPoints: 40,
+            pointsEarned: 8,
+            emoji: '🍊',
+          ),
           InstructionOption(
-              id: 'option_amla',
-              name: 'Amla Juice',
-              bonusPoints: 50,
-              pointsEarned: 10,
-              emoji: '🥤'),
+            id: 'option_amla',
+            name: 'Amla Juice',
+            bonusPoints: 50,
+            pointsEarned: 10,
+            emoji: '🥤',
+          ),
         ];
   var enabled = initialInstruction?.enabled ?? true;
   var streakTracking = initialInstruction?.streakTracking ?? true;
   var colorValue = initialInstruction?.colorValue ?? 0xFF43A047;
   var linkedPhase = initialInstruction?.linkedPhase ?? '';
   var instructionImagePaths = [
-    ...(initialInstruction?.imagePaths ?? const <String>[])
+    ...(initialInstruction?.imagePaths ?? const <String>[]),
   ];
   var instructionCoverImagePath = initialInstruction?.coverImagePath ?? '';
-  final instruction = await showDialog<InstructionRule>(
+  DateTime? firstSaveTime;
+  var saving = false;
+  var pickingImages = false;
+  String? failureMessage;
+  return showDialog<InstructionRule>(
     context: context,
     builder: (context) => StatefulBuilder(
-      builder: (context, setDialogState) => AlertDialog(
-        title: Text(initialInstruction == null
-            ? 'Add Task Instruction'
-            : 'Edit Task Instruction'),
-        content: SingleChildScrollView(
+      builder: (context, setDialogState) {
+        final route = ModalRoute.of(context);
+        final content = SingleChildScrollView(
           child: SizedBox(
             width: 420,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextFormField(
-                    initialValue: name,
-                    onChanged: (value) => name = value,
-                    decoration:
-                        const InputDecoration(labelText: 'Instruction Name')),
+                  initialValue: name,
+                  onChanged: (value) => name = value,
+                  decoration: const InputDecoration(
+                    labelText: 'Instruction Name',
+                  ),
+                ),
                 TextFormField(
-                    initialValue: description,
-                    onChanged: (value) => description = value,
-                    maxLines: 2,
-                    decoration:
-                        const InputDecoration(labelText: 'Description')),
+                  initialValue: description,
+                  onChanged: (value) => description = value,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Description'),
+                ),
                 const SizedBox(height: 12),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Instruction Images (${instructionImagePaths.length})',
-                        style: const TextStyle(fontWeight: FontWeight.w900)),
+                    Text(
+                      'Instruction Images (${instructionImagePaths.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w900),
+                    ),
                     const SizedBox(height: 4),
                     TextButton.icon(
                       style: TextButton.styleFrom(
-                          padding: EdgeInsets.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                      onPressed: () async {
-                        final picked = await ImagePicker().pickMultiImage();
-                        if (picked.isEmpty) return;
-                        setDialogState(() {
-                          instructionImagePaths = [
-                            ...instructionImagePaths,
-                            ...picked.map((image) => image.path)
-                          ];
-                          if (instructionCoverImagePath.isEmpty &&
-                              instructionImagePaths.isNotEmpty) {
-                            instructionCoverImagePath =
-                                instructionImagePaths.first;
-                          }
-                        });
-                      },
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: saving || pickingImages
+                          ? null
+                          : () async {
+                              if (saving || pickingImages) return;
+                              setDialogState(() {
+                                pickingImages = true;
+                                failureMessage = null;
+                              });
+                              try {
+                                final picked = await ImagePicker()
+                                    .pickMultiImage();
+                                if (!context.mounted ||
+                                    route?.isActive != true ||
+                                    picked.isEmpty) {
+                                  return;
+                                }
+                                instructionImagePaths = [
+                                  ...instructionImagePaths,
+                                  ...picked.map((image) => image.path),
+                                ];
+                                if (instructionCoverImagePath.isEmpty) {
+                                  instructionCoverImagePath =
+                                      instructionImagePaths.first;
+                                }
+                              } catch (error, stackTrace) {
+                                recordRecoveryFailure(
+                                  'task.instruction.pick_images',
+                                  error,
+                                  stackTrace,
+                                );
+                                failureMessage = 'Could not open images. Check access and try again.';
+                              } finally {
+                                pickingImages = false;
+                                if (context.mounted &&
+                                    route?.isActive == true) {
+                                  setDialogState(() {});
+                                }
+                              }
+                            },
                       icon: const Icon(Icons.add_photo_alternate_outlined),
-                      label: Text(instructionImagePaths.isEmpty
-                          ? 'Add Images'
-                          : 'Add More Images'),
+                      label: Text(
+                        instructionImagePaths.isEmpty
+                            ? 'Add Images'
+                            : 'Add More Images',
+                      ),
                     ),
                   ],
                 ),
                 if (instructionImagePaths.isEmpty)
                   const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('No instruction images added yet.',
-                          style: TextStyle(
-                              color: Colors.black54,
-                              fontWeight: FontWeight.w700)))
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'No instruction images added yet.',
+                      style: TextStyle(
+                        color: Colors.black54,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  )
                 else
-                  ...instructionImagePaths.map((path) => ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                            path == instructionCoverImagePath
-                                ? Icons.star_rounded
-                                : Icons.image_outlined,
-                            color: path == instructionCoverImagePath
-                                ? Colors.amber
-                                : null),
-                        title: Text(path.split('/').last,
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(path == instructionCoverImagePath
+                  ...instructionImagePaths.map(
+                    (path) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        path == instructionCoverImagePath
+                            ? Icons.star_rounded
+                            : Icons.image_outlined,
+                        color: path == instructionCoverImagePath
+                            ? Colors.amber
+                            : null,
+                      ),
+                      title: Text(
+                        path.split('/').last,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        path == instructionCoverImagePath
                             ? 'Cover image'
-                            : 'Instruction image'),
-                        trailing: Wrap(
-                          spacing: 2,
-                          children: [
-                            IconButton(
-                                tooltip: 'View',
-                                icon: const Icon(Icons.visibility_outlined,
-                                    size: 18),
-                                onPressed: () =>
-                                    _showOptionImagePathDialog(context, path)),
-                            IconButton(
-                                tooltip: 'Change Cover',
-                                icon: const Icon(Icons.star_border_rounded,
-                                    size: 18),
-                                onPressed: () => setDialogState(
-                                    () => instructionCoverImagePath = path)),
-                            IconButton(
-                              tooltip: 'Remove',
-                              icon: const Icon(Icons.delete_outline, size: 18),
-                              onPressed: () => setDialogState(() {
-                                instructionImagePaths = instructionImagePaths
-                                    .where((item) => item != path)
-                                    .toList();
-                                if (instructionCoverImagePath == path) {
-                                  instructionCoverImagePath =
-                                      instructionImagePaths.isEmpty
-                                          ? ''
-                                          : instructionImagePaths.first;
-                                }
-                              }),
+                            : 'Instruction image',
+                      ),
+                      trailing: Wrap(
+                        spacing: 2,
+                        children: [
+                          IconButton(
+                            tooltip: 'View',
+                            icon: const Icon(
+                              Icons.visibility_outlined,
+                              size: 18,
                             ),
-                          ],
-                        ),
-                      )),
+                            onPressed: () =>
+                                _showOptionImagePathDialog(context, path),
+                          ),
+                          IconButton(
+                            tooltip: 'Change Cover',
+                            icon: const Icon(
+                              Icons.star_border_rounded,
+                              size: 18,
+                            ),
+                            onPressed: () => setDialogState(
+                              () => instructionCoverImagePath = path,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Remove',
+                            icon: const Icon(Icons.delete_outline, size: 18),
+                            onPressed: () => setDialogState(() {
+                              instructionImagePaths = instructionImagePaths
+                                  .where((item) => item != path)
+                                  .toList();
+                              if (instructionCoverImagePath == path) {
+                                instructionCoverImagePath =
+                                    instructionImagePaths.isEmpty
+                                    ? ''
+                                    : instructionImagePaths.first;
+                              }
+                            }),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (phaseNames.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
                     isExpanded: true,
-                    initialValue:
-                        linkedPhase.isEmpty ? '__whole_task__' : linkedPhase,
+                    initialValue: linkedPhase.isEmpty
+                        ? '__whole_task__'
+                        : linkedPhase,
                     decoration: const InputDecoration(labelText: 'Attach To'),
                     items: [
                       const DropdownMenuItem(
-                          value: '__whole_task__', child: Text('Whole Task')),
-                      ...phaseNames.map((phase) => DropdownMenuItem(
-                          value: phase, child: Text('Phase: $phase'))),
+                        value: '__whole_task__',
+                        child: Text('Whole Task'),
+                      ),
+                      ...phaseNames.map(
+                        (phase) => DropdownMenuItem(
+                          value: phase,
+                          child: Text('Phase: $phase'),
+                        ),
+                      ),
                     ],
-                    onChanged: (value) => setDialogState(() => linkedPhase =
-                        value == '__whole_task__' ? '' : value ?? ''),
+                    onChanged: (value) => setDialogState(
+                      () => linkedPhase = value == '__whole_task__'
+                          ? ''
+                          : value ?? '',
+                    ),
                   ),
                 ],
                 DropdownButtonFormField<String>(
                   isExpanded: true,
                   initialValue: instructionType,
-                  decoration:
-                      const InputDecoration(labelText: 'Instruction Type'),
+                  decoration: const InputDecoration(
+                    labelText: 'Instruction Type',
+                  ),
                   items: const [InstructionRule.typeMultipleOption]
-                      .map((item) =>
-                          DropdownMenuItem(value: item, child: Text(item)))
+                      .map(
+                        (item) =>
+                            DropdownMenuItem(value: item, child: Text(item)),
+                      )
                       .toList(),
                   onChanged: (value) => setDialogState(
-                      () => instructionType = value ?? instructionType),
+                    () => instructionType = value ?? instructionType,
+                  ),
                 ),
                 DropdownButtonFormField<String>(
                   isExpanded: true,
                   initialValue: repeatType,
                   decoration: const InputDecoration(labelText: 'Repeat Type'),
-                  items: const [
-                    InstructionRule.repeatDaily,
-                    InstructionRule.repeatWeekly,
-                    InstructionRule.repeatMonthly,
-                    InstructionRule.repeatYearly,
-                    InstructionRule.repeatOneTime
-                  ]
-                      .map((item) =>
-                          DropdownMenuItem(value: item, child: Text(item)))
-                      .toList(),
+                  items:
+                      const [
+                            InstructionRule.repeatDaily,
+                            InstructionRule.repeatWeekly,
+                            InstructionRule.repeatMonthly,
+                            InstructionRule.repeatYearly,
+                            InstructionRule.repeatOneTime,
+                          ]
+                          .map(
+                            (item) => DropdownMenuItem(
+                              value: item,
+                              child: Text(item),
+                            ),
+                          )
+                          .toList(),
                   onChanged: (value) =>
                       setDialogState(() => repeatType = value ?? repeatType),
                 ),
@@ -1793,7 +1945,7 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                       0xFF1E88E5,
                       0xFFFF9800,
                       0xFF8E24AA,
-                      0xFFE53935
+                      0xFFE53935,
                     ])
                       ChoiceChip(
                         selected: colorValue == color,
@@ -1805,58 +1957,117 @@ Future<InstructionRule?> _showAddInstructionForTaskDialog(
                   ],
                 ),
                 SwitchListTile(
-                    value: enabled,
-                    onChanged: (value) => setDialogState(() => enabled = value),
-                    title: const Text('Enable Instruction')),
+                  value: enabled,
+                  onChanged: (value) => setDialogState(() => enabled = value),
+                  title: const Text('Enable Instruction'),
+                ),
                 SwitchListTile(
-                    value: streakTracking,
-                    onChanged: (value) =>
-                        setDialogState(() => streakTracking = value),
-                    title: const Text('Streak Tracking')),
+                  value: streakTracking,
+                  onChanged: (value) =>
+                      setDialogState(() => streakTracking = value),
+                  title: const Text('Streak Tracking'),
+                ),
               ],
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(
-              context,
-              InstructionRule(
-                id: initialInstruction?.id ??
-                    'instruction_${DateTime.now().microsecondsSinceEpoch}',
-                name: name.trim().isEmpty ? 'Instruction' : name.trim(),
-                description: description.trim(),
-                linkedTask: InstructionRule.encodeLinks([taskName]),
-                linkedPhase: linkedPhase.trim(),
-                repeatType: repeatType,
-                instructionType: InstructionRule.typeMultipleOption,
-                unit: '',
-                levels: const [],
-                options: options,
-                bonusPoints: initialInstruction?.bonusPoints ?? 20,
-                pointsEarned: initialInstruction?.pointsEarned ?? 5,
-                colorValue: colorValue,
-                enabled: enabled,
-                streakTracking: streakTracking,
-                createdAt: initialInstruction?.createdAt ?? DateTime.now(),
-                history: initialInstruction?.history ?? const [],
-                imagePaths: instructionImagePaths,
-                coverImagePath: instructionCoverImagePath,
-              ),
+        );
+        return PopScope(
+          canPop: !saving,
+          child: AlertDialog(
+            title: Text(
+              initialInstruction == null
+                  ? 'Add Task Instruction'
+                  : 'Edit Task Instruction',
             ),
-            child: const Text('Save'),
+            content: FocusScope(
+              canRequestFocus: !saving,
+              child: AbsorbPointer(absorbing: saving, child: content),
+            ),
+            actions: [
+              if (failureMessage case final message?)
+                SizedBox(
+                  width: double.infinity,
+                  child: Semantics(liveRegion: true, child: Text(message)),
+                ),
+              TextButton(
+                onPressed: saving
+                    ? null
+                    : () {
+                        if (!saving) _closeTaskEditorDialog(context);
+                      },
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: saving || pickingImages
+                    ? null
+                    : () async {
+                        if (saving || pickingImages || route?.isCurrent != true) {
+                          return;
+                        }
+                        final saveTime = firstSaveTime ??= DateTime.now();
+                        final instruction = InstructionRule(
+                          id:
+                              initialInstruction?.id ??
+                              'instruction_${saveTime.microsecondsSinceEpoch}',
+                          name: name.trim().isEmpty
+                              ? 'Instruction'
+                              : name.trim(),
+                          description: description.trim(),
+                          linkedTask: InstructionRule.encodeLinks([taskName]),
+                          linkedPhase: linkedPhase.trim(),
+                          repeatType: repeatType,
+                          instructionType: InstructionRule.typeMultipleOption,
+                          unit: '',
+                          levels: const [],
+                          options: options,
+                          bonusPoints: initialInstruction?.bonusPoints ?? 20,
+                          pointsEarned: initialInstruction?.pointsEarned ?? 5,
+                          colorValue: colorValue,
+                          enabled: enabled,
+                          streakTracking: streakTracking,
+                          createdAt: initialInstruction?.createdAt ?? saveTime,
+                          history: initialInstruction?.history ?? const [],
+                          imagePaths: instructionImagePaths,
+                          coverImagePath: instructionCoverImagePath,
+                        );
+                        if (!saveImmediately) {
+                          _closeTaskEditorDialog(context, instruction);
+                          return;
+                        }
+                        setDialogState(() {
+                          saving = true;
+                          failureMessage = null;
+                        });
+                        try {
+                          await hiveService.saveInstruction(instruction);
+                          if (context.mounted) {
+                            _closeTaskEditorDialog(context, instruction);
+                          }
+                        } catch (error, stackTrace) {
+                          recordRecoveryFailure(
+                            'task.instruction.save',
+                            error,
+                            stackTrace,
+                          );
+                          failureMessage = localWriteMessage(
+                            error,
+                            'Could not save this instruction. Your input is still here. Please retry.',
+                          );
+                        } finally {
+                          saving = false;
+                          if (context.mounted && route?.isActive == true) {
+                            setDialogState(() {});
+                          }
+                        }
+                      },
+                child: Text(saving ? 'Saving…' : 'Save'),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     ),
   );
-  if (instruction != null && saveImmediately) {
-    await hiveService.saveInstruction(instruction);
-  }
-  return instruction;
 }
 
 void _showOptionImagePathDialog(BuildContext context, String path) {

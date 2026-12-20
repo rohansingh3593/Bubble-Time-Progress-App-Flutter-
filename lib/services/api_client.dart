@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../models/task_model.dart';
 import '../models/task_step.dart';
 import 'sync_endpoint.dart';
+import 'sync_socket.dart' if (dart.library.io) 'sync_socket_io.dart';
 
 class ApiClient {
   ApiClient({
@@ -453,16 +455,82 @@ class ApiClient {
 
   static void _ensureSuccess(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ApiException(response.statusCode);
+      throw ApiException(response.statusCode,
+          retryAfter: _retryAfter(response.headers['retry-after']));
     }
+  }
+
+  static Duration? _retryAfter(String? header) {
+    if (header == null) return null;
+    final value = header.trim();
+    final seconds = int.tryParse(value);
+    if (seconds != null && seconds >= 0) {
+      // Keep a valid but very long server delay in the manual retry range.
+      return Duration(seconds: seconds.clamp(0, 86400));
+    }
+    final match = RegExp(
+      r'^[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}:\d{2}:\d{2}) GMT$',
+    ).firstMatch(value);
+    if (match == null) return null;
+    const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec';
+    final index = months.split(' ').indexOf(match[2]!);
+    if (index < 0) return null;
+    final month = (index + 1).toString().padLeft(2, '0');
+    final date =
+        DateTime.tryParse('${match[3]}-$month-${match[1]}T${match[4]}Z');
+    if (date == null) return null;
+    final remaining = date.difference(DateTime.now().toUtc());
+    return remaining.isNegative ? Duration.zero : remaining;
   }
 }
 
 class ApiException implements Exception {
-  ApiException(this.statusCode);
+  ApiException(this.statusCode, {this.retryAfter});
 
   final int statusCode;
+  final Duration? retryAfter;
 
   @override
   String toString() => 'ApiException($statusCode)';
 }
+
+enum SyncFailureCategory {
+  timeout,
+  connectivity,
+  certificate,
+  invalidResponse,
+  authentication,
+  authorization,
+  request,
+  notFound,
+  conflict,
+  rateLimited,
+  server,
+  unexpected,
+}
+
+SyncFailureCategory syncFailureCategory(Object error) => switch (error) {
+      WebSocketChannelException(inner: TimeoutException()) =>
+        SyncFailureCategory.timeout,
+      WebSocketChannelException(:final inner)
+          when inner != null && isSyncTlsFailure(inner) =>
+        SyncFailureCategory.certificate,
+      WebSocketChannelException() => SyncFailureCategory.connectivity,
+      TimeoutException() ||
+      ApiException(statusCode: 408) =>
+        SyncFailureCategory.timeout,
+      _ when isSyncTlsFailure(error) => SyncFailureCategory.certificate,
+      http.ClientException() => SyncFailureCategory.connectivity,
+      _ when isSyncNetworkFailure(error) => SyncFailureCategory.connectivity,
+      FormatException() => SyncFailureCategory.invalidResponse,
+      ApiException(statusCode: 400 || 422) => SyncFailureCategory.request,
+      ApiException(statusCode: 401) => SyncFailureCategory.authentication,
+      ApiException(statusCode: 403) => SyncFailureCategory.authorization,
+      ApiException(statusCode: 404) => SyncFailureCategory.notFound,
+      ApiException(statusCode: 409) => SyncFailureCategory.conflict,
+      ApiException(statusCode: 429) => SyncFailureCategory.rateLimited,
+      ApiException(:final statusCode) when statusCode >= 500 =>
+        SyncFailureCategory.server,
+      ApiException() => SyncFailureCategory.invalidResponse,
+      _ => SyncFailureCategory.unexpected,
+    };

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:momentum/services/cloud_sync_credentials.dart';
@@ -11,7 +12,7 @@ import 'package:path_provider/path_provider.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Android debug Keystore encrypts and forgets a synthetic token',
+  testWidgets('Android Keystore preserves credentials after a blocked write',
       (tester) async {
     const explicitlyEnabled =
         bool.fromEnvironment('MOMENTUM_TEST_ANDROID_CREDENTIALS');
@@ -62,6 +63,26 @@ void main() {
       final ciphertext = latin1.decode(first);
       expect(ciphertext.contains(token), isFalse);
       expect(ciphertext.contains(fixture.owner), isFalse);
+
+      final blockedTarget = Directory('${encryptedFile.path}.new');
+      await blockedTarget.create();
+      final obstruction = await File('${blockedTarget.path}/fixture').create();
+      try {
+        await expectLater(
+          store.write(fixture),
+          throwsA(isA<PlatformException>().having(
+            (error) => error.code,
+            'error code',
+            'credential_storage_error',
+          )),
+        );
+        expect(listEquals(first, await encryptedFile.readAsBytes()), isTrue);
+      } finally {
+        await obstruction.delete();
+        await blockedTarget.delete();
+      }
+      expect((await store.read())?.token == token, isTrue);
+
       await store.write(fixture);
       final second = await encryptedFile.readAsBytes();
       expect(listEquals(first, second), isFalse);

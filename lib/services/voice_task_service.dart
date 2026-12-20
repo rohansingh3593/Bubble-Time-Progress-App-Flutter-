@@ -5,6 +5,7 @@ import '../models/task_step.dart';
 import '../models/voice_task_draft.dart';
 import '../utils/task_time_utils.dart';
 import 'hive_service.dart';
+import 'local_recovery.dart';
 
 class VoiceTaskService {
   final HiveService store;
@@ -127,8 +128,7 @@ class VoiceTaskService {
     final current = tasks.where((task) => task.id == source?.id).toList();
     if (current.length != 1 ||
         fingerprint(current.single) != expectedFingerprint) {
-      throw StateError(
-          'This task changed while you were reviewing it. Analyse the command again before saving.');
+      throw StaleTaskReference();
     }
     final original = current.single;
     if (original.repeatTask) {
@@ -138,7 +138,7 @@ class VoiceTaskService {
         await store.updateRecurringTaskSeriesByReference(original, reviewed);
       }
     } else if (!await store.updateTaskByReference(original, reviewed)) {
-      throw StateError('The selected task is no longer available.');
+      throw StaleTaskReference();
     }
   }
 }

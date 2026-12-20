@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:http/http.dart' show ClientException;
 import '../models/instruction.dart';
 import '../models/journal_entry.dart';
 import '../models/journey_entry.dart';
@@ -23,6 +23,7 @@ import 'cloud_sync_credentials.dart';
 import 'durable_image_store.dart';
 import 'hive_migration_backup.dart';
 import 'local_recovery.dart';
+import 'recovery_diagnostics.dart';
 import 'recovery_import_journal.dart';
 import '../services/sync_endpoint.dart';
 import '../services/sync_service.dart';
@@ -178,6 +179,11 @@ class HiveService {
   late Box<List> _box;
   final _cloudState = ValueNotifier(CloudSyncState.disconnected);
   ValueListenable<CloudSyncState> get cloudSyncState => _cloudState;
+  final _cloudCredentialState =
+      ValueNotifier(CloudSyncCredentialState.sessionOnly);
+  ValueListenable<CloudSyncCredentialState> get cloudSyncCredentialState =>
+      _cloudCredentialState;
+  CloudSyncCredential? _pendingCloudCredential;
   String? cloudSyncError;
   int cloudSyncIssueCount = 0;
 
@@ -187,10 +193,13 @@ class HiveService {
 
   ApiClient? _cloudApiClient;
   SyncService? _cloudSyncService;
+  SyncService? _cloudRecovery;
+  final _cloudJitter = Random();
   bool _connectingCloud = false;
   bool _refreshRequested = false;
   Timer? _cloudPullDebounce;
   Timer? _cloudExpiryTimer;
+  DateTime? _cloudRetryNotBefore;
   int _cloudSessionGeneration = 0;
   String? _cloudOwner;
   Future<void> _cloudQueue = Future<void>.value();
@@ -215,9 +224,12 @@ class HiveService {
     final Box<List> box;
     try {
       box = await openHiveWithoutCrashRecovery(boxName, path: storagePath);
-    } on HiveError {
-      throw const HiveMigrationException(
-          'The database could not be read. Keep the database and its backups, close other Momentum windows, then use the storage recovery guide if retrying fails.');
+    } on HiveError catch (_, stackTrace) {
+      Error.throwWithStackTrace(
+        const HiveMigrationException(
+            'The database could not be read. Keep the database and its backups, close other Momentum windows, then use the storage recovery guide if retrying fails.'),
+        stackTrace,
+      );
     }
     _box = box;
     try {
@@ -229,10 +241,13 @@ class HiveService {
         await _runMigrationsIfNeeded();
       } on HiveMigrationException {
         rethrow;
-      } catch (error) {
+      } catch (error, stackTrace) {
         if (isStorageFull(error)) rethrow;
-        throw const HiveMigrationException(
-            'The database upgrade could not finish. Keep your app data, check available storage and retry. If it still fails, use the storage recovery guide.');
+        Error.throwWithStackTrace(
+          const HiveMigrationException(
+              'The database upgrade could not finish. Keep your app data, check available storage and retry. If it still fails, use the storage recovery guide.'),
+          stackTrace,
+        );
       }
       await _recoverPendingTaskMove();
       await _recoverRewardFunding();
@@ -241,8 +256,8 @@ class HiveService {
     } catch (_) {
       try {
         await box.close();
-      } catch (_) {
-        debugPrint('Momentum: database close after startup failure failed.');
+      } catch (error, stackTrace) {
+        recordRecoveryFailure('startup.storage.close', error, stackTrace);
       }
       rethrow;
     }
@@ -256,14 +271,18 @@ class HiveService {
       validSyncEndpoint(webSocketUrl, websocket: true, secureOnly: secureOnly);
 
   Future<T?> _withCloudCredentials<T>(
-      Future<T> Function(CloudSyncCredentialStore store) action) {
+    String operationName,
+    Future<T> Function(CloudSyncCredentialStore store) action, {
+    VoidCallback? onFailure,
+  }) {
     final store = _credentialStore;
     if (store == null) return Future<T?>.value();
     final operation = _credentialQueue.then((_) async {
       try {
         return await action(store);
-      } catch (_) {
-        debugPrint('Momentum: secure sync credential storage is unavailable.');
+      } catch (error, stackTrace) {
+        recordRecoveryFailure(operationName, error, stackTrace);
+        onFailure?.call();
         return null;
       }
     });
@@ -282,14 +301,25 @@ class HiveService {
       return;
     }
     final generation = _cloudSessionGeneration;
-    final credential = await _withCloudCredentials((store) => store.read());
-    if (credential == null ||
-        !box.isOpen ||
+    var readFailed = false;
+    final credential = await _withCloudCredentials(
+      'sync.credentials.read',
+      (store) => store.read(),
+      onFailure: () => readFailed = true,
+    );
+    if (!box.isOpen ||
         !identical(box, _box) ||
         generation != _cloudSessionGeneration ||
         _cloudState.value != CloudSyncState.disconnected) {
       return;
     }
+    if (readFailed) {
+      cloudSyncError =
+          'Could not read the saved sync token securely. Enter your token again to reconnect.';
+      _cloudState.value = CloudSyncState.failed;
+      return;
+    }
+    if (credential == null) return;
     if (credential.apiBaseUrl != apiBaseUrl ||
         credential.webSocketUrl != webSocketUrl ||
         !listEquals(
@@ -301,7 +331,7 @@ class HiveService {
       return;
     }
     try {
-      await connectCloudSync(credential.token);
+      await _connectCloudSync(credential.token, restoredCredential: credential);
     } on CloudSyncException {
       // The normal connection status is available in Settings. Local startup
       // stays usable during outages, rotation or server authentication failures.
@@ -309,7 +339,8 @@ class HiveService {
   }
 
   Future<void> _removeRejectedCloudCredential(String token) async {
-    await _withCloudCredentials((store) async {
+    await _withCloudCredentials('sync.credentials.remove_rejected',
+        (store) async {
       final credential = await store.read();
       if (credential?.token == token &&
           credential?.apiBaseUrl == apiBaseUrl &&
@@ -319,7 +350,42 @@ class HiveService {
     });
   }
 
-  Future<void> connectCloudSync(String token) async {
+  Future<void> retryCloudCredentialPersistence() async {
+    final client = _cloudApiClient;
+    final credential = _pendingCloudCredential;
+    if (!_hasCloudSession ||
+        client == null ||
+        credential == null ||
+        credential.expired ||
+        _cloudCredentialState.value != CloudSyncCredentialState.saveFailed) {
+      return;
+    }
+    await _persistCloudCredential(client, credential);
+  }
+
+  Future<void> _persistCloudCredential(
+      ApiClient client, CloudSyncCredential credential) async {
+    _pendingCloudCredential = credential;
+    _cloudCredentialState.value = CloudSyncCredentialState.saving;
+    final saved =
+        await _withCloudCredentials('sync.credentials.write', (store) async {
+      if (!identical(client, _cloudApiClient)) return false;
+      await store.write(credential);
+      return true;
+    });
+    if (!identical(client, _cloudApiClient)) return;
+    if (saved == true) {
+      _pendingCloudCredential = null;
+      _cloudCredentialState.value = CloudSyncCredentialState.saved;
+    } else {
+      _cloudCredentialState.value = CloudSyncCredentialState.saveFailed;
+    }
+  }
+
+  Future<void> connectCloudSync(String token) => _connectCloudSync(token);
+
+  Future<void> _connectCloudSync(String token,
+      {CloudSyncCredential? restoredCredential}) async {
     if (!cloudSyncAvailable || _connectingCloud) {
       throw const CloudSyncException(
           'A synchronization attempt is already in progress or unavailable.');
@@ -327,6 +393,12 @@ class HiveService {
     if (!_validCloudEndpoints()) {
       throw const CloudSyncException(
           'Cloud sync endpoints are invalid. Check the API and WebSocket URLs in the app configuration.');
+    }
+    final wait = _cloudRetryNotBefore?.difference(DateTime.now());
+    if (wait != null && wait > Duration.zero) {
+      final seconds = (wait.inMilliseconds / 1000).ceil();
+      throw CloudSyncException(
+          'The sync server asked you to wait $seconds seconds before reconnecting.');
     }
 
     _connectingCloud = true;
@@ -359,17 +431,7 @@ class HiveService {
       }
 
       _cloudState.value = CloudSyncState.synchronizing;
-      await sync.connect(
-        onEvent: _handleCloudEvent,
-        onDisconnected: () {
-          if (identical(sync, _cloudSyncService) && !_connectingCloud) {
-            unawaited(_cloudFailed(
-                apiClient,
-                const CloudSyncException(
-                    'Cloud sync was disconnected. Reconnect to retry.')));
-          }
-        },
-      );
+      await _connectCloudSocket(apiClient, sync);
       _requireCloudSession(apiClient);
       _cloudOwner = owner;
       await _queueCloudOperation(() => _synchronizeCloud(apiClient, owner));
@@ -377,36 +439,120 @@ class HiveService {
         throw const CloudSyncException(
             'The live connection closed during sync. Reconnect to retry.');
       }
-      if (expiresAt != null) {
-        final duration = expiresAt.difference(DateTime.now());
-        if (duration <= Duration.zero) throw ApiException(401);
-        _cloudExpiryTimer = Timer(duration, () {
-          if (identical(apiClient, _cloudApiClient)) {
-            unawaited(_cloudFailed(apiClient, ApiException(401)));
-          }
-        });
-      }
-      if (_canStoreCloudCredentials) {
-        await _withCloudCredentials((store) async {
-          if (!identical(apiClient, _cloudApiClient)) return;
-          await store.write(CloudSyncCredential(
+      _scheduleCloudExpiry(apiClient, expiresAt);
+      if (restoredCredential != null &&
+          restoredCredential.expiresAt == expiresAt) {
+        _cloudCredentialState.value = CloudSyncCredentialState.saved;
+      } else if (_canStoreCloudCredentials) {
+        await _persistCloudCredential(
+          apiClient,
+          CloudSyncCredential(
             apiBaseUrl: apiBaseUrl,
             webSocketUrl: webSocketUrl,
             owner: owner,
             token: token,
             expiresAt: expiresAt,
-          ));
-        });
+          ),
+        );
         _requireCloudSession(apiClient);
       }
       _reportCloudOutcome();
-      if (_refreshRequested) _scheduleCloudPull();
-    } catch (error) {
+      if (!sync.isConnected) {
+        _handleCloudDisconnect(apiClient, sync);
+      } else if (_refreshRequested) {
+        _scheduleCloudPull();
+      }
+    } catch (error, stackTrace) {
       if (!identical(apiClient, _cloudApiClient)) return;
-      throw await _cloudFailed(apiClient, error);
+      throw await _cloudFailed(apiClient, error, stackTrace);
     } finally {
       _connectingCloud = false;
     }
+  }
+
+  Future<void> _connectCloudSocket(ApiClient client, SyncService sync) =>
+      sync.connect(
+        onEvent: _handleCloudEvent,
+        onDisconnected: () {
+          if (!_connectingCloud) _handleCloudDisconnect(client, sync);
+        },
+      );
+
+  void _handleCloudDisconnect(ApiClient client, SyncService sync) {
+    final owner = _cloudOwner;
+    if (!identical(sync, _cloudSyncService) ||
+        _cloudRecovery != null ||
+        !_hasCloudSession ||
+        owner == null) {
+      return;
+    }
+    _cloudRecovery = sync;
+    _cloudPullDebounce?.cancel();
+    _cloudState.value = CloudSyncState.synchronizing;
+    unawaited(_recoverCloudSocket(client, sync, owner));
+  }
+
+  Future<void> _recoverCloudSocket(
+      ApiClient client, SyncService sync, String owner) async {
+    try {
+      await sync.disconnectSocket();
+      final session = await _retryCloudRead(client, client.fetchSyncSession);
+      _requireCloudSession(client);
+      if (session.owner != owner) {
+        throw const CloudSyncException(
+            'The server returned a different sync account. Check the configured account before reconnecting.');
+      }
+      _scheduleCloudExpiry(client, session.expiresAt);
+
+      for (var attempt = 0;; attempt++) {
+        await Future<void>.delayed(_cloudBackoff(attempt));
+        _requireCloudSession(client);
+        try {
+          await _connectCloudSocket(client, sync);
+          break;
+        } catch (error, stackTrace) {
+          final category = syncFailureCategory(error);
+          if (attempt == 2 ||
+              (category != SyncFailureCategory.timeout &&
+                  category != SyncFailureCategory.connectivity)) {
+            rethrow;
+          }
+          recordRecoveryFailure('sync.socket.retry', error, stackTrace,
+              category: category.name, retryAttempt: attempt + 2);
+        }
+      }
+
+      await _queueCloudOperation(() async {
+        _requireCloudSession(client);
+        _refreshRequested = false;
+        await _synchronizeCloud(client, owner);
+      });
+      _requireCloudSession(client);
+      if (!sync.isConnected) {
+        throw const CloudSyncException(
+            'The live connection closed during sync. Reconnect to retry.');
+      }
+      _reportCloudOutcome();
+      if (_refreshRequested) _scheduleCloudPull();
+    } catch (error, stackTrace) {
+      if (identical(client, _cloudApiClient)) {
+        await _cloudFailed(client, error, stackTrace);
+      }
+    } finally {
+      if (identical(sync, _cloudRecovery)) _cloudRecovery = null;
+    }
+  }
+
+  void _scheduleCloudExpiry(ApiClient client, DateTime? expiresAt) {
+    _cloudExpiryTimer?.cancel();
+    if (expiresAt == null) return;
+    final duration = expiresAt.difference(DateTime.now());
+    if (duration <= Duration.zero) throw ApiException(401);
+    _cloudExpiryTimer = Timer(duration, () {
+      if (identical(client, _cloudApiClient)) {
+        unawaited(_cloudFailed(client, ApiException(401)));
+      }
+    });
   }
 
   Future<void> disconnectCloudSync({bool forgetStoredCredential = true}) async {
@@ -415,7 +561,8 @@ class HiveService {
     cloudSyncError = null;
     _cloudState.value = CloudSyncState.disconnected;
     if (forgetStoredCredential && _credentialStore != null) {
-      final cleared = await _withCloudCredentials((store) async {
+      final cleared =
+          await _withCloudCredentials('sync.credentials.clear', (store) async {
         await store.clear();
         return true;
       });
@@ -432,36 +579,62 @@ class HiveService {
     _cloudPullDebounce?.cancel();
     _cloudExpiryTimer?.cancel();
     _cloudOwner = null;
+    _cloudRecovery = null;
     _refreshRequested = false;
+    _pendingCloudCredential = null;
+    _cloudCredentialState.value = CloudSyncCredentialState.sessionOnly;
     final sync = _cloudSyncService;
     _cloudSyncService = null;
     _cloudApiClient = null;
     if (sync != null) _cloudShutdown = sync.dispose();
   }
 
-  Future<CloudSyncException> _cloudFailed(
-      ApiClient client, Object error) async {
-    final message = switch (error) {
-      CloudSyncException(:final message) => message,
-      ApiException(statusCode: 401 || 403) =>
-        'The server rejected the token. Check it and reconnect.',
-      ApiException(statusCode: 409) =>
-        'A remote task has a conflicting identity. Review the records before retrying.',
-      ApiException(statusCode: 429) =>
-        'The server is limiting sync requests. Wait before reconnecting. Your local edits are saved.',
-      FormatException() =>
-        'The server returned invalid sync data. Local tasks and pending edits are still available. Check the server before reconnecting.',
-      TimeoutException() ||
-      ClientException() =>
-        'The sync connection was interrupted. Your pending edits are saved on this device. Reconnect to check the server.',
-      _ when isStorageFull(error) => storageFullMessage,
-      _ =>
-        'Cloud sync could not finish. Check the server and reconnect to retry.',
-    };
+  Future<CloudSyncException> _cloudFailed(ApiClient client, Object error,
+      [StackTrace? stackTrace]) async {
+    final category = syncFailureCategory(error);
+    if (error
+        case ApiException(
+          statusCode: 429 || 503,
+          retryAfter: final delay?,
+        )) {
+      _cloudRetryNotBefore = DateTime.now().add(delay);
+    }
+    final message = error is CloudSyncException
+        ? error.message
+        : isStorageFull(error)
+            ? storageFullMessage
+            : switch (category) {
+                SyncFailureCategory.authentication =>
+                  'The server rejected the token. Check it and reconnect.',
+                SyncFailureCategory.authorization =>
+                  'This account is not allowed to sync. Check its permissions and reconnect.',
+                SyncFailureCategory.conflict =>
+                  'A remote task has a conflicting identity. Review the records before retrying.',
+                SyncFailureCategory.rateLimited =>
+                  'The server is limiting sync requests. Wait before reconnecting. Your local edits are saved.',
+                SyncFailureCategory.invalidResponse =>
+                  'The server returned invalid sync data. Check the server before reconnecting.',
+                SyncFailureCategory.timeout =>
+                  'Sync timed out. Check your connection and reconnect. Your pending edits are saved on this device.',
+                SyncFailureCategory.connectivity =>
+                  'Sync could not reach the server. Check your internet connection and reconnect. Your pending edits are saved on this device.',
+                SyncFailureCategory.certificate =>
+                  'Sync could not verify the server certificate. Check the configured server before reconnecting.',
+                SyncFailureCategory.server =>
+                  'The sync server is temporarily unavailable. Your pending edits are saved on this device. Reconnect when it is available.',
+                SyncFailureCategory.request =>
+                  'The server rejected a sync request. Check the configuration and review the pending edits before reconnecting.',
+                SyncFailureCategory.notFound =>
+                  'A sync endpoint could not be found. Check the server URL and version before reconnecting.',
+                SyncFailureCategory.unexpected =>
+                  'Cloud sync could not finish. Check the server and reconnect to retry.',
+              };
+    recordRecoveryFailure('sync.session', error, stackTrace,
+        category: category.name);
     _closeCloudSession();
     cloudSyncError = message;
     _cloudState.value = CloudSyncState.failed;
-    if (error case ApiException(statusCode: 401 || 403)) {
+    if (category == SyncFailureCategory.authentication) {
       await _removeRejectedCloudCredential(client.accessToken);
     }
     return CloudSyncException(message);
@@ -475,24 +648,34 @@ class HiveService {
 
   Future<T> _retryCloudRead<T>(
       ApiClient client, Future<T> Function() request) async {
-    const delays = [
-      Duration(milliseconds: 200),
-      Duration(milliseconds: 500),
-    ];
     for (var attempt = 0;; attempt++) {
       _requireCloudSession(client);
       try {
         return await request();
-      } catch (error) {
-        final retryable = error is TimeoutException ||
-            error is ClientException ||
+      } catch (error, stackTrace) {
+        final category = syncFailureCategory(error);
+        final retryAfter = error is ApiException ? error.retryAfter : null;
+        final retryable = category == SyncFailureCategory.timeout ||
+            category == SyncFailureCategory.connectivity ||
             (error is ApiException &&
-                const {408, 500, 502, 503, 504}.contains(error.statusCode));
-        if (!retryable || attempt == delays.length) rethrow;
-        await Future<void>.delayed(delays[attempt]);
+                const {500, 502, 503, 504}.contains(error.statusCode)) ||
+            (category == SyncFailureCategory.rateLimited && retryAfter != null);
+        if (!retryable ||
+            attempt == 2 ||
+            (retryAfter != null && retryAfter > const Duration(seconds: 5))) {
+          rethrow;
+        }
+        recordRecoveryFailure('sync.read.retry', error, stackTrace,
+            category: category.name, retryAttempt: attempt + 2);
+        final backoff = _cloudBackoff(attempt);
+        await Future<void>.delayed(
+            retryAfter != null && retryAfter > backoff ? retryAfter : backoff);
       }
     }
   }
+
+  Duration _cloudBackoff(int attempt) =>
+      Duration(milliseconds: (200 << attempt) + _cloudJitter.nextInt(100));
 
   Future<void> _queueCloudOperation(Future<void> Function() action) {
     final operation = _cloudQueue.then((_) => action());
@@ -506,14 +689,18 @@ class HiveService {
     if (apiClient == null || owner == null || !_hasCloudSession) return;
     try {
       await _queueCloudOperation(() async {
-        if (!identical(apiClient, _cloudApiClient)) return;
+        if (!identical(apiClient, _cloudApiClient) || _cloudRecovery != null) {
+          return;
+        }
         _refreshRequested = false;
         await _synchronizeCloud(apiClient, owner);
-        if (identical(apiClient, _cloudApiClient)) _reportCloudOutcome();
+        if (identical(apiClient, _cloudApiClient) && _cloudRecovery == null) {
+          _reportCloudOutcome();
+        }
       });
-    } catch (error) {
+    } catch (error, stackTrace) {
       if (identical(apiClient, _cloudApiClient)) {
-        await _cloudFailed(apiClient, error);
+        await _cloudFailed(apiClient, error, stackTrace);
       }
     }
   }
@@ -549,7 +736,7 @@ class HiveService {
       'task_deleted',
     }.contains(event)) {
       _refreshRequested = true;
-      if (!_connectingCloud) _scheduleCloudPull();
+      if (!_connectingCloud && _cloudRecovery == null) _scheduleCloudPull();
     }
   }
 
@@ -962,7 +1149,11 @@ class HiveService {
   }
 
   void _schedulePendingCloudWrites() {
-    if (_hasCloudSession) _scheduleCloudPull();
+    if (_connectingCloud || _cloudRecovery != null) {
+      _refreshRequested = true;
+    } else if (_hasCloudSession) {
+      _scheduleCloudPull();
+    }
   }
 
   String _cloudTaskId(Task task) => ApiClient.taskCloudId(task);
@@ -3003,6 +3194,7 @@ class HiveService {
     return goal;
   }
 
+  /// Reuse [operationId] only when retrying the same ledger write.
   Future<void> withdrawRewardMoney({
     required int amountRupees,
     required String reason,
@@ -3010,9 +3202,12 @@ class HiveService {
     String goalName = '',
     String note = '',
     DateTime? date,
+    String? operationId,
   }) =>
       _serializeTaskWrites(() async {
         await _recoverRewardFunding();
+        final entryId = operationId ?? newEntityId();
+        if (_box.containsKey(_rewardLedgerKey(entryId))) return;
         final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
         if (cleanAmount <= 0) {
           throw ArgumentError('Enter an amount greater than zero.');
@@ -3022,7 +3217,7 @@ class HiveService {
           throw ArgumentError('Not enough reward balance available.');
         }
         final entry = RewardLedgerEntry(
-          id: newEntityId(),
+          id: entryId,
           date: date ?? DateTime.now(),
           type: RewardLedgerEntry.typeWithdrawal,
           amountRupees: cleanAmount,
@@ -3035,13 +3230,17 @@ class HiveService {
         await _box.put(_rewardLedgerKey(entry.id), entry.toStorageList());
       });
 
+  /// Reuse [operationId] when retrying the same funding intent after an error.
   Future<void> fundRewardGoal({
     required RewardGoal goal,
     required int amountRupees,
     String note = '',
+    String? operationId,
   }) =>
       _serializeTaskWrites(() async {
         await _recoverRewardFunding();
+        final entryId = operationId ?? newEntityId();
+        if (_box.containsKey(_rewardLedgerKey(entryId))) return;
         final raw = _box.get(_rewardGoalKey(goal.id));
         if (raw == null) throw StateError('The reward goal no longer exists.');
         final current = RewardGoal.fromStorageList(raw);
@@ -3088,7 +3287,7 @@ class HiveService {
           ),
         );
         final entry = RewardLedgerEntry(
-          id: newEntityId(),
+          id: entryId,
           date: DateTime.now(),
           type: RewardLedgerEntry.typeGoalFunding,
           amountRupees: amountToApply,
@@ -3840,43 +4039,50 @@ class HiveService {
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
   }
 
-  Future<void> saveMotivationMotto(MotivationMotto motto) async {
-    final mottos = getMotivationMottos();
-    final index = mottos.indexWhere((item) => item.id == motto.id);
-    if (index >= 0) {
-      mottos[index] = motto;
-    } else {
-      mottos.insert(0, motto);
-    }
-    await _saveMotivationMottos(mottos);
-  }
+  Future<void> saveMotivationMotto(MotivationMotto motto) =>
+      _serializeTaskWrites(() async {
+        final mottos = getMotivationMottos();
+        final index = mottos.indexWhere((item) => item.id == motto.id);
+        if (index >= 0) {
+          mottos[index] = motto;
+        } else {
+          mottos.insert(0, motto);
+        }
+        await _saveMotivationMottos(mottos);
+      });
 
-  Future<void> deleteMotivationMotto(String id) async {
-    final mottos = getMotivationMottos()..removeWhere((item) => item.id == id);
-    await _saveMotivationMottos(mottos);
-  }
+  Future<void> deleteMotivationMotto(String id) =>
+      _serializeTaskWrites(() async {
+        final mottos = getMotivationMottos()
+          ..removeWhere((item) => item.id == id);
+        await _saveMotivationMottos(mottos);
+      });
 
   Future<void> setMotivationMottoFlag(String id,
-      {bool? favorite, bool? pinned, bool? todaysMotto, bool? enabled}) async {
-    final mottos = getMotivationMottos()
-        .map((motto) => motto.copyWith(
-              favorite: motto.id == id
-                  ? (favorite ?? motto.favorite)
-                  : motto.favorite,
-              pinned: pinned == true
-                  ? motto.id == id
-                  : (motto.id == id ? (pinned ?? motto.pinned) : motto.pinned),
-              todaysMotto: todaysMotto == true
-                  ? motto.id == id
-                  : (motto.id == id
-                      ? (todaysMotto ?? motto.todaysMotto)
-                      : motto.todaysMotto),
-              enabled:
-                  motto.id == id ? (enabled ?? motto.enabled) : motto.enabled,
-            ))
-        .toList();
-    await _saveMotivationMottos(mottos);
-  }
+          {bool? favorite, bool? pinned, bool? todaysMotto, bool? enabled}) =>
+      _serializeTaskWrites(() async {
+        final mottos = getMotivationMottos()
+            .map((motto) => motto.copyWith(
+                  favorite: motto.id == id
+                      ? (favorite ?? motto.favorite)
+                      : motto.favorite,
+                  pinned: pinned == true
+                      ? motto.id == id
+                      : (motto.id == id
+                          ? (pinned ?? motto.pinned)
+                          : motto.pinned),
+                  todaysMotto: todaysMotto == true
+                      ? motto.id == id
+                      : (motto.id == id
+                          ? (todaysMotto ?? motto.todaysMotto)
+                          : motto.todaysMotto),
+                  enabled: motto.id == id
+                      ? (enabled ?? motto.enabled)
+                      : motto.enabled,
+                ))
+            .toList();
+        await _saveMotivationMottos(mottos);
+      });
 
   MotivationMotto? getFeaturedMotivationMotto() {
     final active =
@@ -3912,15 +4118,16 @@ class HiveService {
     return active.first;
   }
 
-  Future<void> markMotivationMottoShown(String id) async {
-    final mottos = getMotivationMottos()
-        .map((motto) => motto.id == id
-            ? motto.copyWith(
-                lastShownAt: DateTime.now(), showCount: motto.showCount + 1)
-            : motto)
-        .toList();
-    await _saveMotivationMottos(mottos);
-  }
+  Future<void> markMotivationMottoShown(String id) =>
+      _serializeTaskWrites(() async {
+        final mottos = getMotivationMottos()
+            .map((motto) => motto.id == id
+                ? motto.copyWith(
+                    lastShownAt: DateTime.now(), showCount: motto.showCount + 1)
+                : motto)
+            .toList();
+        await _saveMotivationMottos(mottos);
+      });
 
   MottoReminderSettings getMottoReminderSettings() {
     final raw = _box.get(_mottoSettingsKey);

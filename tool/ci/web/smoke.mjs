@@ -47,7 +47,8 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.name));
   page.on('console', message => {
-    if (/Momentum: (framework|unexpected application) error/.test(message.text())) {
+    if (message.text().startsWith('momentum.recovery ') &&
+        /"severity":"(unexpected|fatal)"/.test(message.text())) {
       errors.push(message.text());
     }
   });

@@ -78,6 +78,7 @@ def install_transport_policy(app, environ):
         allow_origins=allowed_origins,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
     app.add_middleware(
         TransportPolicyMiddleware,

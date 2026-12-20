@@ -9,6 +9,7 @@ fi
 
 log=$(mktemp)
 init_script=
+allow_central_fallback=true
 trap 'rm -f -- "$log" ${init_script:+"$init_script"}' EXIT
 
 maven_central_reported_missing_pom() {
@@ -25,6 +26,13 @@ maven_central_reported_missing_pom() {
     { state = 0 }
     END { exit !found }
   ' "$log"
+}
+
+fallback_cannot_resolve_flutter_plugin() {
+  grep -Eq 'flutter_tools[/\\]gradle[/\\]build\.gradle\.kts' "$log" &&
+    grep -Fq "Plugin [id: 'org.gradle.kotlin.kotlin-dsl'," "$log" &&
+    grep -Fq "could not resolve plugin artifact 'org.gradle.kotlin.kotlin-dsl:org.gradle.kotlin.kotlin-dsl.gradle.plugin:" "$log" &&
+    grep -Fq 'https://repo1.maven.org/maven2' "$log"
 }
 
 for attempt in 1 2 3 4; do
@@ -44,7 +52,12 @@ for attempt in 1 2 3 4; do
     exit "${status[0]}"
   fi
 
-  if grep -Fq 'Received status code 429' "$log"; then
+  if [[ -n "$init_script" ]] && fallback_cannot_resolve_flutter_plugin; then
+    rm -f -- "$init_script"
+    init_script=
+    allow_central_fallback=false
+    retry_reason='The alternate Maven Central endpoint could not resolve the Flutter Kotlin DSL plugin. Restoring the default repositories.'
+  elif grep -Fq 'Received status code 429' "$log"; then
     retry_reason='Gradle dependency download was rate limited (HTTP 429).'
   elif [[ -z "$init_script" ]] && maven_central_reported_missing_pom; then
     retry_reason='Gradle could not find a dependency POM at Maven Central.'
@@ -52,7 +65,8 @@ for attempt in 1 2 3 4; do
     exit "${status[0]}"
   fi
 
-  if [[ -z "$init_script" ]] && grep -Fq 'https://repo.maven.apache.org/maven2/' "$log"; then
+  if [[ "$allow_central_fallback" == true && -z "$init_script" ]] &&
+    grep -Fq 'https://repo.maven.apache.org/maven2/' "$log"; then
     init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
     mkdir -p "$init_dir"
     init_script=$(mktemp "$init_dir/momentum-central-XXXXXXXX.init.gradle")

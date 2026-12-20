@@ -21,10 +21,13 @@ cd backend
 python -m uvicorn main:app --host 127.0.0.1 --port 8000 \
   --proxy-headers --forwarded-allow-ips 127.0.0.1 --workers 1 \
   --ws websockets --ws-max-size 4096 --ws-max-queue 4 \
+  --ws-ping-interval 20 --ws-ping-timeout 20 \
   --ws-per-message-deflate false --no-access-log
 ```
 
-Use one worker while WebSocket subscriptions are held in process. Configure the proxy to cap bodies at 16 MiB and apply connection and request-rate limits appropriate to the deployment. The app additionally limits incoming WebSocket messages to 4 KiB, pending handshakes to 32, authenticated sockets to 256 per worker and 16 per owner, and initial authentication to five seconds. Keep authorization headers, query strings, WebSocket frames, and request bodies out of proxy logs and telemetry.
+Run exactly one application process per deployment with one worker and one replica. Route both REST and WebSocket traffic to that process. The subscription manager holds owner-scoped connections in memory and has no cross-worker or cross-replica event delivery. The client treats notifications as refresh hints and uses an authenticated REST snapshot of the same account after reconnecting. Pending writes are reconciled against that snapshot and keep their existing identity and revision guards.
+
+Configure the proxy to cap bodies at 16 MiB and apply connection and request-rate limits appropriate to the deployment. The app additionally limits incoming WebSocket messages to 4 KiB, pending handshakes to 32, authenticated sockets to 256 per worker and 16 per owner, and initial authentication to five seconds. An unresponsive recipient has a bounded send and close time and is removed from the active connections. Keep authorization headers, query strings, WebSocket frames, and request bodies out of proxy logs and telemetry.
 
 ## Credentials and rollout
 

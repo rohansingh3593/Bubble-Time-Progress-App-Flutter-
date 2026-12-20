@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
+import '../services/cloud_sync_credentials.dart';
 import '../services/hive_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
@@ -1136,18 +1137,33 @@ class SettingsView extends StatelessWidget {
                             ),
                           ),
                         if (service.cloudSyncAvailable)
-                          ValueListenableBuilder<CloudSyncState>(
-                            valueListenable: service.cloudSyncState,
-                            builder: (context, state, _) {
+                          ListenableBuilder(
+                            listenable: Listenable.merge([
+                              service.cloudSyncState,
+                              service.cloudSyncCredentialState,
+                            ]),
+                            builder: (context, _) {
+                              final state = service.cloudSyncState.value;
+                              final credential =
+                                  service.cloudSyncCredentialState.value;
+                              final credentialStatus = switch (credential) {
+                                CloudSyncCredentialState.sessionOnly =>
+                                  'Connected for this session. Enter your sync token again after restarting.',
+                                CloudSyncCredentialState.saving =>
+                                  'Saving the sync token securely…',
+                                CloudSyncCredentialState.saveFailed =>
+                                  'Could not save the sync token securely. This session is active. Retry saving the token before restarting.',
+                                CloudSyncCredentialState.saved => null,
+                              };
                               final status = switch (state) {
                                 CloudSyncState.disconnected => 'Disconnected',
                                 CloudSyncState.connecting => 'Connecting…',
                                 CloudSyncState.synchronizing =>
                                   'Synchronizing…',
-                                CloudSyncState.connected =>
-                                  'Connected and synchronized',
+                                CloudSyncState.connected => credentialStatus ??
+                                    'Connected and synchronized',
                                 CloudSyncState.connectedWithIssues =>
-                                  'Connected. Some remote records or pending changes need review.',
+                                  '${credentialStatus ?? 'Connected.'} Some remote records or pending changes need review.',
                                 CloudSyncState.failed => service
                                         .cloudSyncError ??
                                     'Synchronization failed. Retry available.',
@@ -1157,7 +1173,14 @@ class SettingsView extends StatelessWidget {
                                   state == CloudSyncState.connectedWithIssues;
                               final canConnect =
                                   retry || state == CloudSyncState.disconnected;
-                              return ListTile(
+                              final showCredentialRetry = (state ==
+                                          CloudSyncState.connected ||
+                                      review) &&
+                                  (credential ==
+                                          CloudSyncCredentialState.saveFailed ||
+                                      credential ==
+                                          CloudSyncCredentialState.saving);
+                              final tile = ListTile(
                                 contentPadding: EdgeInsets.zero,
                                 title: Text(retry || review
                                     ? 'Retry cloud sync'
@@ -1182,6 +1205,22 @@ class SettingsView extends StatelessWidget {
                                     : canConnect
                                         ? () => _connectSync(context)
                                         : null,
+                              );
+                              if (!showCredentialRetry) return tile;
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  tile,
+                                  TextButton(
+                                    onPressed: credential ==
+                                            CloudSyncCredentialState.saveFailed
+                                        ? service
+                                            .retryCloudCredentialPersistence
+                                        : null,
+                                    child:
+                                        const Text('Retry saving sync token'),
+                                  ),
+                                ],
                               );
                             },
                           ),

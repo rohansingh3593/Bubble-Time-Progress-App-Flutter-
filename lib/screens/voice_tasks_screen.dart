@@ -4,7 +4,9 @@ import '../fluttertemplates/ai/voice_assistant.dart';
 import '../models/task_model.dart';
 import '../models/voice_task_draft.dart';
 import '../services/hive_service.dart';
+import '../services/local_recovery.dart';
 import '../services/offline_voice_service.dart';
+import '../services/recovery_diagnostics.dart';
 import '../services/voice_task_parser.dart';
 import '../services/voice_task_service.dart';
 import '../widgets/quick_add_task_dialog.dart';
@@ -79,15 +81,21 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
             .where((task) => task.id == _selected[draft.id])
             .toList();
         if (candidates.length != 1) {
-          throw StateError(
-              'Select the exact task before reviewing this command.');
+          setState(() =>
+              _error = 'Select the exact task before reviewing this command.');
+          return;
         }
         source = candidates.single;
       }
       final fingerprint = source == null ? null : _tasks.fingerprint(source);
       final preview =
           _tasks.preview(draft, source: source, now: DateTime.now());
-      Task? reviewed;
+      Future<void> apply(Task reviewed) async {
+        if (!mounted) throw StaleTaskReference();
+        await _tasks.apply(draft, reviewed,
+            source: source, expectedFingerprint: fingerprint);
+      }
+
       if (source?.repeatTask == true &&
           draft.action == VoiceTaskAction.complete) {
         final confirm = await showDialog<bool>(
@@ -104,9 +112,10 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
                         child: const Text('Confirm completion')),
                   ],
                 ));
-        if (confirm == true) reviewed = preview;
+        if (confirm != true || !mounted) return;
+        await apply(preview);
       } else {
-        reviewed = await showTaskFormDialog(
+        final reviewed = await showTaskFormDialog(
           context,
           date: preview.dueDate,
           initialTask: preview,
@@ -115,14 +124,17 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
           actionLabel: draft.action == VoiceTaskAction.complete
               ? 'Confirm completion'
               : 'Save task',
+          onSave: apply,
         );
+        if (reviewed == null) return;
       }
-      if (reviewed == null || !mounted) return;
-      await _tasks.apply(draft, reviewed,
-          source: source, expectedFingerprint: fingerprint);
       if (mounted) setState(() => _saved.add(draft.id));
-    } catch (error) {
-      if (mounted) setState(() => _error = _message(error));
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('voice.task.review', error, stackTrace);
+      if (mounted) {
+        setState(() => _error = localWriteMessage(
+            error, 'Could not save this command. Review it and try again.'));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

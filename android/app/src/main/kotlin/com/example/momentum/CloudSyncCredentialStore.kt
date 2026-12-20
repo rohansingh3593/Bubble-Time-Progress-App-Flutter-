@@ -44,7 +44,7 @@ internal class CloudSyncCredentialStore(context: Context) : MethodChannel.Method
         } catch (_: FileNotFoundException) {
             return null
         }
-        val key = keyStore().getKey(KEY_ALIAS, null) as? SecretKey ?: return null
+        val key = checkNotNull(keyStore().getKey(KEY_ALIAS, null) as? SecretKey)
         require(data.size > IV_SIZE)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, data, 0, IV_SIZE))
@@ -60,11 +60,13 @@ internal class CloudSyncCredentialStore(context: Context) : MethodChannel.Method
         val stream = file.startWrite()
         try {
             stream.write(encrypted)
+            stream.fd.sync()
             file.finishWrite(stream)
         } catch (error: Exception) {
             file.failWrite(stream)
             throw error
         }
+        check(file.readFully().contentEquals(encrypted))
     }
 
     private fun createKey(): SecretKey {

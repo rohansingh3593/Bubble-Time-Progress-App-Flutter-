@@ -59,9 +59,12 @@ Future<void> guardBrowserDatabase(String name, int currentSchema,
       for (var schema = 0; schema < currentSchema; schema++)
         indexedDbExists(_browserSnapshotName(database, schema)),
     ]);
-  } catch (_) {
-    throw const HiveMigrationException(
-        'Browser storage could not be checked. Close other Momentum tabs and retry with this browser profile.');
+  } catch (_, stackTrace) {
+    Error.throwWithStackTrace(
+      const HiveMigrationException(
+          'Browser storage could not be checked. Check storage permissions, close other Momentum tabs, then retry with this browser profile.'),
+      stackTrace,
+    );
   }
   if (snapshots.contains(true)) throw _missingDatabase;
 }
