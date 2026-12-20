@@ -33,8 +33,23 @@ clear_safe_install() {
 [[ $(adb -s "$device" shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
 adb -s "$device" logcat -c
 adb -s "$device" install -r "$apk" | tee "$out/install.log"
-adb -s "$device" shell am start -W -n "$package/com.example.momentum.MainActivity" | tee "$out/launch.log"
-grep -q 'Status: ok' "$out/launch.log"
+activity="$package/com.example.momentum.MainActivity"
+adb -s "$device" shell am start -W -n "$activity" | tee "$out/launch.log"
+if grep -q '^Status: timeout[[:space:]]*$' "$out/launch.log"; then
+  # Activity Manager can stop waiting before a loaded emulator draws the app.
+  printf 'Waiting for the Android activity to display its first frame.\n'
+  deadline=$((SECONDS + 60))
+  until adb -s "$device" logcat -d -s ActivityTaskManager:I ActivityManager:I \
+    | grep -F "Displayed $activity"; do
+    if (( SECONDS >= deadline )); then
+      printf '::error::The Android activity did not display a first frame in time.\n' >&2
+      exit 1
+    fi
+    sleep 2
+  done
+else
+  grep -q '^Status: ok[[:space:]]*$' "$out/launch.log"
+fi
 adb -s "$device" shell pidof "$package"
 adb -s "$device" shell dumpsys meminfo "$package" | awk '/TOTAL PSS/' | tee "$out/startup-memory.txt"
 
