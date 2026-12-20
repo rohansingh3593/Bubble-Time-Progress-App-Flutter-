@@ -662,7 +662,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 }
 
 class _MottoReminderDialog extends StatefulWidget {
-  const _MottoReminderDialog({required this.hiveService, required this.initialMotto});
+  const _MottoReminderDialog(
+      {required this.hiveService, required this.initialMotto});
 
   final HiveService hiveService;
   final MotivationMotto initialMotto;
@@ -702,7 +703,8 @@ class _MottoReminderDialogState extends State<_MottoReminderDialog> {
 
   Future<void> _showNext() async {
     if (_saving || _retryMotto != null) return;
-    final next = widget.hiveService.getNextMotivationMotto(excludeId: _current.id);
+    final next =
+        widget.hiveService.getNextMotivationMotto(excludeId: _current.id);
     if (next != null) await _recordShown(next);
   }
 
@@ -749,14 +751,18 @@ class _MottoReminderDialogState extends State<_MottoReminderDialog> {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close')),
         if (retry != null)
-          TextButton(onPressed: () => _recordShown(retry), child: const Text('Retry'))
+          TextButton(
+              onPressed: () => _recordShown(retry), child: const Text('Retry'))
         else
           TextButton(
-              onPressed: _saving ? null : _showNext, child: const Text('Next Quote')),
+              onPressed: _saving ? null : _showNext,
+              child: const Text('Next Quote')),
         ElevatedButton(
-            onPressed: () => Navigator.pop(context), child: const Text('Got It')),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Got It')),
       ],
     );
   }

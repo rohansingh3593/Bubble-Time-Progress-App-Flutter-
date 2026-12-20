@@ -126,8 +126,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Review and save'));
     await tester.pumpAndSettle();
-    final taskName = find.descendant(
-        of: find.byType(AlertDialog), matching: find.byType(TextField)).first;
+    final taskName = find
+        .descendant(
+            of: find.byType(AlertDialog), matching: find.byType(TextField))
+        .first;
     await tester.enterText(taskName, 'Walk with a reminder');
     final save = find.widgetWithText(ElevatedButton, 'Save task');
 

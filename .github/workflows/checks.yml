@@ -428,12 +428,9 @@ jobs:
         run: |
           mkdir -p ci-results
           gguf="$RUNNER_TEMP/qwen2.5-1.5b-instruct-q4_k_m.gguf"
-          if [[ ! -f $gguf ]]; then
-            curl --fail --silent --show-error --location --max-time 480 \
-              https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf \
-              -o "$gguf"
-          fi
-          echo "$GGUF_SHA256  $gguf" | sha256sum -c -
+          bash tool/ci/download_magic_model.sh \
+            https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+            "$GGUF_SHA256" "$gguf"
           source_dir=$(cygpath -m "$PWD/.dart_tool/ci-llama")
           build_dir=$(cygpath -m "$RUNNER_TEMP/momentum-native")
           cmake -S native/magic_todo -B "$build_dir" -G 'Visual Studio 17 2022' -A x64 \

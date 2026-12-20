@@ -155,7 +155,8 @@ class _VoiceAssistantState extends State<VoiceAssistant>
   }
 
   Future<void> _cancel({String? message}) async {
-    if (_state == _RecordingState.ready || _state == _RecordingState.cancelling) {
+    if (_state == _RecordingState.ready ||
+        _state == _RecordingState.cancelling) {
       return;
     }
     final recordingId = ++_recordingId;
