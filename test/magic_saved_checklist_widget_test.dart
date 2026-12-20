@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:material_ui/material_ui.dart';
@@ -42,6 +43,58 @@ void main() {
         .pumpWidget(MaterialApp(home: MainScreen(hiveService: storage)));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('reopens a saved checklist and copies its nested export',
+      (tester) async {
+    String? copied;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final task = Task(
+      id: 'export-fixture',
+      task: 'Review Export Fixture',
+      dueDate: today,
+      steps: [
+        TaskStep(id: 'export-parent', name: 'Review folder'),
+        TaskStep(
+            id: 'export-draft',
+            parentId: 'export-parent',
+            name: 'Keep draft',
+            status: 'Completed'),
+        TaskStep(
+            id: 'export-next',
+            parentId: 'export-parent',
+            name: 'Check deadline'),
+      ],
+    );
+    await tester.runAsync(() async {
+      await storage.addTask(today, task);
+      await Hive.close();
+      storage = _ChecklistStorage();
+      await storage.init();
+    });
+    await launch(tester);
+    await tapVisible(tester, find.text('1 of 2 subtasks'));
+    await tapVisible(
+        tester, find.widgetWithText(TextButton, 'Export checklist'));
+    expect(find.text('Markdown'), findsOneWidget);
+    await tapVisible(tester, find.text('Copy checklist'));
+    expect(copied, contains('    - [ ] Review folder\n'));
+    expect(copied, contains('        - [x] Keep draft\n'));
+    expect(copied, contains('        - [ ] Check deadline\n'));
+    expect(find.text('Checklist copied.'), findsOneWidget);
+    await tapVisible(tester, find.text('Close'));
+    expect(find.text('1 of 2 subtasks complete'), findsOneWidget);
+    expect(storage.findStoredTask(task.id)!.steps![1].isCompleted, isTrue);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
       'saved checklist retries a failed leaf update and reviews completion',

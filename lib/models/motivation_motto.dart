@@ -132,21 +132,32 @@ class MotivationMotto {
 }
 
 class MottoReminderSettings {
+  static const defaultFrequencyMinutes = 15;
+  static const supportedFrequencies = [defaultFrequencyMinutes, 30, 60, 120];
+
   final bool popupEnabled;
   final int frequencyMinutes;
+
+  // Retained for older builds. Current reminders always require an active app.
   final bool activeOnly;
 
-  const MottoReminderSettings(
-      {this.popupEnabled = false,
-      this.frequencyMinutes = 15,
-      this.activeOnly = true});
+  const MottoReminderSettings({
+    this.popupEnabled = false,
+    this.frequencyMinutes = defaultFrequencyMinutes,
+    this.activeOnly = true,
+  });
+
+  int get effectiveFrequencyMinutes =>
+      supportedFrequencies.contains(frequencyMinutes)
+          ? frequencyMinutes
+          : defaultFrequencyMinutes;
 
   factory MottoReminderSettings.fromMap(Map<dynamic, dynamic> map) =>
       MottoReminderSettings(
         popupEnabled: map['popupEnabled'] != false,
         frequencyMinutes: (map['frequencyMinutes'] is num)
             ? (map['frequencyMinutes'] as num).toInt()
-            : 15,
+            : defaultFrequencyMinutes,
         activeOnly: map['activeOnly'] != false,
       );
 

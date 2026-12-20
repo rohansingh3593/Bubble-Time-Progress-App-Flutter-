@@ -45,6 +45,248 @@ void main() {
     await directory.delete(recursive: true);
   }
 
+  Future<Task> makeConflict() async {
+    final task = Task(
+        id: 'phase-06-conflict',
+        task: 'Original title',
+        description: 'Original notes',
+        dueDate: _day);
+    cloud.seed(task);
+    await first.connectCloudSync(_token);
+    await second.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final local = _saved(first).single;
+    await first.saveTaskChanges(
+        local, local.copyWith(task: 'Local title', description: 'Local notes'));
+    final remote = _saved(second).single;
+    await second.saveTaskChanges(remote,
+        remote.copyWith(task: 'Cloud title', description: 'Cloud notes'));
+    await second.pullCloudTasks();
+    await first.connectCloudSync(_token);
+    return task;
+  }
+
+  test('FT04 confirms a field merge and converges across clients after restart',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = await makeConflict();
+    final cloudRecord = cloud.rows[task.id]!['_id'];
+    await first.disconnectCloudSync();
+    await Hive.box<List>('client_a').close();
+    first = cloud.client('client_a');
+    await first.init();
+    expect(first.cloudTaskConflicts.single.remote!.task, 'Cloud title');
+    expect(first.cloudTaskConflicts.single.local.task, 'Local title');
+    await first.connectCloudSync(_token);
+
+    final review = first.cloudTaskConflicts.single;
+    expect(review.fields.map((field) => field.label), ['Title', 'Notes']);
+    expect(review.fields.every((field) => field.overlaps), isTrue);
+    await first.resolveCloudConflict(review, CloudConflictDecision.merge,
+        localFields: {'Notes'});
+    await second.pullCloudTasks();
+    expect(first.cloudTaskConflicts, isEmpty);
+    expect(_saved(first).single.task, 'Cloud title');
+    expect(_saved(first).single.description, 'Local notes');
+    expect(_saved(second).single.id, task.id);
+    expect(_saved(second).single.description, 'Local notes');
+    expect(cloud.rows[task.id]!['_id'], cloudRecord);
+    expect(cloud.rows, hasLength(1));
+  });
+
+  test('FT04 rejects a replacement that arrives during a guarded resolution',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = await makeConflict();
+    final review = first.cloudTaskConflicts.single;
+    final arrived = cloud.nextWriteArrived = Completer<void>();
+    final release = cloud.releaseNextWrite = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    final applying =
+        first.resolveCloudConflict(review, CloudConflictDecision.keepLocal);
+    final rejected = expectLater(applying, throwsA(isA<CloudSyncException>()));
+    await arrived.future.timeout(const Duration(seconds: 8));
+    cloud.rows[task.id] = {
+      ...cloud.rows[task.id]!,
+      '_id': cloud.nextRecordId(),
+      'title': 'Replacement cloud task',
+    };
+    release.complete();
+    await rejected;
+    expect(cloud.rows[task.id]!['title'], 'Replacement cloud task');
+    final latest = first.cloudTaskConflicts.single;
+    expect(latest.remote!.task, 'Replacement cloud task');
+    await expectLater(
+        first.resolveCloudConflict(review, CloudConflictDecision.keepLocal),
+        throwsA(isA<CloudSyncException>()));
+    await first.resolveCloudConflict(latest, CloudConflictDecision.keepRemote);
+    expect(_saved(first).single.task, 'Replacement cloud task');
+    expect(first.cloudTaskConflicts, isEmpty);
+  });
+
+  test('FT04 failed resolutions keep local intent through restart', () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = await makeConflict();
+    cloud.unavailableWrites.add(task.id);
+    await expectLater(
+        first.resolveCloudConflict(
+            first.cloudTaskConflicts.single, CloudConflictDecision.keepLocal),
+        throwsA(isA<CloudSyncException>()));
+    expect(cloud.rows[task.id]!['title'], 'Cloud title');
+    await first.disconnectCloudSync();
+    await Hive.box<List>('client_a').close();
+    first = cloud.client('client_a');
+    await first.init();
+    expect(first.cloudTaskConflicts.single.local.task, 'Local title');
+    cloud.unavailableWrites.clear();
+    await first.connectCloudSync(_token);
+    expect(cloud.rows[task.id]!['title'], 'Cloud title');
+
+    cloud.invalidWriteAcknowledgement = true;
+    await expectLater(
+        first.resolveCloudConflict(
+            first.cloudTaskConflicts.single, CloudConflictDecision.keepLocal),
+        throwsA(isA<CloudSyncException>()));
+    expect(cloud.rows[task.id]!['title'], 'Local title');
+    expect(first.cloudTaskConflicts, hasLength(1));
+    final writes = cloud.successfulWrites.length;
+    cloud.invalidWriteAcknowledgement = false;
+    await first.connectCloudSync(_token);
+    await first.resolveCloudConflict(
+        first.cloudTaskConflicts.single, CloudConflictDecision.keepLocal);
+    expect(cloud.successfulWrites.length, writes);
+    expect(cloud.rows[task.id]!['title'], 'Local title');
+    expect(first.cloudTaskConflicts, isEmpty);
+  });
+
+  test('FT04 cannot resurrect a verified deletion and can accept it locally',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = await makeConflict();
+    await second.deleteTaskByReference(_saved(second).single);
+    await second.pullCloudTasks();
+    await first.pullCloudTasks();
+    final review = first.cloudTaskConflicts.single;
+    expect(review.remote, isNull);
+    expect(review.canKeepLocal, isFalse);
+    await expectLater(
+        first.resolveCloudConflict(review, CloudConflictDecision.keepLocal),
+        throwsA(isA<CloudSyncException>()));
+    await first.resolveCloudConflict(review, CloudConflictDecision.keepRemote);
+    expect(cloud.rows[task.id], isNull);
+    expect(_saved(first), isEmpty);
+    expect(first.cloudTaskConflicts, isEmpty);
+  });
+
+  test('FT04 replays an accepted cross-date resolution after interruption',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = await makeConflict();
+    final serverBefore = cloud.rows[task.id]!;
+    final key = '__cloud_pending__${task.id}';
+    final box = Hive.box<List>('client_a');
+    final target = DateTime(2026, 12, 11, 9);
+    final accepted = task.copyWith(task: 'Merged title', dueDate: target);
+    const revision = '2026-12-11T12:00:00Z';
+    cloud.rows[task.id] = {
+      ...ApiClient.taskToPayload(accepted),
+      '_id': serverBefore['_id'],
+      'updated_at': revision,
+    };
+    // Simulate process termination after persisting the server acknowledgement
+    // and before applying it to any local task buckets.
+    await first.disconnectCloudSync();
+    await box.put(key, [
+      ...box.get(key)!,
+      null,
+      null,
+      [
+        accepted,
+        revision,
+        serverBefore['_id'],
+        [cloud.api, 'fixture-owner']
+      ],
+    ]);
+    await box.close();
+    first = cloud.client('client_a');
+    await first.init();
+    expect(first.cloudTaskConflicts, hasLength(1));
+    final writes = cloud.successfulWrites.length;
+    cloud.sessionOwner = 'different-owner';
+    await expectLater(
+        first.connectCloudSync(_token), throwsA(isA<CloudSyncException>()));
+    expect(first.cloudTaskConflicts, hasLength(1));
+    expect(_saved(first).single.task, 'Local title');
+    cloud.sessionOwner = 'fixture-owner';
+    await first.connectCloudSync(_token);
+    expect(cloud.successfulWrites.length, writes);
+    expect(first.cloudTaskConflicts, isEmpty);
+    expect(_saved(first).single.id, task.id);
+    expect(_saved(first).single.dueDate, target);
+    expect(_saved(first).single.task, 'Merged title');
+    expect(Hive.box<List>('client_a').containsKey(key), isFalse);
+  });
+
+  test('FT04 a confirmed queued deletion affects only the reviewed revision',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = Task(id: 'review-delete', task: 'Original', dueDate: _day);
+    cloud.seed(task);
+    await first.connectCloudSync(_token);
+    await second.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    await first.deleteTaskByReference(_saved(first).single);
+    final latest = _saved(second).single;
+    await second.saveTaskChanges(latest, latest.copyWith(task: 'Newer'));
+    await second.pullCloudTasks();
+    await first.connectCloudSync(_token);
+
+    final review = first.cloudTaskConflicts.single;
+    expect(review.localDeleted, isTrue);
+    expect(review.remote!.task, 'Newer');
+    expect(cloud.deleteRequests, 0);
+    await first.resolveCloudConflict(review, CloudConflictDecision.keepLocal);
+    await second.pullCloudTasks();
+    expect(cloud.deleteRequests, 1);
+    expect(cloud.rows, isEmpty);
+    expect(_saved(first), isEmpty);
+    expect(_saved(second), isEmpty);
+    expect(first.cloudTaskConflicts, isEmpty);
+  });
+
+  testWidgets('FT04 Settings opens conflict review and cancel preserves data',
+      (tester) async {
+    await tester.runAsync(initialize);
+    addTearDown(cleanUp);
+    await tester.runAsync(makeConflict);
+    await tester.pumpWidget(MaterialApp(home: SettingsView(service: first)));
+    final entry = find.text('Review sync conflicts');
+    await tester.scrollUntilVisible(entry, 350);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Local title'));
+    await tester.pumpAndSettle();
+    expect(find.text('Review sync conflict'), findsOneWidget);
+    expect(find.text('Cloud title'), findsOneWidget);
+    expect(find.text('Changed on both sides'), findsWidgets);
+    await tester.tap(find.text('Keep Remote'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm resolution'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(_saved(first).single.task, 'Local title');
+    expect(first.cloudTaskConflicts, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('native sync stops at a WebSocket redirect before authentication',
       () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -1646,9 +1888,10 @@ class _ControlledCloud {
         nextWriteArrived?.complete();
         await release.future;
       }
-      final id = request.method == 'POST'
-          ? body['task_id'] as String
-          : request.uri.pathSegments.last;
+      final segments = request.uri.pathSegments;
+      final guarded = segments.length == 3 && segments.last == 'revision';
+      final id =
+          request.method == 'POST' ? body['task_id'] as String : segments[1];
       if (request.method == 'PUT' && deleteBeforePut.remove(id)) {
         rows.remove(id);
         notify('task_deleted', {'task_id': id});
@@ -1658,6 +1901,12 @@ class _ControlledCloud {
         response.statusCode = 503;
       } else if (request.method == 'PUT' && existing == null) {
         response.statusCode = 404;
+      } else if (guarded &&
+          (request.uri.queryParameters['expected_record_id'] !=
+                  existing?['_id'] ||
+              request.uri.queryParameters['expected_updated_at'] !=
+                  existing?['updated_at'])) {
+        response.statusCode = 409;
       } else if (existing?['entity_id'] != null &&
           body['entity_id'] != null &&
           existing!['entity_id'] != body['entity_id']) {

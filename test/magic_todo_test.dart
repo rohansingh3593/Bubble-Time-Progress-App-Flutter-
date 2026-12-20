@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ import 'package:momentum/screens/magic_todo/magic_focus_screen.dart';
 import 'package:momentum/screens/magic_todo/magic_todo_screen.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/services/local_recovery.dart';
+import 'package:momentum/services/magic_local_model.dart';
 import 'package:momentum/services/magic_todo.dart';
 import 'package:momentum/services/magic_model_tools.dart';
 import 'package:momentum/utils/task_time_utils.dart';
@@ -54,6 +56,7 @@ void main() {
   Future<void> openTestRoute(
     WidgetTester tester, {
     Future<MagicSuggestion> Function(MagicRequest)? generate,
+    LocalMagicGeneration Function(String prompt, String grammar)? startModel,
     Future<void> Function(MagicTodoChange)? apply,
     String title = 'Write a team update',
     double scale = 1,
@@ -74,6 +77,7 @@ void main() {
                 savedSteps: const [],
                 minutes: 15,
                 generate: generate,
+                startModel: startModel,
                 onApply: apply,
               ),
             )),
@@ -347,6 +351,107 @@ void main() {
     expect(
         find.textContaining('Local generation is unavailable'), findsOneWidget);
     expect(find.text('Suggestion preview'), findsNothing);
+  });
+
+  testWidgets('compares three rewrites, rejects, regenerates and applies one',
+      (tester) async {
+    viewport(tester, const Size(550, 920));
+    const original = 'Ask Ana to review 42 pages on Friday.';
+    final prompts = <Map<String, dynamic>>[];
+    final saved = <MagicTodoChange>[];
+    var fail = false;
+    await openTestRoute(
+      tester,
+      title: original,
+      apply: (change) async => saved.add(change),
+      startModel: (prompt, _) {
+        final json =
+            prompt.split('<|im_start|>user\n').last.split('<|im_end|>').first;
+        final data = jsonDecode(json) as Map<String, dynamic>;
+        prompts.add(data);
+        expect(data['text'], original);
+        final tone = data['tone'];
+        final result = fail ? 'Missing facts' : '$tone version of $original';
+        return LocalMagicGeneration(
+            Future.value(jsonEncode({'rewrite': result})), () {});
+      },
+    );
+    await tap(tester, find.widgetWithText(ChoiceChip, 'Rewrite'));
+    await tap(tester, find.widgetWithText(FilterChip, 'Friendly'));
+    await tap(tester, find.widgetWithText(FilterChip, 'Direct'));
+    expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'Concise'))
+            .onSelected,
+        isNull);
+    await tap(tester, find.text('Compare rewrites'));
+    expect(prompts.map((data) => data['tone']),
+        ['Professional', 'Friendly', 'Direct']);
+    expect(saved, isEmpty);
+    expect(find.text('Original'), findsOneWidget);
+    final apply = find.widgetWithText(FilledButton, 'Apply to task');
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    await tap(tester, find.text('Use Friendly'));
+    expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
+    await tap(tester, find.text('Reject Friendly'));
+    expect(find.text('Use Friendly'), findsNothing);
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+
+    fail = true;
+    await tap(tester, find.text('Regenerate'));
+    await tap(tester, find.text('Discard'));
+    expect(find.text('Use Direct'), findsOneWidget);
+    expect(find.textContaining('incomplete or invalid result'), findsOneWidget);
+    expect(saved, isEmpty);
+
+    fail = false;
+    await tap(tester, find.text('Regenerate'));
+    await tap(tester, find.text('Discard'));
+    final regenerated = prompts.lastWhere((data) => data['tone'] == 'Friendly');
+    expect(regenerated['previous_rewrite'], contains('Friendly version'));
+    await tap(tester, find.text('Use Friendly'));
+    final field = find.widgetWithText(TextField, 'Suggested rewrite');
+    await tester.ensureVisible(field);
+    await tester.enterText(field, 'Ana, could you review 42 pages on Friday?');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Replace task name'));
+    await tap(tester, apply);
+    expect(saved.single.title, 'Ana, could you review 42 pages on Friday?');
+    expect(saved.single.note, isNull);
+  });
+
+  testWidgets('cancelling a comparison stops subsequent tones and late output',
+      (tester) async {
+    viewport(tester, const Size(550, 920));
+    final second = Completer<String>();
+    var starts = 0;
+    var cancellations = 0;
+    await openTestRoute(
+      tester,
+      startModel: (_, __) {
+        starts++;
+        return LocalMagicGeneration(
+          starts == 1
+              ? Future.value('{"rewrite":"Write the team update."}')
+              : second.future,
+          () => cancellations++,
+        );
+      },
+    );
+    await tap(tester, find.widgetWithText(ChoiceChip, 'Rewrite'));
+    await tap(tester, find.widgetWithText(FilterChip, 'Friendly'));
+    await tap(tester, find.widgetWithText(FilterChip, 'Direct'));
+    await tap(tester, find.text('Compare rewrites'), settle: false);
+    await tester.pump();
+    expect(starts, 2);
+    await tap(tester, find.text('Cancel suggestion'));
+    expect(cancellations, 1);
+    second.complete('{"rewrite":"Please write the team update."}');
+    await tester.pumpAndSettle();
+    expect(starts, 2);
+    expect(find.text('Suggestion preview'), findsNothing);
+    expect(find.text('Suggestion cancelled.'), findsOneWidget);
   });
 
   for (final (tool, label, input, expected) in [

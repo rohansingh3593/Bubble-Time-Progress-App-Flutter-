@@ -20,6 +20,9 @@ press **Save task** to add the task. Recording and parsing alone never save it.
 For multiple tasks or edit/completion commands, review the draft cards. You can also
 correct/type a transcript and press **Analyse command**. Duplicate
 task names require choosing a specific task; selection is stored by immutable ID.
+In Chrome, open **More → Type a command**. Momentum offers the same typed
+analysis and review flow there. Offline microphone capture requires an Android
+or Windows build with the bundled speech model.
 
 Examples:
 

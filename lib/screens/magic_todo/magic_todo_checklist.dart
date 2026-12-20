@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +9,7 @@ import '../../models/task_step.dart';
 import '../../services/magic_todo.dart';
 import '../../services/hive_service.dart';
 import '../../services/local_recovery.dart';
+import '../../services/task_checklist_export.dart';
 import '../../utils/task_time_utils.dart';
 import '../../widgets/quick_add_task_dialog.dart';
 import '../../widgets/task_completion.dart';
@@ -231,6 +233,17 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
                   TextButton.icon(
                     onPressed: _saving
                         ? null
+                        : () => _open(() => showDialog<void>(
+                              context: context,
+                              builder: (_) =>
+                                  _ChecklistExportDialog(task: task),
+                            )),
+                    icon: const Icon(Icons.file_download_outlined),
+                    label: const Text('Export checklist'),
+                  ),
+                  TextButton.icon(
+                    onPressed: _saving
+                        ? null
                         : () =>
                             _open(() => widget.openSuggestions(context, task)),
                     icon: const Icon(Icons.auto_awesome_outlined),
@@ -369,6 +382,105 @@ class _MagicTodoChecklistState extends State<MagicTodoChecklist> {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _ChecklistExportDialog extends StatefulWidget {
+  const _ChecklistExportDialog({required this.task});
+
+  final Task task;
+
+  @override
+  State<_ChecklistExportDialog> createState() => _ChecklistExportDialogState();
+}
+
+class _ChecklistExportDialogState extends State<_ChecklistExportDialog> {
+  ChecklistExportFormat _format = ChecklistExportFormat.markdown;
+  bool _busy = false;
+  String? _status;
+
+  Future<void> _export(String content, {required bool copy}) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _status = null;
+    });
+    String? status;
+    try {
+      if (copy) {
+        await Clipboard.setData(ClipboardData(text: content));
+        status = 'Checklist copied.';
+      } else if (await saveChecklistFile(_format, content)) {
+        status = kIsWeb
+            ? 'Checklist download requested.'
+            : 'Checklist file exported.';
+      }
+    } catch (_) {
+      status = copy
+          ? 'Could not copy. Select the preview text to copy it manually.'
+          : 'Could not save the file. Try again or copy the checklist.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _status = status;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final content = exportTaskChecklist(widget.task, _format);
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        scrollable: true,
+        title: const Text('Export checklist'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButtonFormField<ChecklistExportFormat>(
+              initialValue: _format,
+              decoration: const InputDecoration(labelText: 'Format'),
+              items: [
+                for (final format in ChecklistExportFormat.values)
+                  DropdownMenuItem(value: format, child: Text(format.label)),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() {
+                        _format = value!;
+                        _status = null;
+                      }),
+            ),
+            const SizedBox(height: 12),
+            Text(_format.details),
+            if (!canSaveChecklistFile)
+              const Text('Copy the checklist to save it on this platform.'),
+            const SizedBox(height: 12),
+            if (_busy) const LinearProgressIndicator(),
+            if (_status case final status?)
+              Semantics(liveRegion: true, child: Text(status)),
+            const SizedBox(height: 8),
+            SelectableText(content),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+          TextButton(
+            onPressed: _busy ? null : () => _export(content, copy: true),
+            child: const Text('Copy checklist'),
+          ),
+          if (canSaveChecklistFile)
+            FilledButton(
+              onPressed: _busy ? null : () => _export(content, copy: false),
+              child: const Text('Save file'),
+            ),
+        ],
+      ),
     );
   }
 }

@@ -28,6 +28,11 @@ abstract class VoiceCapture {
 
 /// Microphone PCM and inference stay on this device. No network fallback.
 class OfflineVoiceService implements VoiceCapture {
+  static bool get recordingSupported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.windows);
+
   final _level = ValueNotifier<double>(0);
   final _interrupted = ValueNotifier(false);
   ValueListenable<bool> get interrupted => _interrupted;
@@ -114,7 +119,7 @@ class OfflineVoiceService implements VoiceCapture {
   Future<void> _start() async {
     final generation = ++_generation;
     if (_disposed) throw VoiceCaptureFailure('Voice input has been closed.');
-    if (!Platform.isAndroid && !Platform.isWindows) {
+    if (!recordingSupported) {
       throw VoiceCaptureFailure(
           'Offline voice input is available on Android and Windows.');
     }

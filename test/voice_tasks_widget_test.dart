@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -116,6 +117,25 @@ void main() {
     expect(taskService.tasks, isEmpty);
     await tester.pumpWidget(const SizedBox());
     expect(capture.disposed, isTrue);
+  });
+
+  testWidgets('a platform without recording offers typed review immediately',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await tester.binding.setSurfaceSize(const Size(1000, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+        home: VoiceTasksScreen(hiveService: hive, taskService: taskService)));
+
+    expect(find.text('Typed task commands'), findsOneWidget);
+    expect(find.text('Record a command'), findsNothing);
+    expect(find.textContaining('Type your command below'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Add walk for five minutes');
+    await tester.tap(find.text('Analyse command'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add · walk'), findsOneWidget);
+    expect(taskService.tasks, isEmpty);
   });
 
   testWidgets('failed voice task persistence keeps reviewed edits for retry',

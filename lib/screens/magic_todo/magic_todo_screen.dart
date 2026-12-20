@@ -74,6 +74,7 @@ class MagicTodoScreen extends StatefulWidget {
     this.onFocus,
     this.onApply,
     this.generate,
+    this.startModel,
   });
 
   final String title;
@@ -89,6 +90,8 @@ class MagicTodoScreen extends StatefulWidget {
   final Future<void> Function()? onFocus;
   final Future<void> Function(MagicTodoChange change)? onApply;
   final Future<MagicSuggestion> Function(MagicRequest)? generate;
+  final LocalMagicGeneration Function(String prompt, String grammar)?
+      startModel;
 
   @override
   State<MagicTodoScreen> createState() => _MagicTodoScreenState();
@@ -115,19 +118,22 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
   bool _importing = false;
   bool _includeReply = false;
   bool _replaceTitle = false;
-  String _tone = 'Professional';
+  static const _tones = [
+    'Professional',
+    'Friendly',
+    'Direct',
+    'Diplomatic',
+    'Concise'
+  ];
+  final _selectedTones = <String>{'Professional'};
+  final _rewrites = <String, String>{};
+  final _rejectedRewrites = <String>{};
+  String? _selectedRewrite;
   int _strength = 2;
   String _simplicity = 'Beginner';
   String _original = '';
   LocalMagicGeneration? _generation;
 
-  MagicToolSettings get _toolSettings => MagicToolSettings(
-        tone: _tone,
-        strength: _strength,
-        includeReply: _includeReply,
-        simplicity: _simplicity,
-        background: _background.text.trim(),
-      );
   MagicDetail _detail = MagicDetail.balanced;
   MagicDetail? _generatedDetail;
   TaskEstimate? _estimateDraft;
@@ -365,6 +371,9 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
       _background.text = input?.$2 ?? '';
       _replaceTitle = false;
       _result.clear();
+      _rewrites.clear();
+      _rejectedRewrites.clear();
+      _selectedRewrite = null;
       _review = false;
       _error = null;
       _retrySuggestion = false;
@@ -384,7 +393,13 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
     }
     final title = widget.breakdownTarget?.name ?? _title.text.trim();
     final extra = _context.text.trim();
-    final settings = _toolSettings;
+    final toolsSettings = MagicToolSettings(
+      includeReply: _includeReply,
+      simplicity: _simplicity,
+      background: _background.text.trim(),
+    );
+    final tones = _selectedTones.toList(growable: false);
+    final strength = _strength;
     final options = magicOptions(extra);
     final issue = switch (_tool) {
       MagicTool.estimate => 'Use the planning range editor for Estimate.',
@@ -408,7 +423,12 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
           .requestFocus();
       return;
     }
-    if (_review && !await _confirmDiscard()) return;
+    if (_review &&
+        (_tool != MagicTool.rewrite ||
+            _rewrites.length > _rejectedRewrites.length) &&
+        !await _confirmDiscard()) {
+      return;
+    }
     if (!mounted) return;
     _keyboardFocus.requestFocus();
     final request = ++_request;
@@ -427,36 +447,40 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
         detail: _detail,
         tool: _tool,
       );
-      final MagicSuggestion suggestion;
-      if (widget.generate case final generate?) {
-        suggestion = await generate(input).timeout(const Duration(seconds: 15));
-      } else if (_breakdown && !_useModel) {
-        suggestion = await generateMagicSuggestion(input)
-            .timeout(const Duration(seconds: 15));
-      } else {
-        final generation = MagicLocalModel.instance.start(
-            magicModelPrompt(input, settings),
-            grammar: magicModelGrammar(input, settings));
-        _generation = generation;
-        try {
-          suggestion =
-              readMagicModelResult(await generation.result, input, settings);
-        } finally {
-          if (identical(_generation, generation)) _generation = null;
+      final rewrites = <String, String>{};
+      var suggestion = (text: '', steps: const <TaskStep>[]);
+      if (input.tool == MagicTool.rewrite) {
+        // The native runtime supports one generation at a time. Validate each
+        // tone before publishing the comparison, and stop when it is cancelled.
+        for (final tone in tones) {
+          final previous = extra == _original ? _rewrites[tone] ?? '' : '';
+          final alternative = await _suggest(
+              input,
+              MagicToolSettings(
+                tone: tone,
+                strength: strength,
+                previousRewrite: String.fromCharCodes(previous.runes.take(240)),
+              ));
+          if (!mounted || request != _request) return;
+          rewrites[tone] = alternative.text;
         }
+      } else {
+        suggestion = await _suggest(input, toolsSettings);
       }
       if (!mounted || request != _request) return;
-      if (input.tool == MagicTool.breakdown
-          ? suggestion.steps.isEmpty
-          : suggestion.text.trim().isEmpty) {
-        throw const MagicModelException(
-            'The suggestion was empty. Try again with clearer input.');
-      }
       setState(() {
         _steps
           ..clear()
           ..addAll(suggestion.steps.take(_nodeLimit).map(_StepDraft.new));
-        _result.text = suggestion.text;
+        _rewrites
+          ..clear()
+          ..addAll(rewrites);
+        _rejectedRewrites.clear();
+        _selectedRewrite = rewrites.length == 1 ? rewrites.keys.single : null;
+        _result.text = _selectedRewrite == null
+            ? suggestion.text
+            : rewrites[_selectedRewrite]!;
+        _replaceTitle = false;
         _original = extra;
         _review = true;
         _generatedDetail = _detail;
@@ -487,6 +511,54 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
         };
       });
     }
+  }
+
+  Future<MagicSuggestion> _suggest(
+      MagicRequest input, MagicToolSettings settings) async {
+    final MagicSuggestion suggestion;
+    if (widget.generate case final generate?) {
+      suggestion = await generate(input).timeout(const Duration(seconds: 15));
+    } else if (input.tool == MagicTool.breakdown && !_useModel) {
+      suggestion = await generateMagicSuggestion(input)
+          .timeout(const Duration(seconds: 15));
+    } else {
+      final prompt = magicModelPrompt(input, settings);
+      final grammar = magicModelGrammar(input, settings);
+      final generation = widget.startModel?.call(prompt, grammar) ??
+          MagicLocalModel.instance.start(prompt, grammar: grammar);
+      _generation = generation;
+      try {
+        suggestion =
+            readMagicModelResult(await generation.result, input, settings);
+      } finally {
+        if (identical(_generation, generation)) _generation = null;
+      }
+    }
+    if (input.tool == MagicTool.breakdown
+        ? suggestion.steps.isEmpty
+        : suggestion.text.trim().isEmpty) {
+      throw const MagicModelException(
+          'The suggestion was empty. Try again with clearer input.');
+    }
+    return suggestion;
+  }
+
+  void _chooseRewrite(String tone) {
+    setState(() {
+      _selectedRewrite = tone;
+      _result.text = _rewrites[tone]!;
+    });
+  }
+
+  void _rejectRewrite(String tone) {
+    setState(() {
+      if (tone == _selectedRewrite) {
+        _selectedRewrite = null;
+        _result.clear();
+        _replaceTitle = false;
+      }
+      _rejectedRewrites.add(tone);
+    });
   }
 
   void _cancelRequest([String message = 'Suggestion cancelled.']) {
@@ -766,7 +838,8 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
     };
     final editEnabled = !_loading && !_saving && !_importing;
     final usesModel = !_breakdown || _useModel;
-    final modelUnavailableOnWeb = kIsWeb && usesModel;
+    final modelUnavailableOnWeb =
+        kIsWeb && usesModel && widget.startModel == null;
     return MagicPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -781,7 +854,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
             MagicTool.breakdown => 'Choose how small to make each subtask.',
             MagicTool.estimate => 'Plan a range for this task.',
             MagicTool.rewrite =>
-              'Choose a tone and how strongly to change the wording.',
+              'Choose up to three tones and how strongly to change the wording.',
             MagicTool.tone => 'See how your wording might come across.',
             MagicTool.explain =>
               'Get an explanation, an example and key terms.',
@@ -851,21 +924,29 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
           ],
           if (_tool == MagicTool.rewrite) ...[
             const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              initialValue: _tone,
-              decoration: const InputDecoration(labelText: 'Tone'),
-              items: [
-                for (final tone in [
-                  'Professional',
-                  'Friendly',
-                  'Direct',
-                  'Diplomatic',
-                  'Concise'
-                ])
-                  DropdownMenuItem(value: tone, child: Text(tone)),
+            Text('Rewrite tones', style: text.titleSmall),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final tone in _tones)
+                  FilterChip(
+                    label: Text(tone),
+                    selected: _selectedTones.contains(tone),
+                    onSelected: editEnabled &&
+                            (_selectedTones.contains(tone)
+                                ? _selectedTones.length > 1
+                                : _selectedTones.length < 3)
+                        ? (selected) => setState(() {
+                              if (selected) {
+                                _selectedTones.add(tone);
+                              } else {
+                                _selectedTones.remove(tone);
+                              }
+                            })
+                        : null,
+                  ),
               ],
-              onChanged:
-                  editEnabled ? (tone) => setState(() => _tone = tone!) : null,
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<int>(
@@ -941,7 +1022,11 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                       : _generate,
                   icon: Icon(
                       _review ? Icons.refresh : Icons.auto_awesome_outlined),
-                  label: Text(_review ? 'Regenerate' : _tool.action),
+                  label: Text(_review
+                      ? 'Regenerate'
+                      : _tool == MagicTool.rewrite && _selectedTones.length > 1
+                          ? 'Compare rewrites'
+                          : _tool.action),
                 ),
               if (usesModel && !modelUnavailableOnWeb)
                 OutlinedButton.icon(
@@ -1031,45 +1116,121 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                 child: Text('Suggestion preview', style: text.titleLarge)),
             const SizedBox(height: 8),
             const Text('Review and edit before copying or applying.'),
-            if (_tool == MagicTool.rewrite && _original.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text('Original', style: text.titleSmall),
-              SelectableText(_original),
-            ],
-            const SizedBox(height: 16),
-            TextField(
-              controller: _result,
-              enabled: !_saving,
-              minLines: _tool == MagicTool.rewrite ? 1 : 5,
-              maxLines: 12,
-              maxLength: 10000,
-              decoration: InputDecoration(
-                labelText: _tool == MagicTool.rewrite
-                    ? 'Suggested rewrite'
-                    : 'Suggested note',
-                alignLabelWithHint: true,
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-            if (_tool == MagicTool.rewrite && !widget.standalone)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Replace task name'),
-                value: _replaceTitle,
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _replaceTitle = value == true),
-              ),
-            TextButton.icon(
-              onPressed: _result.text.trim().isEmpty
-                  ? null
-                  : () => _copyResult(_result.text.trim()),
-              icon: const Icon(Icons.copy),
-              label: const Text('Copy result'),
-            ),
+            const SizedBox(height: 12),
+            if (_tool == MagicTool.rewrite)
+              _rewritePreview(text)
+            else
+              _resultEditor(),
           ],
         ),
       );
+
+  Widget _rewritePreview(TextTheme text) {
+    final original = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Original', style: text.titleSmall),
+        SelectableText(_original),
+      ],
+    );
+    final alternatives = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final entry in _rewrites.entries)
+          if (!_rejectedRewrites.contains(entry.key))
+            _rewriteOption(entry.key, entry.value, text),
+        if (_rewrites.length == _rejectedRewrites.length)
+          const Text(
+              'All alternatives were rejected. Regenerate to try again.'),
+      ],
+    );
+    return LayoutBuilder(builder: (context, constraints) {
+      if (constraints.maxWidth >= 700 &&
+          MediaQuery.textScalerOf(context).scale(16) < 23) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: original),
+            const SizedBox(width: 24),
+            Expanded(child: alternatives),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [original, alternatives],
+      );
+    });
+  }
+
+  Widget _resultEditor() {
+    final rewrite = _tool == MagicTool.rewrite;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _result,
+          enabled: !_saving && !_loading,
+          minLines: rewrite ? 1 : 5,
+          maxLines: 12,
+          maxLength: 10000,
+          decoration: InputDecoration(
+            labelText: rewrite ? 'Suggested rewrite' : 'Suggested note',
+            alignLabelWithHint: true,
+          ),
+          onChanged: (value) => setState(() {
+            if (_selectedRewrite case final tone?) _rewrites[tone] = value;
+          }),
+        ),
+        if (rewrite && !widget.standalone)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Replace task name'),
+            value: _replaceTitle,
+            onChanged: _saving || _loading
+                ? null
+                : (value) => setState(() => _replaceTitle = value == true),
+          ),
+        TextButton.icon(
+          onPressed: _result.text.trim().isEmpty
+              ? null
+              : () => _copyResult(_result.text.trim()),
+          icon: const Icon(Icons.copy),
+          label: const Text('Copy result'),
+        ),
+      ],
+    );
+  }
+
+  Widget _rewriteOption(String tone, String value, TextTheme text) {
+    final selected = _selectedRewrite == tone;
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(selected ? '$tone · Selected' : tone, style: text.titleSmall),
+          if (selected) _resultEditor() else SelectableText(value),
+          Wrap(
+            spacing: 8,
+            children: [
+              if (!selected)
+                OutlinedButton(
+                  onPressed:
+                      _loading || _saving ? null : () => _chooseRewrite(tone),
+                  child: Text('Use $tone'),
+                ),
+              TextButton(
+                onPressed:
+                    _loading || _saving ? null : () => _rejectRewrite(tone),
+                child: Text('Reject $tone'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _planHeading(TextTheme text) => MagicPanel(
         child: Column(
@@ -1188,11 +1349,10 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
               canMoveDown: tree
                   .skip(index + 1)
                   .any((item) => item.step.parentId == node.step.parentId),
-              canAddChild:
-                  canBreakDownMagicStep(
-                    depth: node.depth + _initialDepth,
-                    stepCount: widget.savedSteps.length + _steps.length,
-                  ),
+              canAddChild: canBreakDownMagicStep(
+                depth: node.depth + _initialDepth,
+                stepCount: widget.savedSteps.length + _steps.length,
+              ),
               enabled: !_saving,
               onEdit: () => setState(() {}),
               onAction: (action) => _operate(byId[node.step.id]!, action),

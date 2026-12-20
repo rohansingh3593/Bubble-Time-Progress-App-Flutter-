@@ -212,6 +212,10 @@ class _VoiceAssistantState extends State<VoiceAssistant>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.capture == null && !OfflineVoiceService.recordingSupported) {
+      return const Text(
+          'Offline recording is available on Android and Windows. Type your command below.');
+    }
     final scheme = Theme.of(context).colorScheme;
     final ready = _state == _RecordingState.ready &&
         widget.enabled &&

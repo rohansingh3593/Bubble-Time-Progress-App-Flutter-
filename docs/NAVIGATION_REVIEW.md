@@ -9,7 +9,7 @@ Updated 4 November 2026. This records the navigation implementation, separate fr
 | Progress | Understand trends | One destination for trends, history and reports |
 | More | Find supporting features | Searchable groups: Plan and act, Reflect, Rewards, Preferences |
 
-More contains Tasks, Routines and streaks, Instructions, Add by voice, Journal, Journey, Motivation, Log & Earn, Reward goals, Reward budget and Settings. Descriptions explain each feature. Settings also has a shortcut in More's app bar. The redundant dashboard overview link has been removed; its legacy widget remains in the repository.
+More contains Tasks, Routines and streaks, Instructions, task commands, Magic Todo, Journal, Journey, Motivation, Log & Earn, Reward goals, Reward budget and Settings. Search for **Magic Todo**, **Rewrite**, **Tone**, **Explain**, or **Decisions** to open the language tools. Use the Tasks toolbar or a task editor to find contextual Magic Todo actions. Task commands appear as **Add by voice** on Android and Windows and **Type a command** on the web. Settings also has a shortcut in More's app bar. The dashboard overview's legacy widget remains in the repository.
 
 ## Navigation behavior
 

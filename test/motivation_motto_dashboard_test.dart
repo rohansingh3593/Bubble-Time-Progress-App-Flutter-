@@ -96,7 +96,11 @@ void main() {
     await tapAndWaitForHive(
       tester,
       action('Disable', first.quote),
-      () => !savedFirst().enabled,
+      () =>
+          !savedFirst().enabled &&
+          tester
+              .widgetList<TextButton>(action('Enable', first.quote))
+              .any((button) => button.onPressed != null),
       expected: 'Disabled quote is no longer featured',
     );
     expect(store.getFeaturedMotivationMotto()?.quote, 'Begin again');
@@ -104,7 +108,11 @@ void main() {
     await tapAndWaitForHive(
       tester,
       action('Enable', first.quote),
-      () => savedFirst().enabled,
+      () =>
+          savedFirst().enabled &&
+          tester
+              .widgetList<TextButton>(action('Edit', first.quote))
+              .any((button) => button.onPressed != null),
       expected: 'Re-enabled quote retains its ranking flags',
     );
     expect(store.getFeaturedMotivationMotto()?.id, first.id);
@@ -168,14 +176,13 @@ void main() {
       (tester) async {
     final store = await _openStore(tester);
     await tester.runAsync(() => store.saveMottoReminderSettings(
-          const MottoReminderSettings(frequencyMinutes: 999),
+          const MottoReminderSettings(frequencyMinutes: 999, activeOnly: false),
         ));
     await _mount(tester, store);
     await tapVisible(tester, find.text('Reminder settings'));
     final frequency = find.byType(DropdownButtonFormField<int>);
     final reminders = find.widgetWithText(SwitchListTile, 'Quote reminders');
-    final activeOnly =
-        find.widgetWithText(SwitchListTile, 'Show only while app is active');
+    expect(find.byType(SwitchListTile), findsOneWidget);
     expect(
         find.text('Background notifications are unavailable.'), findsOneWidget);
     expect(
@@ -198,16 +205,11 @@ void main() {
       () => store.getMottoReminderSettings().frequencyMinutes == 120,
       expected: 'Two-hour reminder frequency is saved',
     );
-    await tapAndWaitForHive(
-      tester,
-      activeOnly,
-      () => !store.getMottoReminderSettings().activeOnly,
-      expected: 'The active-only preference is saved independently',
-    );
+    await tester.runAsync(() => store.reminderSettingsWrite!);
     await _restart(tester, store);
     await tapVisible(tester, find.text('Reminder settings'));
     expect(tester.widget<SwitchListTile>(reminders).value, isTrue);
-    expect(tester.widget<SwitchListTile>(activeOnly).value, isFalse);
+    expect(store.getMottoReminderSettings().activeOnly, isFalse);
     expect(
         tester
             .widget<DropdownButton<int>>(find.byType(DropdownButton<int>))
@@ -254,6 +256,116 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('legacy reminder settings apply only while the app is active',
+      (tester) async {
+    final store = await _openStore(tester);
+    final quote =
+        MotivationMotto.create(quote: 'Synthetic foreground reminder');
+    await tester.runAsync(() async {
+      await store.saveMotivationMotto(quote);
+      await store.saveMottoReminderSettings(const MottoReminderSettings(
+        popupEnabled: true,
+        frequencyMinutes: 999,
+        activeOnly: false,
+      ));
+    });
+
+    final reminder = find.textContaining('Daily Motivation');
+    final retry = find.widgetWithText(TextButton, 'Retry');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pumpWidget(MaterialApp(home: MainScreen(hiveService: store)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(hours: 3));
+    expect(reminder, findsNothing);
+    expect(store.reminderHistoryAttempts, isEmpty);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(minutes: 10));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(hours: 3));
+    expect(reminder, findsNothing);
+    expect(store.reminderHistoryAttempts, isEmpty);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(minutes: 14));
+    expect(reminder, findsNothing);
+    store.failNextReminderHistory = true;
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(reminder, findsOneWidget);
+    expect(retry, findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(hours: 1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(hours: 1));
+    expect(reminder, findsOneWidget);
+    expect(retry, findsOneWidget);
+    expect(store.reminderHistoryAttempts, [quote.id]);
+
+    await tapAndWaitForHive(
+      tester,
+      retry,
+      () => store.getMotivationMottos().single.showCount == 1,
+      expected: 'The same visible reminder history can be retried after resume',
+    );
+    await tester.runAsync(() => store.reminderHistoryWrite!);
+    await tester.pump();
+    await tapVisible(tester, find.widgetWithText(TextButton, 'Close'));
+    expect(reminder, findsNothing);
+    expect(store.reminderHistoryAttempts, [quote.id, quote.id]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('changing reminder settings cancels the previous schedule',
+      (tester) async {
+    final store = await _openStore(tester);
+    final quote = MotivationMotto.create(quote: 'Synthetic reminder schedule');
+    await tester.runAsync(() async {
+      await store.saveMotivationMotto(quote);
+      await store.saveMottoReminderSettings(
+        const MottoReminderSettings(popupEnabled: true),
+      );
+    });
+
+    final reminder = find.textContaining('Daily Motivation');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(MaterialApp(home: MainScreen(hiveService: store)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(minutes: 8));
+    await tester.runAsync(() => store.saveMottoReminderSettings(
+          const MottoReminderSettings(popupEnabled: true, frequencyMinutes: 30),
+        ));
+    await tester.pump(const Duration(minutes: 15));
+    expect(reminder, findsNothing);
+
+    await tester.runAsync(() => store.saveMottoReminderSettings(
+          const MottoReminderSettings(frequencyMinutes: 30),
+        ));
+    await tester.pump(const Duration(hours: 1));
+    expect(reminder, findsNothing);
+    expect(store.reminderHistoryAttempts, isEmpty);
+
+    await tester.runAsync(() async {
+      await store.setMotivationMottoFlag(quote.id, enabled: false);
+      await store.saveMottoReminderSettings(
+        const MottoReminderSettings(popupEnabled: true, frequencyMinutes: 30),
+      );
+    });
+    await tester.pump(const Duration(hours: 1));
+    expect(reminder, findsNothing);
+    await tester
+        .runAsync(() => store.setMotivationMottoFlag(quote.id, enabled: true));
+    await tester.pump(const Duration(minutes: 29));
+    expect(reminder, findsNothing);
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(reminder, findsOneWidget);
+    await tester.runAsync(() => store.reminderHistoryWrite!);
+    expect(store.reminderHistoryAttempts, [quote.id]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
       'failed reminder history retries once and later alerts still open',
       (tester) async {
@@ -284,6 +396,7 @@ void main() {
         .singleWhere((motto) => motto.id == id)
         .showCount;
     store.failNextReminderHistory = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(MaterialApp(home: MainScreen(hiveService: store)));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(minutes: 15));
@@ -336,8 +449,10 @@ Future<_MottoStore> _openStore(WidgetTester tester) async {
     () => Directory.systemTemp.createTemp('momentum-motto-'),
   ))!;
   addTearDown(() async {
-    await Hive.close();
-    await directory.delete(recursive: true);
+    await tester.runAsync(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
   });
   await tester.runAsync(() async {
     Hive.init(directory.path);
@@ -372,7 +487,11 @@ class _MottoStore extends HiveService {
   int reminderSettingsAttempts = 0;
   final reminderHistoryAttempts = <String>[];
   final _ioZone = Zone.current;
+  Future<void>? reminderSettingsWrite;
   Future<void>? reminderHistoryWrite;
+
+  @override
+  Future<void> flush() => _ioZone.run(super.flush);
 
   @override
   Future<void> saveMottoReminderSettings(MottoReminderSettings settings) async {
@@ -382,7 +501,8 @@ class _MottoStore extends HiveService {
       throw const FileSystemException(
           'Fixture reminder preference write failed');
     }
-    await super.saveMottoReminderSettings(settings);
+    await (reminderSettingsWrite =
+        _ioZone.run(() => super.saveMottoReminderSettings(settings)));
   }
 
   @override

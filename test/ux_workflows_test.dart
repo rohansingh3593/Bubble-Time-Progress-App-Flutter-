@@ -58,14 +58,11 @@ void main() {
     await tester.tap(find.text('29').last);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Add Task'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-    });
-    await tester.pumpAndSettle();
+    await tapAndWaitForHive(
+        tester,
+        find.widgetWithText(ElevatedButton, 'Add Task'),
+        () => tester.any(find.text('Task saved')),
+        expected: 'Quick add confirms the task was saved');
     expect(
         service
             .getTasksForDate(original)

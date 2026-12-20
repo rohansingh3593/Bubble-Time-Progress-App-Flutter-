@@ -7,6 +7,20 @@ import '../widgets/recoverable_delete.dart';
 import 'voice_tasks_screen.dart';
 import 'magic_todo/magic_todo_screen.dart';
 
+Future<void> openMagicTodoLanguageTools(
+    BuildContext context, HiveService storage) async {
+  await showMagicTodo(
+    context,
+    title: '',
+    notes: '',
+    savedSteps: const [],
+    minutes: 15,
+    allowBreakdown: false,
+    standalone: true,
+    recoverDraft: (storage: storage, scope: 'language-tools'),
+  );
+}
+
 class TaskScreen extends StatefulWidget {
   final DateTime date;
   final HiveService hiveService;
@@ -57,16 +71,7 @@ class _TaskScreenState extends State<TaskScreen> {
     if (_openingMagicTools) return;
     _openingMagicTools = true;
     try {
-      await showMagicTodo(
-        context,
-        title: '',
-        notes: '',
-        savedSteps: const [],
-        minutes: 15,
-        allowBreakdown: false,
-        standalone: true,
-        recoverDraft: (storage: widget.hiveService, scope: 'language-tools'),
-      );
+      await openMagicTodoLanguageTools(context, widget.hiveService);
     } finally {
       _openingMagicTools = false;
     }
