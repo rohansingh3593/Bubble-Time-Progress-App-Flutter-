@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import '../models/task_model.dart';
 import '../models/task_step.dart';
@@ -45,3 +48,29 @@ bool sameHivePersistenceValue(Object? expected, Object? actual) {
           expected is String && actual is String) &&
       expected == actual;
 }
+
+String hivePersistenceDigest(Map<dynamic, dynamic> records) =>
+    sha256.convert(utf8.encode(jsonEncode(_digestValue(records)))).toString();
+
+// Include type tags where JSON alone would lose information about Hive values.
+Object? _digestValue(Object? value) => switch (value) {
+      null || bool() || String() => value,
+      int() => ['int', value.toString()],
+      double() => ['double', value.toString()],
+      DateTime() => ['date', value.isUtc, value.millisecondsSinceEpoch],
+      Uint8List() => ['bytes', base64Encode(value)],
+      Task() => ['task', _digestValue(TaskAdapter.persistedFields(value))],
+      TaskStep() => [
+          'step',
+          _digestValue({...value.toMap(), 'completed_at': value.completedAt}),
+        ],
+      List() => ['list', value.map(_digestValue).toList()],
+      Map() => [
+          'map',
+          [
+            for (final entry in value.entries)
+              [_digestValue(entry.key), _digestValue(entry.value)],
+          ],
+        ],
+      _ => throw const FormatException('Unsupported Hive persistence value.'),
+    };

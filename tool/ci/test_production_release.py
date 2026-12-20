@@ -13,12 +13,33 @@ from urllib.parse import parse_qs, urlsplit
 
 import production_release as release
 from check_android_release_eligibility import validate_protections, validate_selection
-from verify_apk import verify_signer
+from verify_apk import verify_historical, verify_signer, verify_source_commit, verify
 
 
 BASELINE = {"package": release.PACKAGE, "version": "1.4.8", "code": 257, "signer_sha256": "b" * 64}
 COMMIT_A = "a" * 40
 COMMIT_B = "b" * 40
+BASELINE_APK = "3" * 64
+OLDEST_APK = "2" * 64
+
+
+def historical_fixture(candidate):
+    def source(version, code, digest):
+        return {"version_name": version, "version_code": code, "application_id": release.PACKAGE,
+                "signer_sha256": BASELINE["signer_sha256"], "apk_sha256": digest,
+                "schema_version": 1, "provenance": "Synthetic unit test fixture"}
+
+    paths = {
+        "oldest-to-candidate": [OLDEST_APK], "previous-to-candidate": [BASELINE_APK],
+        "consecutive": [OLDEST_APK, BASELINE_APK], "skipped": [OLDEST_APK],
+        "offline": [BASELINE_APK], "pending-sync": [BASELINE_APK],
+        "large-with-attachments": [BASELINE_APK], "interrupted-restart": [BASELINE_APK],
+    }
+    return {"schema": 1, "kind": "historical-production", "candidate": candidate,
+            "historical_apks": [source("1.4.7", 256, OLDEST_APK), source("1.4.8", 257, BASELINE_APK)],
+            "scenarios": {name: {"source_apk_sha256": hashes, "passed": True, "cold_restarts": 2,
+                                 "before_data_sha256": "4" * 64, "after_data_sha256": "4" * 64,
+                                 "report_sha256": "5" * 64} for name, hashes in paths.items()}}
 
 
 class ReleaseEligibilityTests(unittest.TestCase):
@@ -123,10 +144,11 @@ class PublishingFixture(LedgerFixture):
             content = data.read() if hasattr(data, "read") else data
             assert len(content) == size
             name = parse_qs(urlsplit(path).query)["name"][0]
-            self.release["assets"].append({"name": name, "state": "uploaded",
+            self.release["assets"].append({"name": name, "state": "uploaded", "id": len(self.release["assets"]) + 1,
                                            "digest": "sha256:" + hashlib.sha256(content).hexdigest()})
         elif path == "/releases/12" and method == "PATCH":
-            assert len(self.release["assets"]) == 3
+            if payload.get("draft") is False:
+                assert len(self.release["assets"]) == 4
             self.release.update(payload)
         elif not (path == "/releases/12" and method == "GET"):
             raise AssertionError(f"Unexpected GitHub request {method} {path}")
@@ -208,6 +230,8 @@ class ProductionReleaseTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, "version name"):
                 release.baseline_from_env()
+            with self.assertRaisesRegex(ValueError, "BASELINE_APK_SHA256"):
+                release.baseline_apk_hash_from_env()
         with patch.dict(os.environ, {"ANDROID_BASELINE_APPLICATION_ID": release.PACKAGE,
                                     "ANDROID_BASELINE_VERSION_NAME": "1.4.8", "ANDROID_BASELINE_VERSION_CODE": "257",
                                     "ANDROID_PRODUCTION_CERT_SHA256": "B" * 64}, clear=True):
@@ -300,7 +324,7 @@ class ProductionReleaseTests(unittest.TestCase):
             self.reserve()
         self.assertEqual(self.github.ledger["releases"][0]["state"], "reserved")
 
-    def test_verified_assets_are_uploaded_to_a_draft_before_publication(self):
+    def stage_fixture(self):
         self.github = PublishingFixture()
         entry, _ = self.reserve()
         ledger, file_sha = self.github.load_ledger(BASELINE)
@@ -310,13 +334,145 @@ class ProductionReleaseTests(unittest.TestCase):
             expected_hash = hashlib.sha256(apk.read_bytes()).hexdigest()
             with patch("production_release.verify", return_value={"sha256": expected_hash}) as verify, \
                  patch("production_release.verify_signer") as signer:
-                release.publish(self.github, ledger, file_sha, ledger["releases"][0], apk,
-                                Path("aapt"), Path("apksigner"))
-                verify.assert_called_once_with(apk, Path("aapt"), True, entry["version"], entry["code"])
+                release.stage(self.github, ledger, file_sha, ledger["releases"][0], apk,
+                              Path("aapt"), Path("apksigner"))
+                verify.assert_called_once_with(apk, Path("aapt"), True, entry["version"], entry["code"], commit=COMMIT_A)
                 signer.assert_called_once_with(apk, Path("apksigner"), BASELINE["signer_sha256"])
+        self.assertTrue(self.github.release["draft"])
+        self.assertIsNone(self.github.tag_checked)
+        self.assertEqual(self.github.ledger["releases"][0]["candidate_sha256"], expected_hash)
+        return historical_fixture(release.receipt(entry, BASELINE, expected_hash))
+
+    def publish_fixture(self, evidence):
+        ledger, file_sha = self.github.load_ledger(BASELINE)
+        release.publish(self.github, ledger, file_sha, ledger["releases"][0], evidence, BASELINE_APK)
+
+    def test_verified_draft_publishes_with_exact_historical_receipt(self):
+        evidence = self.stage_fixture()
+        self.publish_fixture(json.dumps(evidence))
         self.assertFalse(self.github.release["draft"])
         self.assertIn("Test changelog", self.github.release["body"])
-        self.assertEqual(self.github.ledger["releases"][0]["apk_sha256"], expected_hash)
+        entry = self.github.ledger["releases"][0]
+        self.assertEqual(entry["apk_sha256"], evidence["candidate"]["apk_sha256"])
+        self.assertEqual(entry["compatibility_sha256"], hashlib.sha256(release.json_bytes(evidence)).hexdigest())
+        self.assertTrue(self.reserve()[1])
+
+    def test_stage_retry_reuses_candidate_bytes_without_resigning(self):
+        evidence = self.stage_fixture()
+        ledger, file_sha = self.github.load_ledger(BASELINE)
+        with patch("production_release.verify") as verify, patch.object(self.github, "request") as api:
+            release.stage(self.github, ledger, file_sha, ledger["releases"][0], Path("unused.apk"),
+                          Path("aapt"), Path("apksigner"))
+        verify.assert_not_called()
+        api.assert_not_called()
+        self.assertEqual(ledger["releases"][0]["candidate_sha256"], evidence["candidate"]["apk_sha256"])
+
+    def test_interrupted_promotion_reuses_archived_historical_evidence(self):
+        evidence = self.stage_fixture()
+        request = self.github.request
+
+        def interrupt_publication(method, path, *, payload=None, upload=None):
+            if method == "PATCH" and payload.get("draft") is False:
+                raise OSError("Interrupted publication")
+            return request(method, path, payload=payload, upload=upload)
+
+        with patch.object(self.github, "request", side_effect=interrupt_publication):
+            with self.assertRaisesRegex(OSError, "Interrupted"):
+                self.publish_fixture(json.dumps(evidence))
+        self.assertTrue(self.github.release["draft"])
+        self.assertEqual(len(self.github.release["assets"]), 4)
+        changed = copy.deepcopy(evidence)
+        changed["scenarios"]["offline"]["report_sha256"] = "8" * 64
+        with self.assertRaisesRegex(ValueError, "differs from the recorded"):
+            self.publish_fixture(json.dumps(changed))
+        self.publish_fixture(json.dumps(evidence))
+        self.assertFalse(self.github.release["draft"])
+
+    def test_promotion_refuses_missing_or_mismatched_historical_evidence(self):
+        good = self.stage_fixture()
+        invalid = {
+            "missing": "",
+            "synthetic": json.dumps({**good, "kind": "synthetic"}),
+            "wrong_commit": json.dumps({**good, "candidate": {**good["candidate"], "commit": COMMIT_B}}),
+            "wrong_apk": json.dumps({**good, "candidate": {**good["candidate"], "apk_sha256": "7" * 64}}),
+            "only_one_historical_apk": json.dumps({**good, "historical_apks": good["historical_apks"][1:]}),
+            "missing_scenarios": json.dumps({**good, "scenarios": {}}),
+        }
+        for field, value in (("cold_restarts", 1), ("passed", False), ("after_data_sha256", "9" * 64),
+                             ("source_apk_sha256", [OLDEST_APK])):
+            altered = copy.deepcopy(good)
+            altered["scenarios"]["pending-sync"][field] = value
+            invalid[field] = json.dumps(altered)
+        for reason, evidence in invalid.items():
+            with self.subTest(reason=reason), patch.object(self.github, "request") as api:
+                with self.assertRaises(ValueError):
+                    self.publish_fixture(evidence)
+                api.assert_not_called()
+        self.assertTrue(self.github.release["draft"])
+        self.assertEqual(len(self.github.release["assets"]), 3)
+
+    def test_promotion_refuses_tampered_staged_asset_and_unverified_baseline(self):
+        evidence = self.stage_fixture()
+        self.github.release["assets"][0]["digest"] = "sha256:" + "7" * 64
+        with self.assertRaisesRegex(ValueError, "assets differ"):
+            self.publish_fixture(json.dumps(evidence))
+        evidence["historical_apks"][1]["apk_sha256"] = "6" * 64
+        with self.assertRaisesRegex(ValueError, "trusted baseline"):
+            self.publish_fixture(json.dumps(evidence))
+        self.assertTrue(self.github.release["draft"])
+
+    def test_all_additional_supported_inventory_versions_need_direct_upgrade_evidence(self):
+        evidence = self.stage_fixture()
+        archive = evidence["historical_apks"]
+        archive[0] = {**archive[0], "version_name": "1.4.5", "version_code": 254}
+        archive[1:1] = [
+            {**archive[0], "version_name": "1.4.6", "version_code": 255, "apk_sha256": "6" * 64},
+            {**archive[0], "version_name": "1.4.7", "version_code": 256, "apk_sha256": "7" * 64},
+        ]
+        scenarios = evidence["scenarios"]
+        scenarios["consecutive"]["source_apk_sha256"] = ["7" * 64, BASELINE_APK]
+        scenarios["skipped"]["source_apk_sha256"] = ["7" * 64]
+        with self.assertRaisesRegex(ValueError, "mandatory upgrade scenario"):
+            self.publish_fixture(json.dumps(evidence))
+        self.assertTrue(self.github.release["draft"])
+        scenarios["direct-255"] = {**scenarios["previous-to-candidate"], "source_apk_sha256": ["6" * 64]}
+        self.publish_fixture(json.dumps(evidence))
+        self.assertFalse(self.github.release["draft"])
+
+    def test_historical_apk_identity_uses_trusted_checksum_and_does_not_require_current_assets(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            apk = Path(workdir) / "distributed.apk"
+            apk.write_bytes(b"historical bytes without current APK assets")
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            badging = f"package: name='{release.PACKAGE}' versionCode='257' versionName='1.4.8'\n"
+            signer = f"Signer #1 certificate SHA-256 digest: {BASELINE['signer_sha256']}\n"
+            args = (apk, Path("aapt"), Path("apksigner"), "1.4.8", 257, BASELINE["signer_sha256"])
+            with patch("verify_apk.subprocess.check_output", side_effect=[badging, signer]):
+                result = verify_historical(*args, digest)
+            self.assertEqual(result, {"application_id": release.PACKAGE, "version_name": "1.4.8", "version_code": 257,
+                                      "apk_sha256": digest, "signer_sha256": BASELINE["signer_sha256"]})
+            with patch("verify_apk.subprocess.check_output") as tool:
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    verify_historical(*args, "0" * 64)
+                tool.assert_not_called()
+
+    def test_source_commit_must_be_embedded_once_in_the_apk_manifest(self):
+        tree = f'''  E: meta-data (line=32)
+    A: android:name(0x01010003)="com.example.momentum.SOURCE_COMMIT" (Raw: "com.example.momentum.SOURCE_COMMIT")
+    A: android:value(0x01010024)="{COMMIT_A}" (Raw: "{COMMIT_A}")
+  E: activity (line=36)
+'''
+        apk, aapt = Path("app.apk"), Path("aapt")
+        with patch("verify_apk.subprocess.check_output", return_value=tree):
+            self.assertEqual(verify_source_commit(apk, aapt, COMMIT_A), COMMIT_A)
+        for content in ("", tree + tree, tree.replace(COMMIT_A, COMMIT_B)):
+            with patch("verify_apk.subprocess.check_output", return_value=content):
+                with self.assertRaisesRegex(ValueError, "approved checkout"):
+                    verify_source_commit(apk, aapt, COMMIT_A)
+
+    def test_emulator_only_verification_is_rejected_for_production(self):
+        with self.assertRaisesRegex(ValueError, "isolated upgrade flavor"):
+            verify(Path("app.apk"), Path("aapt"), True, upgrade_emulator_only=True)
 
     def test_apk_signer_pin_rejects_wrong_and_multiple_signers(self):
         apk = Path(tempfile.gettempdir()) / "fixture.apk"

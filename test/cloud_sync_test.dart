@@ -721,6 +721,59 @@ void main() {
     expect(_saved(first).single.done, isFalse);
   });
 
+  test('legacy partial snapshots defer an offline create across restart',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final local =
+        Task(id: 'queued-create', task: 'Offline task', dueDate: _day);
+    await first.addTask(_day, local);
+    await Hive.box<List>('client_a').close();
+    await first.init();
+
+    cloud.legacySnapshot = true;
+    await first.connectCloudSync(_token);
+    expect(_saved(first).single.id, local.id);
+    expect(cloud.rows, isEmpty);
+    expect(cloud.successfulWrites, isEmpty);
+    expect(first.cloudSyncState.value, CloudSyncState.connectedWithIssues);
+
+    cloud.legacySnapshot = false;
+    await first.pullCloudTasks();
+    await first.pullCloudTasks();
+    expect(cloud.rows[local.id]!['title'], local.task);
+    expect(cloud.successfulWrites, [local.id]);
+  });
+
+  test('previous backend lacking guarded deletes retains the queued deletion',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = Task(id: 'guarded-delete', task: 'Keep remote', dueDate: _day);
+    cloud.seed(task);
+    final original = Map<String, dynamic>.of(cloud.rows[task.id]!);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    expect(await first.deleteTaskByReference(task), isTrue);
+    await Hive.box<List>('client_a').close();
+    await first.init();
+
+    cloud.guardedDeletesSupported = false;
+    await first.connectCloudSync(_token);
+    expect(cloud.rows[task.id], original);
+    expect(cloud.deleteRequests, 1);
+    expect(first.cloudSyncState.value, CloudSyncState.connectedWithIssues);
+
+    cloud.guardedDeletesSupported = true;
+    await first.pullCloudTasks();
+    await first.pullCloudTasks();
+    expect(cloud.rows, isEmpty);
+    expect(_saved(first), isEmpty);
+    expect(cloud.deleteRequests, 2);
+  });
+
   test(
       'R02 keeps absent metadata and applies explicit empty, null and false values',
       () async {
@@ -1105,6 +1158,8 @@ class _ControlledCloud {
   bool unavailable = false;
   bool invalidWriteAcknowledgement = false;
   bool completeSnapshot = true;
+  bool legacySnapshot = false;
+  bool guardedDeletesSupported = true;
   int snapshotStatus = 200;
   String sessionOwner = 'fixture-owner';
   String snapshotOwner = 'fixture-owner';
@@ -1191,7 +1246,9 @@ class _ControlledCloud {
       final id = segments[1];
       final row = rows[id];
       final query = request.uri.queryParameters;
-      if (guarded &&
+      if (guarded && !guardedDeletesSupported) {
+        response.statusCode = 404;
+      } else if (guarded &&
           row != null &&
           (query['expected_updated_at'] != row['updated_at'] ||
               query['expected_record_id'] != row['_id'] ||
@@ -1213,13 +1270,14 @@ class _ControlledCloud {
     } else if (request.method == 'GET') {
       getRequests++;
       response.statusCode = snapshotStatus;
-      data = request.uri.queryParameters['snapshot'] == 'true'
-          ? {
-              'user_id': snapshotOwner,
-              'complete': completeSnapshot,
-              'tasks': rows.values.toList()
-            }
-          : rows.values.toList();
+      data =
+          !legacySnapshot && request.uri.queryParameters['snapshot'] == 'true'
+              ? {
+                  'user_id': snapshotOwner,
+                  'complete': completeSnapshot,
+                  'tasks': rows.values.toList()
+                }
+              : rows.values.toList();
     } else {
       final body = (jsonDecode(await utf8.decoder.bind(request).join()) as Map)
           .cast<String, dynamic>();

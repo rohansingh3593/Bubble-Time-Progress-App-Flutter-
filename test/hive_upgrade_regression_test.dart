@@ -1,0 +1,295 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+import 'package:momentum/models/task_estimate.dart';
+import 'package:momentum/models/task_model.dart';
+import 'package:momentum/models/task_step.dart';
+import 'package:momentum/services/hive_migration_backup.dart';
+import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/services/local_recovery.dart';
+import 'package:momentum/utils/task_time_utils.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const schemaKey = '__meta_schema_version__';
+  const dateKey = '2024-02-29';
+  final day = DateTime(2024, 2, 29);
+  late Directory directory;
+  late File database;
+  late HiveService service;
+
+  setUp(() async {
+    directory = await Directory.systemTemp.createTemp('momentum_hive_upgrade_');
+    database = File('${directory.path}${Platform.pathSeparator}tasksbox.hive');
+    Hive.init(directory.path);
+    service = HiveService.forTesting(
+      boxName: 'tasksBox',
+      apiBaseUrl: '',
+      webSocketUrl: '',
+      cloudSyncAvailable: false,
+    );
+    Hive.registerAdapter(TaskAdapter(), override: true);
+    Hive.registerAdapter(TaskStepAdapter(), override: true);
+  });
+
+  tearDown(() async {
+    await Hive.close();
+    await directory.delete(recursive: true);
+  });
+
+  test('step identity repair preserves nested links across cold restarts',
+      () async {
+    final child = TaskStep(id: 'child', parentId: 'parent', name: 'Child');
+    final parent = TaskStep(id: 'parent', name: 'Parent');
+    final first = Task(
+      id: 'first',
+      task: 'First routine',
+      dueDate: day,
+      repeatTask: true,
+      recurringSeriesId: 'fixture-series',
+      steps: [child, parent],
+      magicEstimate: const TaskEstimate(
+        low: 5,
+        likely: 12,
+        high: 20,
+        assumptions: 'Fixture routine',
+        uncertainty: 'Review duration',
+      ),
+    );
+    final second = first.copyWith(id: 'second', task: 'Second routine');
+    final box = await Hive.openBox<List>('tasksBox');
+    await box.putAll({
+      schemaKey: [3],
+      dateKey: [first, second],
+      '__unknown_metadata__': [
+        'keep',
+        {
+          'nested': [17, null, true]
+        }
+      ],
+    });
+    await Hive.close();
+
+    List<Map<int, Object?>>? baseline;
+    for (var restart = 0; restart < 3; restart++) {
+      await service.init(storagePath: directory.path);
+      final upgraded = Hive.box<List>('tasksBox');
+      expect(upgraded.get(schemaKey), [5]);
+      final tasks = upgraded.get(dateKey)!.cast<Task>();
+      expect(tasks.map((task) => task.id), ['first', 'second']);
+      expect(tasks.first.steps!.map((step) => step.toMap()),
+          first.steps!.map((step) => step.toMap()));
+      expect(tasks.last.steps![0].parentId, tasks.last.steps![1].id);
+      expect(
+          taskStepTree(tasks.last.steps!).map((entry) => entry.depth), [0, 1]);
+      expect(
+          tasks.last.steps!.map((step) => step.id), isNot(['child', 'parent']));
+      expect(tasks.map((task) => task.recurringSeriesId),
+          ['fixture-series', 'fixture-series']);
+      expect(tasks.map((task) => task.magicEstimate!.toMap()),
+          [first.magicEstimate!.toMap(), first.magicEstimate!.toMap()]);
+      expect(upgraded.get('__unknown_metadata__'), [
+        'keep',
+        {
+          'nested': [17, null, true]
+        }
+      ]);
+      final fields = tasks.map(TaskAdapter.persistedFields).toList();
+      baseline ??= fields;
+      expect(fields, baseline);
+      await Hive.close();
+    }
+  });
+
+  test('a corrupted verified snapshot blocks migration and allows safe retry',
+      () async {
+    final task = Task(id: 'retained', task: 'Synthetic task', dueDate: day);
+    final box = await Hive.openBox<List>('tasksBox');
+    await box.putAll({
+      schemaKey: [1],
+      dateKey: [task]
+    });
+    await backupBeforeMigration(box, 1);
+    await Hive.close();
+    final before = await database.readAsBytes();
+    final backup = File('${database.path}.before-schema-1.backup');
+    final knownGood = await backup.readAsBytes();
+    final receipt = File('${backup.path}.sha256');
+    expect(await receipt.readAsString(), matches(RegExp(r'^[0-9a-f]{64}\s+$')));
+    await backup.writeAsBytes(knownGood.reversed.toList(), flush: true);
+
+    await expectLater(
+      service.init(storagePath: directory.path),
+      throwsA(isA<HiveMigrationException>().having(
+        (error) => error.message,
+        'message',
+        contains('backup could not be verified'),
+      )),
+    );
+    expect(await database.readAsBytes(), before);
+
+    await backup.writeAsBytes(knownGood, flush: true);
+    await service.init(storagePath: directory.path);
+    final upgraded = Hive.box<List>('tasksBox');
+    expect(upgraded.get(schemaKey), [5]);
+    expect(upgraded.get(dateKey)!.cast<Task>().single.id, task.id);
+    expect(await backup.readAsBytes(), knownGood);
+  });
+
+  test('a missing active database beside a snapshot is not recreated',
+      () async {
+    final box = await Hive.openBox<List>('tasksBox');
+    await box.put(schemaKey, [1]);
+    await backupBeforeMigration(box, 1);
+    await Hive.close();
+    final held = await database.rename('${database.path}.held');
+
+    await expectLater(
+      service.init(storagePath: directory.path),
+      throwsA(isA<HiveMigrationException>().having(
+        (error) => error.message,
+        'message',
+        contains('active database is missing or empty'),
+      )),
+    );
+    expect(await database.exists(), isFalse);
+
+    await held.rename(database.path);
+    await service.init(storagePath: directory.path);
+    expect(Hive.box<List>('tasksBox').get(schemaKey), [5]);
+  });
+
+  test('an out-of-space snapshot leaves the original ready for retry',
+      () async {
+    final box = await Hive.openBox<List>('tasksBox');
+    await box.put(schemaKey, [4]);
+    await box.flush();
+    final before = await database.readAsBytes();
+    await IOOverrides.runWithIOOverrides(
+      () => expectLater(service.init(), throwsA(predicate(isStorageFull))),
+      _DiskFullOnSnapshot(box.path!),
+    );
+    expect(await database.readAsBytes(), before);
+    expect(await File('${database.path}.before-schema-4.backup').exists(),
+        isFalse);
+
+    await service.init(storagePath: directory.path);
+    expect(Hive.box<List>('tasksBox').get(schemaKey), [5]);
+  });
+
+  test('a later attachment migration snapshots the current database', () async {
+    final box = await Hive.openBox<List>('tasksBox');
+    await box.put(schemaKey, [5]);
+    await backupBeforeAttachmentMigration(box);
+    final earlier = File('${database.path}.before-attachments-v1.backup');
+    final before = await earlier.readAsBytes();
+    await box.put('__fixture_attachment_metadata__', ['latest reference']);
+    await box.flush();
+    final latest = await database.readAsBytes();
+    await backupBeforeAttachmentMigration(box);
+    await backupBeforeAttachmentMigration(box);
+
+    expect(await earlier.readAsBytes(), before);
+    final later = await directory
+        .list()
+        .where((entry) =>
+            entry is File &&
+            entry.path.startsWith('${earlier.path}.') &&
+            RegExp(r'\.[0-9a-f]{64}$').hasMatch(entry.path))
+        .single as File;
+    expect(await later.readAsBytes(), latest);
+    expect(await File('${later.path}.sha256').exists(), isTrue);
+  });
+
+  test('an unsupported date row blocks startup before altering any rows',
+      () async {
+    final box = await Hive.openBox<List>('tasksBox');
+    await box.putAll({
+      dateKey: [Task(id: 'retained', task: 'Synthetic task', dueDate: day)],
+      '2024-03-01': ['unsupported record'],
+    });
+    await Hive.close();
+    final before = await database.readAsBytes();
+
+    await expectLater(
+      service.init(storagePath: directory.path),
+      throwsA(isA<HiveMigrationException>().having(
+        (error) => error.message,
+        'message',
+        contains('unsupported format'),
+      )),
+    );
+    expect(await database.readAsBytes(), before);
+  });
+
+  test('an interrupted native frame stays on disk for verified recovery',
+      () async {
+    final box = await Hive.openBox<List>('tasksBox');
+    await box.put(schemaKey, [4]);
+    await backupBeforeMigration(box, 4);
+    await Hive.close();
+    final backup = File('${database.path}.before-schema-4.backup');
+    final before = await backup.readAsBytes();
+    await database.writeAsBytes([0xff, 0xff, 0xff], mode: FileMode.append);
+    final interrupted = await database.readAsBytes();
+
+    await expectLater(
+      service.init(storagePath: directory.path),
+      throwsA(isA<HiveMigrationException>().having(
+        (error) => error.message,
+        'message',
+        contains('database could not be read'),
+      )),
+    );
+    expect(await database.readAsBytes(), interrupted);
+    expect(await backup.readAsBytes(), before);
+
+    final restoreFolder = await directory.createTemp('verified_restore_');
+    final restored = await backup
+        .copy('${restoreFolder.path}${Platform.pathSeparator}tasksbox.hive');
+    expect(await restored.readAsBytes(), before);
+    final restoredBox = await openHiveWithoutCrashRecovery(
+      'tasksBox',
+      path: restoreFolder.path,
+    );
+    expect(restoredBox.get(schemaKey), [4]);
+  });
+}
+
+final class _DiskFullOnSnapshot extends IOOverrides {
+  _DiskFullOnSnapshot(this.sourcePath);
+
+  final String sourcePath;
+
+  @override
+  File createFile(String path) {
+    final file = super.createFile(path);
+    return path == sourcePath ? _SnapshotCopyFailure(file) : file;
+  }
+}
+
+class _SnapshotCopyFailure implements File {
+  _SnapshotCopyFailure(this.file);
+
+  final File file;
+
+  @override
+  Stream<List<int>> openRead([int? start, int? end]) =>
+      file.openRead(start, end);
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) =>
+      file.open(mode: mode);
+
+  @override
+  Future<File> copy(String newPath) async => throw FileSystemException(
+        'Synthetic storage limit',
+        newPath,
+        OSError('Storage capacity exceeded', Platform.isWindows ? 112 : 28),
+      );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

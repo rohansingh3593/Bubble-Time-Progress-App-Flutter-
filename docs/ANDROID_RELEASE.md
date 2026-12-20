@@ -1,12 +1,17 @@
 # Production Android releases
 
-GitHub Actions allocates the release version, tests the selected commit, signs `com.example.momentum`, and publishes the verified APK. The in-repository `pubspec.yaml` version is used for development builds. Debug, profile, recovery, and upgrade QA builds have their own application IDs and signing inputs.
+GitHub Actions allocates the release version, tests the selected commit, and signs `com.example.momentum`. The protected workflow stages the signed APK for historical testing and promotes those same bytes after review. The in-repository `pubspec.yaml` version is used for development builds. Debug, profile, recovery, and upgrade QA builds have their own application IDs and signing inputs.
 
 ## Establish the distribution baseline
 
 1. Obtain a verified copy of an APK already distributed through the production channel. Keep that APK and its SHA-256 with the release inventory. Account for every supported distribution channel and record the highest version code ever distributed and its version name.
 2. Run `aapt dump badging shipped.apk` and `apksigner verify --print-certs shipped.apk`. Confirm the application ID is `com.example.momentum`. Record the public SHA-256 certificate fingerprint without colons. Verify the original signing key's public certificate against the shipped APK. For Play App Signing, verify the certificate on the APK installed by Play. The upload key serves a different purpose.
 3. Stop the release setup if there is no trusted APK or distribution record, the package or certificate differs, or the installed app's signing key is unavailable to this distribution process. A new key cannot update existing installations unless the distribution channel and existing APK lineage support a verified key rotation. Investigate any older packages with another application ID as separate upgrade lineages.
+4. For each approved APK, compare the bytes to the independently recorded distribution checksum. Save the public identity report alongside the historical inventory. Use the actual distribution signer when filling in the arguments.
+
+   ```text
+   python tool/ci/verify_apk.py shipped.apk <aapt> --historical --apksigner <apksigner> --build-name <version> --build-number <code> --signer-sha256 <fingerprint> --apk-sha256 <trusted-checksum>
+   ```
 
 ## Configure GitHub once
 
@@ -23,6 +28,8 @@ Configure the following in the protected `production` environment.
 | `ANDROID_PRODUCTION_CERT_SHA256` | Verified 64-hex public certificate fingerprint |
 | `ANDROID_BASELINE_APPLICATION_ID` | Application ID read from the verified distributed APK. The current release workflow requires `com.example.momentum`. |
 | `ANDROID_BASELINE_VERSION_NAME`, `ANDROID_BASELINE_VERSION_CODE` | Verified version name and highest previously distributed code |
+| `ANDROID_BASELINE_APK_SHA256` | SHA-256 checksum from the independently verified distributed APK. Stage, promote, and signing verification require it. |
+| `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` | Sanitized, independently reviewed JSON receipt for the exact staged candidate. Required at promotion. |
 | `ANDROID_RELEASE_KEYSTORE_TYPE` | `PKCS12` by default, or `JKS` |
 | `ANDROID_CLOUD_SYNC_ENABLED`, `ANDROID_API_BASE_URL` | Explicitly choose `true` or `false` based on the distributed app's sync configuration. When enabled, supply the approved HTTPS base URL. WebSocket auth uses `/ws` on the same origin and base path. |
 
@@ -32,16 +39,24 @@ For the cutover, disable the legacy **Verify Production Signing** workflow throu
 
 ## Release from a new computer
 
-An authorized operator needs GitHub access and either a browser or an authenticated GitHub CLI. In **Actions → Android production release → Run workflow**, select the default branch, enter its reviewed full commit SHA, and choose the Semantic Versioning bump. The CLI equivalent is:
+An authorized operator needs GitHub access and either a browser or an authenticated GitHub CLI. In **Actions → Android production release → Run workflow**, select the default branch, enter its reviewed full commit SHA, select `stage_only`, and choose the semantic version bump. Dispatch only after approval to sign and make the draft available to authorized compatibility reviewers. The CLI equivalent is below.
 
 ```powershell
 gh auth login
-./pro.ps1 -Commit <reviewed-default-branch-sha> -Bump patch
+./pro.ps1 -Commit <reviewed-default-branch-sha> -Bump patch -StageOnly
 ```
 
-Review the exact commit and reservation when approving the deployment. The workflow verifies the pinned package certificate and generated version, and publishes the APK, `SHA256SUMS.txt`, a `release.json` receipt, and GitHub-generated release notes under the reserved tag. Download the APK and checksum from that release. Compare the APK's calculated SHA-256 with the checksum before distribution. To additionally inspect identity and version, use `aapt dump badging` and `apksigner verify --print-certs` on the downloaded APK.
+Review the exact commit and reservation when approving staging. The workflow verifies the APK's package, embedded Git SHA, reserved version, content, and signer. It records the digest on the ledger and places the APK, `SHA256SUMS.txt`, `release.json`, and release notes in a GitHub draft accessible to authorized repository writers. Reviewers obtain the test APK from that draft and compare its SHA-256 to the ledger before installing on an authorized disposable device.
 
-One production deployment runs at a time. A failed run retains any reservation it obtained. Retry the same workflow run to reuse the original commit and version. A new reservation requires the current default-branch tip. If the reserved commit cannot ship, a reviewer can authorize a new default-branch commit with `supersede_commit` set to exactly the pending commit being abandoned. Its version code stays consumed. Use the same procedure for a rollback, publishing the required code as a new higher-version release with a compatible database reader.
+After independently reviewing the historical tests, set `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` in the production environment and dispatch the same commit with both `stage_only` and `verify_only` clear. Obtain explicit production approval for that deployment. The CLI equivalent is below.
+
+```powershell
+./pro.ps1 -Commit <reviewed-default-branch-sha>
+```
+
+Promotion compares the GitHub asset digest to the staged ledger receipt, verifies the historical evidence, and publishes the draft with `historical-upgrade.json`. Verify the published APK against its `SHA256SUMS.txt` before distribution. The verified fingerprint, commit, and version are recorded in `release.json`.
+
+One production deployment runs at a time. A failed run retains any reservation it obtained. Retry the same workflow run to reuse the original commit, version, and complete staged candidate. Recover a missing staged draft from the exact verified bytes before resuming promotion. A new reservation requires the current default-branch tip. If the reserved commit cannot ship, a reviewer can authorize staging a new default-branch commit with `supersede_commit` set to exactly the pending commit being abandoned. Its version code stays consumed. Use the same procedure for a rollback, publishing the required code as a new higher-version release with a compatible database reader.
 
 ## Signing backup and recovery
 
@@ -51,6 +66,32 @@ Rehearse recovery in a restricted temporary environment. Restore a copy, derive 
 
 ## Upgrade acceptance
 
-The [Android upgrade QA workflow](../.github/workflows/android-upgrade-qa.yml) builds three versions on independent runners from the selected source and tests A → B → C and A → C with a disposable certificate. Production dispatch requires that workflow to pass. The production baseline still requires a rehearsal with the actual shipped APKs.
+The [Android upgrade QA workflow](../.github/workflows/android-upgrade-qa.yml) builds three versions on independent runners from the selected source and tests A → B → C and A → C with a disposable certificate. Staging and promotion require that workflow to pass. Promotion also requires reviewed test evidence for actual shipped APKs and the exact production candidate.
 
 Archive previously distributed APKs and their package, code, certificate and checksums. Rehearse consecutive releases and a direct upgrade from the oldest supported release on disposable Android emulators with synthetic tasks, subtasks, Magic Todo, journals, productivity records, rewards, instructions, settings, attachments, and pending sync operations. Compare stable IDs, counts, contents and attachment bytes after each cold launch. Exercise a sync-disabled intermediate build and reconnect to a staging account. Use `adb install -r` so the test stays in the same app sandbox. Follow the [storage recovery procedure](STORAGE_UPGRADE_AND_ROLLBACK.md) if any fixture changes unexpectedly.
+
+### Historical evidence format
+
+Review provenance, each APK identity report, before-and-after manifests, and the sanitized test reports before setting the protected environment variable. Archive those reports in the approved release evidence store. Include only test fixtures and public release metadata in the published receipt. The workflow checks the evidence's identity and digests. The production reviewer verifies the test execution and source provenance against those records.
+
+| JSON field | Required value |
+|---|---|
+| `schema` | `1` |
+| `kind` | `historical-production` |
+| `candidate` | The exact JSON object from the draft's `release.json` |
+| `historical_apks` | Array of trusted production APK identity reports in increasing `version_code` order. Each also needs integer `schema_version` and a sanitized `provenance` reference. Include the protected baseline and prior ledger publications. The consecutive path requires at least two distributed APKs. |
+| `scenarios` | Object keyed by every scenario name below. Each value has `source_apk_sha256` in installation order, `passed` set to `true`, `cold_restarts` of at least `2`, equal `before_data_sha256` and `after_data_sha256`, and `report_sha256` for the archived sanitized report. |
+
+Compute the data hashes over complete canonical user-data manifests, including all logical values, stable IDs, relationships, pending synchronization operations, and attachment checksums. Record physical schema versions separately in the test reports so supported schema changes can be reviewed while verifying logical equality. Each report also identifies the device or emulator API, checkpoint results, and final candidate digest.
+
+| Scenario | Historical APKs installed before the candidate |
+|---|---|
+| `oldest-to-candidate` | Oldest supported in the inventory |
+| `previous-to-candidate` | Most recent production release |
+| `consecutive` | Two most recent production releases in order |
+| `skipped` | Second-most recent production release |
+| `offline` | Most recent release, then upgrade while offline |
+| `pending-sync` | Most recent release seeded with pending changes |
+| `large-with-attachments` | Most recent release seeded with a large fixture and attachments |
+| `interrupted-restart` | Most recent release followed by a candidate migration interruption and verified recovery |
+| `direct-<version_code>` | Every additional supported inventory APK without an `oldest-to-candidate`, `previous-to-candidate`, or `skipped` direct path |

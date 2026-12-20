@@ -302,10 +302,11 @@ Sparse legacy records preserve fields omitted from the response. An explicit emp
 ### Build an Android update
 
 Use the protected GitHub Actions workflow in the [Android release runbook](docs/ANDROID_RELEASE.md).
-Once the production environment is configured, an authorized operator can
-dispatch from any computer with `./pro.ps1 -Commit <full-sha> -Bump patch` or use
-the GitHub Actions web interface. Download the verified APK and checksum from
-GitHub Releases after the deployment has been approved and completed.
+Once the production environment is configured, an authorized operator can stage
+a candidate from any computer with `./pro.ps1 -Commit <full-sha> -Bump patch -StageOnly`
+or use the GitHub Actions web interface. After historical upgrade verification
+and production approval, promote the tested candidate and download the APK and
+checksum from GitHub Releases.
 
 See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
 database snapshots, schema compatibility, and legacy cloud identity conflicts.

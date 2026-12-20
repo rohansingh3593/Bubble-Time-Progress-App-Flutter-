@@ -12,16 +12,17 @@ from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
-from verify_apk import verify, verify_signer
+from verify_apk import PRODUCTION_PACKAGE, verify, verify_signer
 
 
-PACKAGE = "com.example.momentum"
+PACKAGE = PRODUCTION_PACKAGE
 BRANCH = "android-release-ledger"
 LEDGER = "production/android-ledger.json"
 MAX_CODE = 2_100_000_000
 APK = "momentum.apk"
 CHECKSUM = "SHA256SUMS.txt"
 RECEIPT = "release.json"
+HISTORICAL_EVIDENCE = "historical-upgrade.json"
 
 
 def require(condition, message):
@@ -52,6 +53,12 @@ def baseline_from_env():
     return {"package": package, "version": version, "code": int(code), "signer_sha256": signer}
 
 
+def baseline_apk_hash_from_env():
+    digest = os.environ.get("ANDROID_BASELINE_APK_SHA256", "").lower()
+    require(valid_hash(digest, 64), "Set ANDROID_BASELINE_APK_SHA256 from the trusted distributed APK")
+    return digest
+
+
 def tag_for(version):
     return f"android-v{version}"
 
@@ -73,6 +80,14 @@ def validate_ledger(ledger, baseline):
         if entry["state"] == "published":
             require(valid_hash(entry["apk_sha256"], 64) and type(entry["release_id"]) is int and entry["release_id"] > 0,
                     "Release ledger contains an invalid publication receipt")
+        if "candidate_sha256" in entry:
+            require(valid_hash(entry["candidate_sha256"], 64), "Release ledger contains an invalid candidate digest")
+        if "compatibility_sha256" in entry or (entry["state"] == "published" and "candidate_sha256" in entry):
+            require(valid_hash(entry.get("compatibility_sha256"), 64) and "candidate_sha256" in entry,
+                    "Release ledger contains an invalid compatibility receipt digest")
+        if entry["state"] == "published" and "candidate_sha256" in entry:
+            require(entry["candidate_sha256"] == entry["apk_sha256"],
+                    "Published APK differs from the verified candidate")
         known_commits.add(commit)
         prior = entry
 
@@ -105,6 +120,75 @@ def allocate(ledger, commit, bump, supersede):
 
 def json_bytes(value):
     return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
+
+
+def historical_evidence(raw, ledger, entry, metadata, baseline_digest):
+    require(raw, "Missing protected ANDROID_HISTORICAL_UPGRADE_EVIDENCE")
+    evidence = json.loads(raw)
+    require(isinstance(evidence, dict) and set(evidence) == {"schema", "kind", "candidate", "historical_apks", "scenarios"}
+            and type(evidence["schema"]) is int and evidence["schema"] == 1
+            and evidence["kind"] == "historical-production" and evidence["candidate"] == metadata,
+            "Historical evidence must identify the exact verified candidate APK")
+    inventory = evidence["historical_apks"]
+    require(isinstance(inventory, list) and len(inventory) >= 2,
+            "Historical evidence requires at least two trusted distributed APKs for the consecutive path")
+    baseline = ledger["baseline"]
+    previous_code = 0
+    by_code = {}
+    seen_checksums = set()
+    for source in inventory:
+        require(isinstance(source, dict) and set(source) == {
+            "version_name", "version_code", "application_id", "signer_sha256", "apk_sha256", "schema_version", "provenance",
+        }, "Historical APK inventory entry is incomplete")
+        code = source["version_code"]
+        version_parts(source["version_name"])
+        require(
+            type(code) is int and previous_code < code < entry["code"]
+            and source["application_id"] == PACKAGE and source["signer_sha256"] == baseline["signer_sha256"]
+            and valid_hash(source["apk_sha256"], 64) and source["apk_sha256"] not in seen_checksums
+            and type(source["schema_version"]) is int and source["schema_version"] >= 0
+            and isinstance(source["provenance"], str) and 0 < len(source["provenance"]) <= 300
+            and source["provenance"].isprintable(),
+            "Historical APK inventory has invalid provenance, identity, or version order",
+        )
+        by_code[code] = source
+        seen_checksums.add(source["apk_sha256"])
+        previous_code = code
+    prior = [row for row in ledger["releases"] if row["state"] == "published" and row["code"] < entry["code"]]
+    expected = [(baseline["code"], baseline["version"], baseline_digest)]
+    expected += [(row["code"], row["version"], row["apk_sha256"]) for row in prior]
+    for code, version, digest in expected:
+        require(code in by_code and by_code[code]["version_name"] == version and by_code[code]["apk_sha256"] == digest,
+                "Historical inventory omits or differs from the trusted baseline or a ledger publication")
+    require(inventory[-1]["version_code"] == expected[-1][0],
+            "Historical inventory includes a newer release than the production ledger recognizes")
+
+    oldest = inventory[0]["apk_sha256"]
+    intermediate, previous = (source["apk_sha256"] for source in inventory[-2:])
+    paths = {
+        "oldest-to-candidate": [oldest], "previous-to-candidate": [previous],
+        "consecutive": [intermediate, previous], "skipped": [intermediate],
+        "offline": [previous], "pending-sync": [previous], "large-with-attachments": [previous],
+        "interrupted-restart": [previous],
+    }
+    direct_sources = {oldest, intermediate, previous}
+    for source in inventory:
+        digest = source["apk_sha256"]
+        if digest not in direct_sources:
+            paths[f"direct-{source['version_code']}"] = [digest]
+    scenarios = evidence["scenarios"]
+    require(isinstance(scenarios, dict) and set(scenarios) == set(paths),
+            "Historical evidence is missing a mandatory upgrade scenario")
+    for name, sources in paths.items():
+        row = scenarios[name]
+        require(isinstance(row, dict) and set(row) == {
+            "source_apk_sha256", "passed", "cold_restarts", "before_data_sha256", "after_data_sha256", "report_sha256",
+        } and row["source_apk_sha256"] == sources and row["passed"] is True
+            and type(row["cold_restarts"]) is int and row["cold_restarts"] >= 2
+            and valid_hash(row["before_data_sha256"], 64) and row["before_data_sha256"] == row["after_data_sha256"]
+            and valid_hash(row["report_sha256"], 64),
+            f"Historical scenario {name} lacks matching data manifests or passing restart evidence")
+    return evidence
 
 
 class GitHub:
@@ -211,27 +295,31 @@ def release_receipt(release, entry, baseline):
     return actual
 
 
-def expected_digests(metadata):
+def expected_digests(metadata, compatibility_digest=None):
     apk_hash = metadata["apk_sha256"]
-    return {APK: "sha256:" + apk_hash, CHECKSUM: "sha256:" + hashlib.sha256(checksum(apk_hash)).hexdigest(),
-            RECEIPT: "sha256:" + hashlib.sha256(json_bytes(metadata)).hexdigest()}
+    expected = {APK: "sha256:" + apk_hash, CHECKSUM: "sha256:" + hashlib.sha256(checksum(apk_hash)).hexdigest(),
+                RECEIPT: "sha256:" + hashlib.sha256(json_bytes(metadata)).hexdigest()}
+    if compatibility_digest:
+        expected[HISTORICAL_EVIDENCE] = "sha256:" + compatibility_digest
+    return expected
 
 
-def verify_assets(release, metadata):
-    expected = expected_digests(metadata)
+def verify_assets(release, metadata, compatibility_digest=None):
+    expected = expected_digests(metadata, compatibility_digest)
     assets = release["assets"]
     actual = {asset["name"]: asset.get("digest") for asset in assets if asset["state"] == "uploaded"}
     require(len(assets) == len(expected) and actual == expected,
             "GitHub release assets differ from the verified APK and receipt")
 
 
-def verify_draft(github, release_id, entry, baseline, metadata):
+def verify_draft(github, release_id, entry, baseline, metadata, compatibility_digest=None):
     for attempt in range(5):
         draft = github.request("GET", f"/releases/{release_id}")
         require(draft["draft"] and release_receipt(draft, entry, baseline) == metadata,
                 "Draft state changed before publication")
-        if len(draft["assets"]) == 3 and all(asset.get("digest") for asset in draft["assets"]):
-            verify_assets(draft, metadata)
+        if len(draft["assets"]) == len(expected_digests(metadata, compatibility_digest)) and all(
+                asset.get("digest") for asset in draft["assets"]):
+            verify_assets(draft, metadata, compatibility_digest)
             return
         if attempt < 4:
             time.sleep(2)
@@ -242,8 +330,12 @@ def finalize(github, ledger, file_sha, entry, release):
     github.check_tag(entry)
     require(not release["draft"] and not release["prerelease"], "The reserved release is not a published production release")
     metadata = release_receipt(release, entry, ledger["baseline"])
-    verify_assets(release, metadata)
     apk_hash = metadata["apk_sha256"]
+    compatibility_digest = entry.get("compatibility_sha256")
+    if "candidate_sha256" in entry:
+        require(apk_hash == entry["candidate_sha256"] and compatibility_digest,
+                "Published release lacks the staged candidate or verified compatibility receipt")
+    verify_assets(release, metadata, compatibility_digest)
     if entry["state"] == "published":
         require(entry["apk_sha256"] == apk_hash and entry["release_id"] == release["id"],
                 "Published release no longer matches the recorded ledger receipt")
@@ -271,19 +363,27 @@ def reserve(github, ledger, file_sha, commit, bump, supersede):
     return entry, complete
 
 
-def publish(github, ledger, file_sha, entry, apk, aapt, apksigner):
+def require_newest_candidate(ledger, entry):
     require(entry["state"] == "reserved" and entry == ledger["releases"][-1],
-            "Only the newest authorized reservation can publish")
+            "Only the newest authorized reservation can stage or publish")
+
+
+def stage(github, ledger, file_sha, entry, apk, aapt, apksigner):
+    require_newest_candidate(ledger, entry)
     baseline = ledger["baseline"]
-    verified = verify(apk, aapt, True, entry["version"], entry["code"])
-    verify_signer(apk, apksigner, baseline["signer_sha256"])
-    metadata = receipt(entry, baseline, verified["sha256"])
-    github.check_tag(entry, create=True)
     release = github.release_for(entry["tag"])
-    if release and not release["draft"]:
-        finalize(github, ledger, file_sha, entry, release)
+    require(release is None or release["draft"], "The reservation already has a published release")
+    if "candidate_sha256" in entry:
+        require(release, "The staged candidate is missing. Preserve its bytes and retry promotion after recovery")
+        metadata = release_receipt(release, entry, baseline)
+        require(metadata["apk_sha256"] == entry["candidate_sha256"], "The staged candidate digest changed")
+        verify_assets({"assets": [asset for asset in release["assets"] if asset["name"] != HISTORICAL_EVIDENCE]}, metadata)
+        print(f"Verified existing draft candidate {entry['tag']} SHA-256 {entry['candidate_sha256']}")
         return
 
+    verified = verify(apk, aapt, True, entry["version"], entry["code"], commit=entry["commit"])
+    verify_signer(apk, apksigner, baseline["signer_sha256"])
+    metadata = receipt(entry, baseline, verified["sha256"])
     note_request = {"tag_name": entry["tag"], "target_commitish": entry["commit"]}
     previous = next((row for row in reversed(ledger["releases"]) if row["state"] == "published"), None)
     if previous:
@@ -311,6 +411,36 @@ def publish(github, ledger, file_sha, entry, apk, aapt, apksigner):
     for name, data in ((CHECKSUM, checksum(metadata["apk_sha256"])), (RECEIPT, json_bytes(metadata))):
         github.request("POST", f"{target}?{urlencode({'name': name})}", upload=(data, len(data), "text/plain"))
     verify_draft(github, release["id"], entry, baseline, metadata)
+    entry["candidate_sha256"] = metadata["apk_sha256"]
+    github.save_ledger(ledger, file_sha)
+    print(f"Verified private draft candidate {entry['tag']} SHA-256 {entry['candidate_sha256']}")
+
+
+def publish(github, ledger, file_sha, entry, raw_evidence, baseline_digest):
+    require_newest_candidate(ledger, entry)
+    require("candidate_sha256" in entry, "Stage the verified production candidate before promotion")
+    release = github.release_for(entry["tag"])
+    require(release and release["draft"], "The verified production candidate draft is missing")
+    baseline = ledger["baseline"]
+    metadata = release_receipt(release, entry, baseline)
+    require(metadata["apk_sha256"] == entry["candidate_sha256"], "The staged candidate digest changed")
+    evidence = json_bytes(historical_evidence(raw_evidence, ledger, entry, metadata, baseline_digest))
+    digest = hashlib.sha256(evidence).hexdigest()
+    assets = release["assets"]
+    evidence_assets = [asset for asset in assets if asset["name"] == HISTORICAL_EVIDENCE]
+    require(len(evidence_assets) <= 1, "Draft contains duplicate historical evidence assets")
+    verify_assets({"assets": [asset for asset in assets if asset["name"] != HISTORICAL_EVIDENCE]}, metadata)
+    require(entry.get("compatibility_sha256", digest) == digest,
+            "Approved historical evidence differs from the recorded promotion attempt")
+    if not evidence_assets:
+        target = release["upload_url"].split("{")[0]
+        github.request("POST", f"{target}?{urlencode({'name': HISTORICAL_EVIDENCE})}",
+                       upload=(evidence, len(evidence), "application/json"))
+    verify_draft(github, release["id"], entry, baseline, metadata, digest)
+    if "compatibility_sha256" not in entry:
+        entry["compatibility_sha256"] = digest
+        file_sha = github.save_ledger(ledger, file_sha)
+    github.check_tag(entry, create=True)
     github.check_tag(entry)
     published = github.request("PATCH", f"/releases/{release['id']}", payload={"draft": False, "make_latest": "true"})
     finalize(github, ledger, file_sha, entry, published)
@@ -322,12 +452,18 @@ def main():
     prepare = modes.add_parser("reserve")
     prepare.add_argument("--bump", choices=("patch", "minor", "major"), default="patch")
     prepare.add_argument("--supersede", default="")
-    finish = modes.add_parser("publish")
-    finish.add_argument("apk", type=Path)
-    finish.add_argument("aapt", type=Path)
-    finish.add_argument("apksigner", type=Path)
+    candidate = modes.add_parser("stage")
+    candidate.add_argument("apk", type=Path)
+    candidate.add_argument("aapt", type=Path)
+    candidate.add_argument("apksigner", type=Path)
+    modes.add_parser("publish")
+    modes.add_parser("check-baseline")
     args = parser.parse_args()
     try:
+        baseline = baseline_from_env()
+        baseline_digest = baseline_apk_hash_from_env()
+        if args.mode == "check-baseline":
+            return
         commit = os.environ["GITHUB_SHA"]
         branch = os.environ["RELEASE_DEFAULT_BRANCH"]
         require(os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["GITHUB_REF"] == f"refs/heads/{branch}",
@@ -335,7 +471,6 @@ def main():
         require(valid_hash(commit, 40) and commit == os.environ["RELEASE_COMMIT"] and
                 subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == commit,
                 "Release commit must match the exact approved workflow commit and checkout")
-        baseline = baseline_from_env()
         github = GitHub()
         ledger, file_sha = github.load_ledger(baseline)
         validate_ledger(ledger, baseline)
@@ -345,11 +480,21 @@ def main():
                 github.require_current_default_tip(branch, commit)
             entry, complete = reserve(github, ledger, file_sha, commit, args.bump, args.supersede)
             with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-                output.write(f"version={entry['version']}\ncode={entry['code']}\ncomplete={str(complete).lower()}\n")
+                output.write(f"version={entry['version']}\ncode={entry['code']}\ncomplete={str(complete).lower()}\n"
+                             f"staged={str('candidate_sha256' in entry).lower()}\n")
         else:
             entry = next((row for row in ledger["releases"] if row["commit"] == commit), None)
             require(entry, "No production reservation exists for the exact checked-out commit")
-            publish(github, ledger, file_sha, entry, args.apk, args.aapt, args.apksigner)
+            if args.mode == "stage":
+                stage(github, ledger, file_sha, entry, args.apk, args.aapt, args.apksigner)
+            else:
+                release = github.release_for(entry["tag"])
+                if release and not release["draft"]:
+                    require("candidate_sha256" in entry, "This release predates the historical compatibility gate")
+                    finalize(github, ledger, file_sha, entry, release)
+                else:
+                    publish(github, ledger, file_sha, entry, os.environ.get("ANDROID_HISTORICAL_UPGRADE_EVIDENCE"),
+                            baseline_digest)
     except (KeyError, OSError, ValueError, HTTPException, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 

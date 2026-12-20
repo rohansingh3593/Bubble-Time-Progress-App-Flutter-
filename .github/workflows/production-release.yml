@@ -11,6 +11,10 @@ on:
         description: Verify the existing signing key without reserving a version or building an APK
         type: boolean
         default: false
+      stage_only:
+        description: Reserve and sign a private draft candidate for authorized compatibility testing
+        type: boolean
+        default: false
       bump:
         description: Version name increment
         type: choice
@@ -52,7 +56,19 @@ jobs:
           REQUESTED_COMMIT: ${{ inputs.commit }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
-        run: python tool/ci/check_android_release_eligibility.py
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          STAGE_ONLY: ${{ inputs.stage_only }}
+          SUPERSEDE_COMMIT: ${{ inputs.supersede_commit }}
+        run: |
+          if [[ $STAGE_ONLY == true && $VERIFY_ONLY == true ]]; then
+            echo 'Choose signing verification or candidate staging for this dispatch.' >&2
+            exit 1
+          fi
+          if [[ -n $SUPERSEDE_COMMIT && $STAGE_ONLY != true ]]; then
+            echo 'Only candidate staging can supersede a production reservation.' >&2
+            exit 1
+          fi
+          python tool/ci/check_android_release_eligibility.py
 
   upgrade-qa:
     needs: validate-selection
@@ -62,7 +78,7 @@ jobs:
     uses: ./.github/workflows/android-upgrade-qa.yml
 
   release:
-    name: Test, sign, and publish verified Android APK
+    name: Verify signing, stage a candidate, or promote a tested Android APK
     needs: [validate-selection, upgrade-qa]
     if: ${{ !cancelled() && needs.validate-selection.result == 'success' && (inputs.verify_only || needs.upgrade-qa.result == 'success') }}
     runs-on: ubuntu-24.04
@@ -77,6 +93,7 @@ jobs:
       ANDROID_BASELINE_APPLICATION_ID: ${{ vars.ANDROID_BASELINE_APPLICATION_ID }}
       ANDROID_BASELINE_VERSION_NAME: ${{ vars.ANDROID_BASELINE_VERSION_NAME }}
       ANDROID_BASELINE_VERSION_CODE: ${{ vars.ANDROID_BASELINE_VERSION_CODE }}
+      ANDROID_BASELINE_APK_SHA256: ${{ vars.ANDROID_BASELINE_APK_SHA256 }}
     services:
       mongo:
         image: mongo:8.0.18@sha256:ea2d3389d685f1cbd41cbad8c9d0fb1a7448ede26263cde4e5e61aa9050d7783
@@ -93,18 +110,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        if: ${{ !inputs.verify_only }}
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      - name: Require the verified distributed APK baseline
+        run: python tool/ci/production_release.py check-baseline
       - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
-        if: ${{ !inputs.verify_only }}
+        if: ${{ inputs.stage_only }}
         id: reserve-token
         with:
           app-id: ${{ vars.ANDROID_RELEASE_APP_ID }}
           private-key: ${{ secrets.ANDROID_RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
       - name: Reserve or recover this release's version
-        if: ${{ !inputs.verify_only }}
+        if: ${{ inputs.stage_only }}
         id: version
         env:
           GH_TOKEN: ${{ steps.reserve-token.outputs.token }}
@@ -112,16 +130,16 @@ jobs:
           SUPERSEDE_COMMIT: ${{ inputs.supersede_commit }}
         run: python tool/ci/production_release.py reserve --bump "$RELEASE_BUMP" --supersede "$SUPERSEDE_COMMIT"
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
-        if: inputs.verify_only || steps.version.outputs.complete != 'true'
+        if: inputs.verify_only || (inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true')
         with:
           distribution: temurin
           java-version: '21'
       - uses: ./.github/actions/flutter
-        if: ${{ !inputs.verify_only && steps.version.outputs.complete != 'true' }}
+        if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
         with:
           version: ${{ env.FLUTTER_VERSION }}
       - name: Run required Flutter tests and adapter checks
-        if: ${{ !inputs.verify_only && steps.version.outputs.complete != 'true' }}
+        if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
         run: |
           flutter analyze --no-pub
           python tool/ci/check_dart_format.py
@@ -129,8 +147,11 @@ jobs:
           git diff --exit-code
           test -z "$(git ls-files --others --exclude-standard -- 'lib/**/*.g.dart')"
           flutter test --no-pub --concurrency=2
+      - name: Start MongoDB transaction test replica set
+        if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
+        run: bash tool/ci/start_mongo_replica.sh
       - name: Run required backend, ledger, and workflow tests
-        if: ${{ !inputs.verify_only && steps.version.outputs.complete != 'true' }}
+        if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
         env:
           MONGO_URL: mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000
           MONGO_DATABASE: momentum_ci_unit
@@ -143,21 +164,21 @@ jobs:
             backend/test_deployment_dependencies.py tools/data_recovery/test_recover.py \
             tool/ci/test_coverage.py \
             tool/ci/test_production_release.py tool/ci/test_android_signing.py \
-            tool/ci/test_android_backup_policy.py
+            tool/ci/test_android_backup_policy.py tool/ci/test_android_upgrade_receipt.py
           python tool/ci/check_workflow_paths.py
       - name: Scan reachable history for secrets
-        if: ${{ !inputs.verify_only && steps.version.outputs.complete != 'true' }}
+        if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
         run: |
           bash tool/ci/install_linux_tool.sh gitleaks
           "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner
       - name: Prepare locked Android tools and voice assets
-        if: ${{ !inputs.verify_only && steps.version.outputs.complete != 'true' }}
+        if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
         run: |
           bash tool/ci/install_android_ndk.sh
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;$ANDROID_BUILD_TOOLS" </dev/null
           python tool/prepare_voice_model.py
-      - name: Verify the approved Android key and sign on release runs
-        if: inputs.verify_only || steps.version.outputs.complete != 'true'
+      - name: Verify the approved Android key and sign only for candidate staging
+        if: inputs.verify_only || (inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true')
         env:
           MOMENTUM_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
           MOMENTUM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
@@ -167,6 +188,7 @@ jobs:
           MOMENTUM_RELEASE_CERT_SHA256: ${{ vars.ANDROID_PRODUCTION_CERT_SHA256 }}
           MOMENTUM_RELEASE_VERSION_NAME: ${{ steps.version.outputs.version }}
           MOMENTUM_RELEASE_VERSION_CODE: ${{ steps.version.outputs.code }}
+          MOMENTUM_RELEASE_COMMIT: ${{ inputs.commit }}
           VERIFY_ONLY: ${{ inputs.verify_only }}
           CLOUD_SYNC_ENABLED: ${{ vars.ANDROID_CLOUD_SYNC_ENABLED }}
           CLOUD_API_URL: ${{ vars.ANDROID_API_BASE_URL }}
@@ -203,17 +225,23 @@ jobs:
             --dart-define="MOMENTUM_WS_URL=$cloud_ws_url"
           git diff --exit-code -- pubspec.lock
       - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
-        id: publish-token
+        id: release-token
         if: ${{ !inputs.verify_only && steps.version.outputs.complete != 'true' }}
         with:
           app-id: ${{ vars.ANDROID_RELEASE_APP_ID }}
           private-key: ${{ secrets.ANDROID_RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
-      - name: Verify the signed APK, publish artifacts, and record the receipt
-        if: ${{ !inputs.verify_only && steps.version.outputs.complete != 'true' }}
+      - name: Verify and stage the exact signed APK as a private draft
+        if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' }}
         env:
-          GH_TOKEN: ${{ steps.publish-token.outputs.token }}
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
         run: |
           sdk_tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
-          python tool/ci/production_release.py publish build/app/outputs/flutter-apk/app-safe-release.apk \
+          python tool/ci/production_release.py stage build/app/outputs/flutter-apk/app-safe-release.apk \
             "$sdk_tools/aapt" "$sdk_tools/apksigner"
+      - name: Require historical upgrade results and publish the verified draft
+        if: ${{ !inputs.verify_only && !inputs.stage_only }}
+        env:
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+          ANDROID_HISTORICAL_UPGRADE_EVIDENCE: ${{ vars.ANDROID_HISTORICAL_UPGRADE_EVIDENCE }}
+        run: python tool/ci/production_release.py publish

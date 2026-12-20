@@ -8,8 +8,6 @@ import 'package:momentum/models/reward_money.dart';
 import 'package:momentum/models/user_profile.dart';
 import 'package:momentum/services/hive_service.dart';
 
-import '../tool/ci/android_upgrade_fixture.dart' as upgrade;
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final service = HiveService.instance;
@@ -47,18 +45,6 @@ void main() {
     expect(service.getUserProfile().profilePhotoPath, path);
     expect(await File(path).readAsBytes(), imageBytes);
     expect(await File(path).parent.list().length, 1);
-  });
-
-  test('the Android upgrade fixture survives a schema 4 to 5 Hive restart',
-      () async {
-    final before = Hive.box<List>(service.boxName);
-    await upgrade.seed(service, before, cache);
-    await upgrade.verify(service, before, migrated: false);
-
-    await Hive.close();
-    await service.init();
-    final after = Hive.box<List>(service.boxName);
-    await upgrade.verify(service, after, migrated: true);
   });
 
   test('instruction photos persist on save and migrate only legacy path slots',
@@ -120,13 +106,18 @@ void main() {
     expect(await File(path).readAsBytes(), imageBytes);
   });
 
-  test('startup migrates legacy profile, reward, gallery and journey photos',
+  test('startup resumes legacy photo migration after an interrupted copy',
       () async {
     final photo = File('${cache.path}/legacy.jpg');
     await photo.writeAsBytes(imageBytes);
     final missing = '${cache.path}/already-missing.jpg';
     final box = Hive.box<List>(service.boxName);
     final boxPath = box.path!;
+    final interrupted = await Directory(
+            '${File(boxPath).parent.path}/attachments/pending_interrupted')
+        .create(recursive: true);
+    final partial = await File('${interrupted.path}/image')
+        .writeAsBytes([imageBytes.first]);
     final legacyProfile = UserProfile.defaults(fullName: 'Photo fixture')
         .copyWith(
             profilePhotoPath: photo.path, photoHistory: [photo.path, missing]);
@@ -184,6 +175,7 @@ void main() {
     expect(service.getUserProfile().photoHistory, [path, missing]);
     expect(await photo.exists(), isTrue);
     expect(await File(path).readAsBytes(), imageBytes);
+    expect(await partial.readAsBytes(), [imageBytes.first]);
     final goal = service.getRewardGoals().single;
     expect(goal.imagePath, path);
     expect(goal.galleryImages.map((image) => image.path), [path, missing]);
@@ -220,7 +212,9 @@ void main() {
     expect(await File(path).readAsBytes(), imageBytes);
     expect(service.getRewardGoals().single.coverImagePath, path);
     expect(await backup.readAsBytes(), originalBoxBytes);
-    expect(await File(path).parent.list().length, 1);
+    expect(
+        await File(path).parent.list().where((entry) => entry is File).length,
+        1);
   });
 
   test('a relocated Hive snapshot recovers verified attachments on restart',

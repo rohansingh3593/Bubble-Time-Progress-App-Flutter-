@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:momentum/constants/dashboard_themes.dart';
@@ -82,6 +83,8 @@ void main() {
       final backupBytes = await backup.readAsBytes();
       await raw.put('__meta_delegates__', ['Retained write after the backup']);
       await raw.close();
+      final currentBytes = await original.readAsBytes();
+      final currentDigest = sha256.convert(currentBytes).toString();
 
       await store.init();
       await restart();
@@ -90,6 +93,12 @@ void main() {
       expect(store.getCategories(), contains('Archived category'));
       expect(store.getDelegates(), ['Retained write after the backup']);
       expect(await backup.readAsBytes(), backupBytes);
+      expect(await File('${backup.path}.sha256').exists(), isFalse);
+      final verifiedSnapshot = File('${backup.path}.$currentDigest');
+      expect(await verifiedSnapshot.readAsBytes(), currentBytes);
+      expect(
+          (await File('${verifiedSnapshot.path}.sha256').readAsString()).trim(),
+          currentDigest);
     });
 
     test('failed backup blocks migration and startup can be retried', () async {

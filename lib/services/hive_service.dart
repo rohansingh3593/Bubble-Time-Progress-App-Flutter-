@@ -201,7 +201,7 @@ class HiveService {
   @visibleForTesting
   Future<void> get cloudSessionRestoration => _cloudSessionRestoration;
 
-  Future<void> init() async {
+  Future<void> init({String? storagePath}) async {
     if (!Hive.isAdapterRegistered(1)) {
       Hive.registerAdapter(TaskStepAdapter());
     }
@@ -209,9 +209,21 @@ class HiveService {
       Hive.registerAdapter(TaskAdapter());
     }
 
-    final box = await Hive.openBox<List>(boxName, crashRecovery: false);
+    if (storagePath != null) await guardNativeDatabase(storagePath, boxName);
+    if (kIsWeb) await guardBrowserDatabase(boxName, _currentSchemaVersion);
+    final Box<List> box;
+    try {
+      box = await openHiveWithoutCrashRecovery(boxName, path: storagePath);
+    } on HiveError {
+      throw const HiveMigrationException(
+          'The database could not be read. Keep the database and its backups, close other Momentum windows, then use the storage recovery guide if retrying fails.');
+    }
     _box = box;
     try {
+      if (kIsWeb && box.isEmpty) {
+        await guardBrowserDatabase(boxName, _currentSchemaVersion,
+            activeIsEmpty: true);
+      }
       try {
         await _runMigrationsIfNeeded();
       } on HiveMigrationException {
@@ -798,11 +810,10 @@ class HiveService {
           snapshot.blocked.contains(id) ||
           (knownId != null && !known) ||
           (!delete &&
-              known &&
-              snapshot.canReconcile &&
-              !snapshot.present.contains(id))) {
-        // Keep the pending local record for review. An edit is never used
-        // to recreate a task the authoritative server says is gone.
+              !snapshot.present.contains(id) &&
+              (known || !snapshot.canReconcile))) {
+        // A complete snapshot is required to infer that a create is safe.
+        // An edit of a known task stays queued when that task is missing.
         unresolved++;
         continue;
       }
@@ -975,10 +986,19 @@ class HiveService {
     if (storedVersion > _currentSchemaVersion || storedVersion < 0) {
       throw const HiveSchemaVersionException();
     }
-    await recoverInterruptedImport(_box);
-    if (storedVersion == _currentSchemaVersion) return;
+    for (final key in _taskDateKeys) {
+      if (_box.get(key)!.any((record) => record is! Task)) {
+        throw const HiveMigrationException(
+            'A task record has an unsupported format. Keep the database and use the storage recovery guide.');
+      }
+    }
+    if (storedVersion == _currentSchemaVersion) {
+      await recoverInterruptedImport(_box);
+      return;
+    }
 
     await backupBeforeMigration(_box, storedVersion);
+    await recoverInterruptedImport(_box);
     await _recoverPendingTaskMove();
     if (storedVersion < 1) {
       await _migrateToV1();
@@ -1001,12 +1021,14 @@ class HiveService {
     final dateKeys = _taskDateKeys.toList();
     final reserved = <String, Set<String>>{};
     final originalIds = <String>{};
+    final originalStepIds = <String>{};
     String? aliasFor(Task task) =>
         task.legacyCloudId ??
         (generateLegacyAlias ? ApiClient.legacyTaskCloudId(task) : null);
     for (final key in dateKeys) {
       for (final task in _box.get(key)!.cast<Task>()) {
         originalIds.add(task.id);
+        originalStepIds.addAll(taskSteps(task).map((step) => step.id));
         (reserved[aliasFor(task) ?? task.id] ??= {}).add(task.id);
       }
     }
@@ -1049,16 +1071,23 @@ class HiveService {
         if (generateLegacyAlias && alias == null) alias = id;
         remoteIds.add(alias ?? id);
         final steps = <TaskStep>[];
+        final firstStepId = <String, String>{};
         for (final step in taskSteps(task)) {
           var stepId = step.id;
-          while (!stepIds.add(stepId)) {
-            stepId = newEntityId();
+          if (!stepIds.add(stepId)) {
+            do {
+              stepId = newEntityId();
+            } while (originalStepIds.contains(stepId) || !stepIds.add(stepId));
           }
+          firstStepId.putIfAbsent(step.id, () => stepId);
           steps.add(step.copyWith(id: stepId));
         }
         migrated.add(task.copyWith(
           id: id,
-          steps: steps,
+          steps: [
+            for (final step in steps)
+              step.copyWith(parentId: firstStepId[step.parentId]),
+          ],
           legacyCloudId: alias,
           clearLegacyCloudId: alias == null,
         ));
