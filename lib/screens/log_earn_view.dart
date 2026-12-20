@@ -5,6 +5,7 @@ import '../models/instruction.dart';
 import '../models/task_model.dart';
 import '../services/hive_service.dart';
 import '../services/log_reward_policy.dart';
+import '../utils/calendar_dates.dart';
 import '../widgets/task_completion.dart';
 
 class LogEarnView extends StatefulWidget {
@@ -16,6 +17,7 @@ class LogEarnView extends StatefulWidget {
 }
 
 class _LogEarnViewState extends State<LogEarnView> {
+  static final _firstSelectableDate = DateTime(2000);
   static const _filters = <String>[
     'All',
     'Daily',
@@ -35,6 +37,7 @@ class _LogEarnViewState extends State<LogEarnView> {
 
   DateTime get _day =>
       DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
+  DateTime get _lastSelectableDate => addCalendarDays(DateTime.now(), 3650);
   bool get _isFuture => _day.isAfter(
       DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day));
 
@@ -330,6 +333,8 @@ class _LogEarnViewState extends State<LogEarnView> {
       );
 
   Widget _dateSelector(DashboardThemeStyle style) {
+    final previousDay = addCalendarDays(_day, -1);
+    final nextDay = addCalendarDays(_day, 1);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
@@ -340,14 +345,9 @@ class _LogEarnViewState extends State<LogEarnView> {
         children: [
           IconButton(
             tooltip: 'Previous day',
-            onPressed: () => setState(
-              () {
-                if (!_busy) {
-                  _selectedDate = _day.subtract(const Duration(days: 1));
-                  _selectedIds.clear();
-                }
-              },
-            ),
+            onPressed: _busy || previousDay.isBefore(_firstSelectableDate)
+                ? null
+                : () => _selectDate(previousDay),
             icon: const Icon(Icons.chevron_left_rounded),
           ),
           Expanded(
@@ -378,14 +378,9 @@ class _LogEarnViewState extends State<LogEarnView> {
           ),
           IconButton(
             tooltip: 'Next day',
-            onPressed: () => setState(
-              () {
-                if (!_busy) {
-                  _selectedDate = _day.add(const Duration(days: 1));
-                  _selectedIds.clear();
-                }
-              },
-            ),
+            onPressed: _busy || nextDay.isAfter(_lastSelectableDate)
+                ? null
+                : () => _selectDate(nextDay),
             icon: const Icon(Icons.chevron_right_rounded),
           ),
           if (!_sameDay(_day, DateTime.now()))
@@ -638,15 +633,17 @@ class _LogEarnViewState extends State<LogEarnView> {
     final picked = await showDatePicker(
         context: context,
         initialDate: _day,
-        firstDate: DateTime(2000),
-        lastDate: DateTime.now().add(const Duration(days: 3650)));
+        firstDate: _firstSelectableDate,
+        lastDate: _lastSelectableDate);
     if (picked != null && mounted) {
-      setState(() {
-        _selectedDate = picked;
-        _selectedIds.clear();
-      });
+      _selectDate(picked);
     }
   }
+
+  void _selectDate(DateTime date) => setState(() {
+        _selectedDate = date;
+        _selectedIds.clear();
+      });
 
   bool _isCompleted(Task task) =>
       task.done || task.status.toLowerCase() == 'completed';

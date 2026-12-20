@@ -10,6 +10,7 @@ import '../models/task_model.dart';
 import '../models/productivity_snapshot.dart';
 import 'journal_view.dart';
 import 'day_view.dart';
+import '../utils/calendar_dates.dart';
 import '../utils/text_formatters.dart';
 
 class MonthView extends StatefulWidget {
@@ -40,7 +41,7 @@ class _MonthViewState extends State<MonthView> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialDate != null &&
         widget.initialDate != oldWidget.initialDate) {
-      _currentMonth = widget.initialDate!;
+      _currentMonth = clampCalendarDate(widget.initialDate!);
       _centerSelectedMonthAfterLayout();
     }
   }
@@ -48,7 +49,7 @@ class _MonthViewState extends State<MonthView> {
   @override
   void initState() {
     super.initState();
-    _currentMonth = widget.initialDate ?? DateTime.now();
+    _currentMonth = clampCalendarDate(widget.initialDate ?? DateTime.now());
     _centerSelectedMonthAfterLayout();
   }
 
@@ -320,7 +321,9 @@ class _MonthViewState extends State<MonthView> {
               children: [
                 IconButton(
                   tooltip: 'Previous year',
-                  onPressed: () => _changeSelectorYear(-1),
+                  onPressed: _currentMonth.year > firstCalendarDate.year
+                      ? () => _changeSelectorYear(-1)
+                      : null,
                   icon: const Icon(Icons.chevron_left_rounded),
                 ),
                 Text('${_currentMonth.year}',
@@ -330,7 +333,9 @@ class _MonthViewState extends State<MonthView> {
                         color: colorScheme.onSurface)),
                 IconButton(
                   tooltip: 'Next year',
-                  onPressed: () => _changeSelectorYear(1),
+                  onPressed: _currentMonth.year < lastCalendarDate.year
+                      ? () => _changeSelectorYear(1)
+                      : null,
                   icon: const Icon(Icons.chevron_right_rounded),
                 ),
               ],

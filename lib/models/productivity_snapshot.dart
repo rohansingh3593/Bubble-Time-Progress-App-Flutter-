@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../utils/calendar_dates.dart';
+
 class ProductivityPointEvent {
   final String title;
   final int basePoints;
@@ -335,12 +337,12 @@ class LifetimeProductivityStats {
         .toSet();
     var cursor = DateTime(now.year, now.month, now.day);
     if (!activeDates.contains(cursor)) {
-      cursor = cursor.subtract(const Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
     }
     var streak = 0;
     while (activeDates.contains(cursor)) {
       streak++;
-      cursor = cursor.subtract(const Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
     }
     return streak;
   }
@@ -356,7 +358,7 @@ class LifetimeProductivityStats {
     var best = 1;
     var current = 1;
     for (var i = 1; i < dates.length; i++) {
-      if (dates[i].difference(dates[i - 1]).inDays == 1) {
+      if (calendarDaysBetween(dates[i - 1], dates[i]) == 1) {
         current++;
       } else {
         current = 1;

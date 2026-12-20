@@ -11,6 +11,40 @@ import 'package:momentum/services/hive_service.dart';
 import 'support/hive_widget_interaction.dart';
 
 void main() {
+  testWidgets('Log & Earn keeps the date picker inside its supported range',
+      (tester) async {
+    final directory = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('log_earn_dates_')))!;
+    final storage = HiveService.forTesting(
+        boxName: 'log_earn_dates', apiBaseUrl: '', webSocketUrl: '');
+    await tester.runAsync(() async {
+      Hive.init(directory.path);
+      await storage.init();
+    });
+    addTearDown(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
+    await tester
+        .pumpWidget(MaterialApp(home: LogEarnView(hiveService: storage)));
+    await tester.pumpAndSettle();
+
+    final calendar = find.byIcon(Icons.calendar_month_rounded);
+    await tapVisible(tester, calendar);
+    await tapVisible(tester, find.byTooltip('Switch to input'));
+    await tester.enterText(find.byType(TextFormField), '01/01/2000');
+    await tapVisible(tester, find.text('OK'));
+
+    final previous = find.byWidgetPredicate(
+        (widget) => widget is IconButton && widget.tooltip == 'Previous day');
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(previous).onPressed, isNull);
+    await tapVisible(tester, calendar);
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('batch completion retains earlier work when review is canceled',
       (tester) async {
     final directory = (await tester

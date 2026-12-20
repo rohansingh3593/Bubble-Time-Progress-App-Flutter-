@@ -97,6 +97,7 @@ void main() {
       expect(rule.history.last.selectedOptions, isEmpty);
       expect(storage.instructionBonusForDate(first), 12);
       expect(storage.instructionBonusForDate(second), 0);
+      expect(storage.instructionCurrentStreak(rule, second), 0);
       expect(storage.instructionCurrentStreak(rule, next), 0);
       expect(storage.instructionBestStreak(rule), 1);
     });
@@ -178,5 +179,72 @@ void main() {
     await storage.init();
     expect(storage.getInstructions().single.id, 'keep');
     expect(storage.instructionBonusForDate(day), 0);
+  });
+
+  test('stale simultaneous submissions keep history from both days', () async {
+    final first = DateTime(2025, 3, 9);
+    final second = DateTime(2025, 3, 10);
+    final rule = InstructionRule(
+      id: 'concurrent-daily-instruction',
+      name: 'Inspect the history',
+      createdAt: first,
+    );
+    const option = InstructionOption(
+      id: 'review',
+      name: 'Reviewed',
+      bonusPoints: 12,
+      pointsEarned: 3,
+    );
+    await storage.saveInstruction(rule);
+    await Future.wait([
+      storage.updateInstructionStatus(
+          rule, first, InstructionHistoryEntry.statusFollowed,
+          option: option),
+      storage.updateInstructionStatus(
+          rule, second, InstructionHistoryEntry.statusFollowed,
+          option: option),
+      storage.updateInstructionStatus(
+          rule, second, InstructionHistoryEntry.statusFollowed,
+          option: option),
+    ]);
+    await Hive.close();
+    await storage.init();
+    final saved = storage.getInstructions().single;
+    expect(saved.history.map((entry) => entry.date), [first, second]);
+    expect(storage.instructionCurrentStreak(saved, second), 2);
+    expect(storage.instructionBonusForDate(first), 12);
+    expect(storage.instructionBonusForDate(second), 12);
+  });
+
+  test('weekly instruction award is counted on one day of its period',
+      () async {
+    final period = DateTime(2025, 3, 3);
+    final performedOn = DateTime(2025, 3, 9);
+    final rule = InstructionRule(
+      id: 'weekly-instruction-award',
+      name: 'Review the week',
+      createdAt: period,
+      repeatType: InstructionRule.repeatWeekly,
+    );
+    await storage.saveInstruction(rule);
+    await storage.updateInstructionStatus(
+      rule,
+      performedOn,
+      InstructionHistoryEntry.statusFollowed,
+      option: const InstructionOption(
+          id: 'review', name: 'Reviewed', bonusPoints: 12, pointsEarned: 3),
+    );
+    expect(
+        storage.getProductivitySnapshotForDate(period).timingBonusPoints, 12);
+    expect(
+        storage
+            .instructionEntryForDate(
+                storage.getInstructions().single, performedOn)
+            ?.followed,
+        isTrue);
+    final recalculated =
+        await storage.recalculateProductivitySnapshotForDate(performedOn);
+    expect(recalculated.timingBonusPoints, 0);
+    expect(storage.getLifetimeProductivityStats().totalPoints, 12);
   });
 }

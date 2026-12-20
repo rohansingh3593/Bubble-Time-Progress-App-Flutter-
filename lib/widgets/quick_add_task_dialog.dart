@@ -9,6 +9,7 @@ import '../models/task_estimate.dart';
 import '../screens/magic_todo/magic_todo_screen.dart';
 import '../services/hive_service.dart';
 import '../services/voice_task_service.dart';
+import '../utils/calendar_dates.dart';
 import '../utils/entity_id.dart';
 import '../utils/task_time_utils.dart';
 import '../utils/text_formatters.dart';
@@ -380,10 +381,10 @@ Future<Task?> showTaskFormDialog(
                                 onPressed: () async {
                                   final picked = await showDatePicker(
                                       context: context,
-                                      initialDate: dueDate,
-                                      firstDate: DateTime(2000),
-                                      lastDate: DateTime(2100));
-                                  if (picked != null) {
+                                      initialDate: clampCalendarDate(dueDate),
+                                      firstDate: firstCalendarDate,
+                                      lastDate: lastCalendarDate);
+                                  if (picked != null && context.mounted) {
                                     setDialogState(() => dueDate = picked);
                                   }
                                 },

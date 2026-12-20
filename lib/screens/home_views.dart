@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../services/hive_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
+import '../utils/calendar_dates.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/task_row.dart';
 import '../widgets/task_completion.dart';
@@ -475,14 +476,14 @@ class _PlanViewState extends State<PlanView> {
   static const _periods = ['Day', 'Week', 'Month', 'Year'];
 
   int _scale = 2;
-  DateTime _date = DateUtils.dateOnly(DateTime.now());
+  DateTime _date = clampCalendarDate(DateTime.now());
 
   void _selectDate(DateTime date) =>
-      setState(() => _date = DateUtils.dateOnly(date));
+      setState(() => _date = clampCalendarDate(date));
 
   void _openDay(DateTime date) {
     setState(() {
-      _date = DateUtils.dateOnly(date);
+      _date = clampCalendarDate(date);
       _scale = 0;
     });
   }
@@ -491,24 +492,30 @@ class _PlanViewState extends State<PlanView> {
     final date = await showDatePicker(
       context: context,
       initialDate: _date,
-      firstDate: DateTime(1900),
-      lastDate: DateTime(2200, 12, 31),
+      firstDate: firstCalendarDate,
+      lastDate: lastCalendarDate,
     );
     if (date != null && mounted) _selectDate(date);
   }
 
-  DateTime _shiftDate(int direction) {
+  DateTime? _shiftDate(int direction) {
     switch (_scale) {
       case 0:
-        return _date.add(Duration(days: direction));
+        final shifted = addCalendarDays(_date, direction);
+        return isSupportedCalendarDate(shifted) ? shifted : null;
       case 1:
-        return _date.add(Duration(days: direction * 7));
+        final shifted = addCalendarDays(_date, direction * 7);
+        return isSupportedCalendarDate(startOfCalendarWeek(shifted))
+            ? clampCalendarDate(shifted)
+            : null;
       case 2:
         final month = DateTime(_date.year, _date.month + direction, 1);
+        if (!isSupportedCalendarDate(month)) return null;
         final lastDay = DateTime(month.year, month.month + 1, 0).day;
         return DateTime(month.year, month.month, _date.day.clamp(1, lastDay));
       default:
         final year = _date.year + direction;
+        if (!isSupportedCalendarDate(DateTime(year))) return null;
         final lastDay = DateTime(year, _date.month + 1, 0).day;
         return DateTime(year, _date.month, _date.day.clamp(1, lastDay));
     }
@@ -532,8 +539,8 @@ class _PlanViewState extends State<PlanView> {
     if (_scale == 3) return '${_date.year}';
     if (_scale == 2) return '${months[_date.month - 1]} ${_date.year}';
     if (_scale == 1) {
-      final start = _date.subtract(Duration(days: _date.weekday - 1));
-      final end = start.add(const Duration(days: 6));
+      final start = startOfCalendarWeek(_date);
+      final end = clampCalendarDate(addCalendarDays(start, 6));
       return '${start.day} ${months[start.month - 1]} – ${end.day} ${months[end.month - 1]} ${end.year}';
     }
     return '${_date.day} ${months[_date.month - 1]} ${_date.year}';
@@ -547,6 +554,8 @@ class _PlanViewState extends State<PlanView> {
         : planningTheme;
     final scheme = theme.colorScheme;
     final period = _periods[_scale].toLowerCase();
+    final previous = _shiftDate(-1);
+    final next = _shiftDate(1);
     return Theme(
       data: theme,
       child: Scaffold(
@@ -612,8 +621,9 @@ class _PlanViewState extends State<PlanView> {
                                           children: [
                                             IconButton(
                                               tooltip: 'Previous $period',
-                                              onPressed: () =>
-                                                  _selectDate(_shiftDate(-1)),
+                                              onPressed: previous == null
+                                                  ? null
+                                                  : () => _selectDate(previous),
                                               icon: const Icon(
                                                   Icons.chevron_left),
                                             ),
@@ -637,8 +647,9 @@ class _PlanViewState extends State<PlanView> {
                                             ),
                                             IconButton(
                                               tooltip: 'Next $period',
-                                              onPressed: () =>
-                                                  _selectDate(_shiftDate(1)),
+                                              onPressed: next == null
+                                                  ? null
+                                                  : () => _selectDate(next),
                                               icon: const Icon(
                                                   Icons.chevron_right),
                                             ),

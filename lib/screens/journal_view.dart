@@ -4,6 +4,7 @@ import '../constants/colors.dart';
 import '../models/journal_entry.dart';
 import '../models/task_model.dart';
 import '../services/hive_service.dart';
+import '../utils/calendar_dates.dart';
 import '../widgets/recoverable_delete.dart';
 
 class JournalView extends StatefulWidget {
@@ -146,7 +147,7 @@ class _JournalViewState extends State<JournalView> {
               matchesSaved ? 'Entry saved' : 'Draft saved on this device');
         }
       } catch (_) {
-        if (mounted && revision == _draftRevision) {
+        if (mounted && date == _selectedDate && revision == _draftRevision) {
           setState(() => _error = matchesSaved
               ? 'Your entry is saved, but an older draft copy could not be cleared.'
               : 'Draft could not be saved. Keep this page open and retry.');
@@ -157,7 +158,11 @@ class _JournalViewState extends State<JournalView> {
 
   Future<bool> _flushDraft() async {
     _queueDraft();
-    await _draftWrite;
+    Future<void> write;
+    do {
+      write = _draftWrite;
+      await write;
+    } while (write != _draftWrite);
     return _error == null;
   }
 
@@ -167,7 +172,7 @@ class _JournalViewState extends State<JournalView> {
     final safe = await _flushDraft();
     if (mounted && safe) {
       setState(() {
-        _selectedDate = _selectedDate.add(Duration(days: days));
+        _selectedDate = addCalendarDays(_selectedDate, days);
         _loadEntry();
       });
     }
@@ -188,7 +193,7 @@ class _JournalViewState extends State<JournalView> {
   }
 
   Future<void> _saveEntry() async {
-    if (_saving) return;
+    if (_saving || _leaving) return;
     final reflection = _reflectionController.text.trim();
     if (reflection.isEmpty) {
       setState(() => _error = 'Write a reflection before saving.');
@@ -239,6 +244,7 @@ class _JournalViewState extends State<JournalView> {
   }
 
   Future<void> _deleteEntry() async {
+    if (_leaving) return;
     final date = _selectedDate;
     final entry = widget.hiveService.getJournalEntryForDate(date);
     if (entry == null) return;

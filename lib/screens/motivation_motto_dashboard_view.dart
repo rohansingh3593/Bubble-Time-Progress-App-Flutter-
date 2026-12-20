@@ -144,6 +144,7 @@ class _MotivationMottoDashboardViewState
             value: settings.activeOnly,
             contentPadding: EdgeInsets.zero,
             title: const Text('Show only while app is active'),
+            subtitle: const Text('Background notifications are unavailable.'),
             onChanged: (value) => widget.hiveService.saveMottoReminderSettings(
                 MottoReminderSettings(
                     popupEnabled: settings.popupEnabled,

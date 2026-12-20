@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../utils/calendar_dates.dart';
 import 'journal_entry.dart';
 import 'productivity_snapshot.dart';
 import 'task_model.dart';
@@ -168,12 +169,12 @@ class RankProfile {
     var streak = 0;
 
     if (!(activityByDate[cursor]?.goalComplete ?? false)) {
-      cursor = cursor.subtract(const Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
     }
 
     while (activityByDate[cursor]?.goalComplete ?? false) {
       streak++;
-      cursor = cursor.subtract(const Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
     }
 
     return streak;
@@ -195,7 +196,7 @@ class RankProfile {
       } else {
         current = 0;
       }
-      cursor = cursor.add(const Duration(days: 1));
+      cursor = addCalendarDays(cursor, 1);
     }
 
     return longest;

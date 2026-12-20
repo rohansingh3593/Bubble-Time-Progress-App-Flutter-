@@ -10,6 +10,7 @@ import '../services/hive_service.dart';
 import '../models/journal_entry.dart';
 import '../models/task_model.dart';
 import '../constants/dashboard_themes.dart';
+import '../utils/calendar_dates.dart';
 import '../utils/task_time_utils.dart';
 import 'journal_view.dart';
 import '../utils/text_formatters.dart';
@@ -55,14 +56,14 @@ class _DayViewState extends State<DayView> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialDate != null &&
         widget.initialDate != oldWidget.initialDate) {
-      _currentDay = widget.initialDate!;
+      _currentDay = clampCalendarDate(widget.initialDate!);
     }
   }
 
   @override
   void initState() {
     super.initState();
-    _currentDay = widget.initialDate ?? DateTime.now();
+    _currentDay = clampCalendarDate(widget.initialDate ?? DateTime.now());
     _scheduleClockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() => _scheduleNow = DateTime.now());
     });
@@ -226,6 +227,11 @@ class _DayViewState extends State<DayView> {
 
   DateTime _dateOnly(DateTime date) =>
       DateTime(date.year, date.month, date.day);
+
+  void _goToDay(DateTime date) {
+    setState(() => _currentDay = date);
+    widget.onDateChanged?.call(date);
+  }
 
   bool _sameDate(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
@@ -614,6 +620,8 @@ class _DayViewState extends State<DayView> {
         _currentDay.month == now.month &&
         _currentDay.day == now.day;
     final isPastDay = _currentDay.isBefore(todayStart);
+    final previousDay = addCalendarDays(_currentDay, -1);
+    final nextDay = addCalendarDays(_currentDay, 1);
 
     return Scaffold(
       appBar: !widget.showPeriodControls
@@ -634,11 +642,9 @@ class _DayViewState extends State<DayView> {
                   IconButton(
                     tooltip: 'Previous day',
                     icon: const Icon(Icons.chevron_left),
-                    onPressed: () {
-                      setState(() => _currentDay =
-                          _currentDay.subtract(const Duration(days: 1)));
-                      widget.onDateChanged?.call(_currentDay);
-                    },
+                    onPressed: isSupportedCalendarDate(previousDay)
+                        ? () => _goToDay(previousDay)
+                        : null,
                   ),
                   Expanded(
                       child: Text(
@@ -647,11 +653,9 @@ class _DayViewState extends State<DayView> {
                   IconButton(
                     tooltip: 'Next day',
                     icon: const Icon(Icons.chevron_right),
-                    onPressed: () {
-                      setState(() => _currentDay =
-                          _currentDay.add(const Duration(days: 1)));
-                      widget.onDateChanged?.call(_currentDay);
-                    },
+                    onPressed: isSupportedCalendarDate(nextDay)
+                        ? () => _goToDay(nextDay)
+                        : null,
                   ),
                 ],
               ),

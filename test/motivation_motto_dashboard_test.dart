@@ -175,6 +175,8 @@ void main() {
     final activeOnly =
         find.widgetWithText(SwitchListTile, 'Show only while app is active');
     expect(
+        find.text('Background notifications are unavailable.'), findsOneWidget);
+    expect(
         tester
             .widget<DropdownButton<int>>(find.byType(DropdownButton<int>))
             .value,
