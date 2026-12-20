@@ -9,6 +9,7 @@ import '../models/journal_entry.dart';
 import '../models/journey_entry.dart';
 import '../models/rank_profile.dart';
 import '../models/task_model.dart';
+import '../utils/calendar_dates.dart';
 import '../utils/task_time_utils.dart';
 import '../models/user_profile.dart';
 import '../services/hive_service.dart';
@@ -226,7 +227,7 @@ class _InstructionStreakPanel extends StatelessWidget {
 List<DateTime> _instructionBubbleDates(DateTime today) {
   final normalizedToday = DateTime(today.year, today.month, today.day);
   return List<DateTime>.generate(
-      14, (index) => normalizedToday.subtract(Duration(days: 13 - index)));
+      14, (index) => addCalendarDays(normalizedToday, index - 13));
 }
 
 class _InstructionDateBubble extends StatelessWidget {
@@ -354,10 +355,10 @@ class _JourneyStats {
     final today = DateTime(now.year, now.month, now.day);
     final yearStart = DateTime(today.year, 1, 1);
     final nextYear = DateTime(today.year + 1, 1, 1);
-    final totalDaysInYear = nextYear.difference(yearStart).inDays;
-    final dayOfYear = today.difference(yearStart).inDays + 1;
-    final weekStart = today.subtract(Duration(days: today.weekday - 1));
-    final nextWeek = weekStart.add(Duration(days: 7));
+    final totalDaysInYear = calendarDaysBetween(yearStart, nextYear);
+    final dayOfYear = calendarDaysBetween(yearStart, today) + 1;
+    final weekStart = startOfCalendarWeek(today);
+    final nextWeek = addCalendarDays(weekStart, 7);
 
     final activityByDate = <DateTime, _DayActivity>{};
     final monthCompleted = List<int>.filled(12, 0);
@@ -506,12 +507,12 @@ class _JourneyStats {
     var streak = 0;
 
     if (!(activityByDate[cursor]?.isGoalComplete ?? false)) {
-      cursor = cursor.subtract(Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
     }
 
     while (activityByDate[cursor]?.isGoalComplete ?? false) {
       streak++;
-      cursor = cursor.subtract(Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
     }
 
     return streak;
@@ -528,7 +529,7 @@ class _JourneyStats {
     DateTime? currentStart;
 
     for (var i = 0; i < totalDaysInYear; i++) {
-      final date = yearStart.add(Duration(days: i));
+      final date = addCalendarDays(yearStart, i);
       final complete = activityByDate[date]?.isGoalComplete ?? false;
       if (complete) {
         currentStart ??= date;
@@ -547,7 +548,7 @@ class _JourneyStats {
       return _StreakInfo(length: 0, label: 'Build your first streak');
     }
 
-    final bestEnd = bestStart.add(Duration(days: bestLength - 1));
+    final bestEnd = addCalendarDays(bestStart, bestLength - 1);
     return _StreakInfo(
       length: bestLength,
       label: '${_shortDate(bestStart)} – ${_shortDate(bestEnd)}',
@@ -556,12 +557,12 @@ class _JourneyStats {
 
   static int _calculateWeeklyStreak(
       DateTime today, Map<DateTime, _DayActivity> activityByDate) {
-    var weekStart = today.subtract(Duration(days: today.weekday - 1));
+    var weekStart = startOfCalendarWeek(today);
     var streak = 0;
 
     while (_weekHasGoalCompletion(weekStart, activityByDate)) {
       streak++;
-      weekStart = weekStart.subtract(Duration(days: 7));
+      weekStart = addCalendarDays(weekStart, -7);
     }
 
     return streak;
@@ -570,7 +571,7 @@ class _JourneyStats {
   static bool _weekHasGoalCompletion(
       DateTime weekStart, Map<DateTime, _DayActivity> activityByDate) {
     for (var i = 0; i < 7; i++) {
-      final date = weekStart.add(Duration(days: i));
+      final date = addCalendarDays(weekStart, i);
       if (activityByDate[date]?.isGoalComplete ?? false) return true;
     }
     return false;
@@ -1147,7 +1148,7 @@ class _ActivityHeatmapState extends State<_ActivityHeatmap> {
           if (_showList)
             ...List.generate(stats.dayOfYear, (index) {
               final date =
-                  yearStart.add(Duration(days: stats.dayOfYear - index - 1));
+                  addCalendarDays(yearStart, stats.dayOfYear - index - 1);
               final activity =
                   stats.activityByDate[date] ?? _DayActivity.empty();
               final description = activity.total > 0
@@ -1179,7 +1180,7 @@ class _ActivityHeatmapState extends State<_ActivityHeatmap> {
                 mainAxisSpacing: 3,
               ),
               itemBuilder: (context, index) {
-                final date = yearStart.add(Duration(days: index));
+                final date = addCalendarDays(yearStart, index);
                 final activity =
                     stats.activityByDate[date] ?? _DayActivity.empty();
                 final color = _heatColor(activity);
@@ -1226,7 +1227,7 @@ class _WeeklyDateIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final weekStart = today.subtract(Duration(days: today.weekday - 1));
+    final weekStart = startOfCalendarWeek(today);
     const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     return Container(
@@ -1240,7 +1241,7 @@ class _WeeklyDateIndicator extends StatelessWidget {
           SizedBox(height: 10),
           Row(
             children: List.generate(7, (index) {
-              final date = weekStart.add(Duration(days: index));
+              final date = addCalendarDays(weekStart, index);
               final isToday = _isSameDate(date, today);
               return Expanded(
                 child: Container(
@@ -1954,7 +1955,7 @@ List<DateTime> _buildStreakBoardDates(
   var cursor = firstDate;
   while (!cursor.isAfter(endDate)) {
     dates.add(cursor);
-    cursor = cursor.add(Duration(days: 1));
+    cursor = addCalendarDays(cursor, 1);
   }
   return dates;
 }
@@ -2005,7 +2006,7 @@ int _habitMissedRunEndingAt(_HabitTracker habit, DateTime date) {
     if (status == _HabitDayStatus.missed ||
         status == _HabitDayStatus.cancelled) {
       count++;
-      cursor = cursor.subtract(Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
       continue;
     }
     break;
@@ -2325,7 +2326,7 @@ class _HabitActivityGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final startDate = today.subtract(Duration(days: 27));
+    final startDate = addCalendarDays(today, -27);
     final taskColor =
         _themeDerivedTaskColor(hiveService, habit.template.colorValue);
     return Column(
@@ -2346,7 +2347,7 @@ class _HabitActivityGrid extends StatelessWidget {
             mainAxisSpacing: 4,
           ),
           itemBuilder: (context, index) {
-            final date = startDate.add(Duration(days: index));
+            final date = addCalendarDays(startDate, index);
             final status = habit.statusFor(date);
             final isToday = _isSameDate(date, today);
             final blockColor =
@@ -2574,12 +2575,12 @@ class _HabitTracker {
           (_isTaskCancelled(todayTask) || _isTaskMissed(todayTask))) {
         return 0;
       }
-      cursor = cursor.subtract(Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
     }
 
     while (_isTaskCompleted(tasksByDate[cursor])) {
       streak++;
-      cursor = cursor.subtract(Duration(days: 1));
+      cursor = addCalendarDays(cursor, -1);
     }
 
     return streak;
@@ -2587,17 +2588,16 @@ class _HabitTracker {
 
   static int _calculateWeeklyHabitStreak(
       Map<DateTime, Task> tasksByDate, DateTime today) {
-    var weekStart =
-        _dateOnly(today).subtract(Duration(days: today.weekday - 1));
+    var weekStart = startOfCalendarWeek(today);
     var streak = 0;
 
     if (!_weekHasCompletedTask(tasksByDate, weekStart)) {
-      weekStart = weekStart.subtract(Duration(days: 7));
+      weekStart = addCalendarDays(weekStart, -7);
     }
 
     while (_weekHasCompletedTask(tasksByDate, weekStart)) {
       streak++;
-      weekStart = weekStart.subtract(Duration(days: 7));
+      weekStart = addCalendarDays(weekStart, -7);
     }
 
     return streak;
@@ -2606,7 +2606,7 @@ class _HabitTracker {
   static bool _weekHasCompletedTask(
       Map<DateTime, Task> tasksByDate, DateTime weekStart) {
     for (var index = 0; index < 7; index++) {
-      if (_isTaskCompleted(tasksByDate[weekStart.add(Duration(days: index))])) {
+      if (_isTaskCompleted(tasksByDate[addCalendarDays(weekStart, index)])) {
         return true;
       }
     }
@@ -4149,7 +4149,8 @@ class _TaskPerformanceMetrics {
         .where((row) => row.status == _HabitDayStatus.cancelled)
         .length;
     final tracked = completed + missed + cancelled;
-    final trackingDays = math.max(1, endDate.difference(startDate).inDays + 1);
+    final trackingDays =
+        math.max(1, calendarDaysBetween(startDate, endDate) + 1);
     final activeDays = habit.tasksByDate.keys
         .where((date) => !date.isBefore(startDate) && !date.isAfter(endDate))
         .length;
@@ -4190,7 +4191,7 @@ class _TaskPerformanceMetrics {
             date: cursor,
             status: habit.statusFor(cursor),
             task: habit.taskFor(cursor)));
-        cursor = cursor.add(Duration(days: 1));
+        cursor = addCalendarDays(cursor, 1);
       }
     } else {
       for (final entry in habit.tasksByDate.entries) {
@@ -4271,7 +4272,7 @@ String _relativeDateLabel(DateTime date) {
   final today = _dateOnly(DateTime.now());
   final day = _dateOnly(date);
   if (_isSameDate(day, today)) return 'Today • ${_formatFullDate(day)}';
-  if (_isSameDate(day, today.subtract(Duration(days: 1)))) {
+  if (_isSameDate(day, addCalendarDays(today, -1))) {
     return 'Yesterday • ${_formatFullDate(day)}';
   }
   return _formatFullDate(day);

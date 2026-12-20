@@ -298,6 +298,71 @@ void main() {
     expect(cloud.successfulWrites, [task.id, task.id]);
   });
 
+  test('deleting a task during its first upload uses the acknowledged revision',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    final task =
+        Task(id: 'delete-during-upload', task: 'Remove', dueDate: _day);
+    final requestArrived = cloud.nextWriteArrived = Completer<void>();
+    final release = cloud.releaseNextWrite = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+
+    await first.addTask(_day, task);
+    final pull = first.pullCloudTasks();
+    await requestArrived.future.timeout(const Duration(seconds: 5));
+    expect(await first.deleteTaskByReference(task), isTrue);
+    release.complete();
+    await pull;
+    await first.pullCloudTasks();
+
+    expect(_saved(first), isEmpty);
+    expect(cloud.rows, isEmpty);
+    expect(cloud.successfulWrites, [task.id]);
+    expect(cloud.deleteRequests, 1);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    await first.disconnectCloudSync();
+    await Hive.box<List>('client_a').close();
+    await first.init();
+    await first.connectCloudSync(_token);
+    expect(_saved(first), isEmpty);
+    expect(cloud.deleteRequests, 1);
+  });
+
+  for (final legacyAcknowledgement in [false, true]) {
+    test(
+        'in-flight deletion preserves a newer cloud revision '
+        '(legacy response: $legacyAcknowledgement)', () async {
+      await initialize();
+      addTearDown(cleanUp);
+      await first.connectCloudSync(_token);
+      final task = Task(id: 'delete-conflict', task: 'Local', dueDate: _day);
+      final requestArrived = cloud.nextWriteArrived = Completer<void>();
+      final release = cloud.releaseNextWrite = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+
+      cloud.legacyCreateAcknowledgement = legacyAcknowledgement;
+      cloud.editAfterNextWrite = {'title': 'Newer cloud edit'};
+      await first.addTask(_day, task);
+      final pull = first.pullCloudTasks();
+      await requestArrived.future.timeout(const Duration(seconds: 5));
+      expect(await first.deleteTaskByReference(task), isTrue);
+      release.complete();
+      await pull;
+      await first.pullCloudTasks();
+
+      expect(cloud.rows[task.id]!['title'], 'Newer cloud edit');
+      expect(_saved(first).single.task, 'Newer cloud edit');
+      expect(cloud.deleteRequests, 0);
+      expect(first.cloudSyncState.value, CloudSyncState.connectedWithIssues);
+    });
+  }
+
   for (final deleteFromReview in [true, false]) {
     test(
         'an offline delete preserves a newer remote edit across restart '
@@ -507,6 +572,39 @@ void main() {
     expect(_saved(first).single.dueDate, next);
     expect(ApiClient.taskFromPayload(cloud.rows[old.id]!).dueDate, next);
     expect(cloud.successfulWrites, [old.id]);
+  });
+
+  test('reads expose one task throughout a journaled cross-date move',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final source = DateTime(2026, 12, 31, 9);
+    final target = DateTime(2027, 1, 1, 9);
+    final task = Task(id: 'visible-move', task: 'Move me', dueDate: source);
+    final moved = task.copyWith(dueDate: target);
+    await first.addTask(source, task);
+    final box = Hive.box<List>('client_a');
+    // Exercise the legacy intent shape that startup still accepts.
+    await box.put('__pending_task_move__', ['2026-12-31', '2027-01-01', moved]);
+
+    expect(_saved(first).single.dueDate, source);
+    expect(
+        first.getTasksForDate(source).any((row) => row.id == task.id), isTrue);
+    expect(first.findStoredTask(task.id)!.dueDate, source);
+
+    await box.put('2027-01-01', [moved]);
+    expect(box.get('2026-12-31')!.cast<Task>().single.id, task.id);
+    expect(_saved(first).single.dueDate, target);
+    expect(
+        first.getTasksForDate(source).any((row) => row.id == task.id), isFalse);
+    expect(
+        first.getTasksForDate(target).any((row) => row.id == task.id), isTrue);
+    expect(first.findStoredTask(task.id)!.dueDate, target);
+
+    await box.close();
+    await first.init();
+    expect(_saved(first).single.dueDate, target);
+    expect(Hive.box<List>('client_a').get('2026-12-31'), isEmpty);
   });
 
   for (final sameField in [false, true]) {
@@ -1157,6 +1255,7 @@ class _ControlledCloud {
   final rows = <String, Map<String, dynamic>>{};
   bool unavailable = false;
   bool invalidWriteAcknowledgement = false;
+  bool legacyCreateAcknowledgement = false;
   bool completeSnapshot = true;
   bool legacySnapshot = false;
   bool guardedDeletesSupported = true;
@@ -1176,6 +1275,7 @@ class _ControlledCloud {
   int maxSockets = 0;
   Completer<void>? nextWriteArrived;
   Completer<void>? releaseNextWrite;
+  Map<String, dynamic>? editAfterNextWrite;
 
   String get api => 'http://127.0.0.1:${server.port}';
 
@@ -1324,9 +1424,22 @@ class _ControlledCloud {
         // canonical data through GET instead of decoding this patch as a Task.
         notify(request.method == 'PUT' ? 'task_completed' : 'task_updated',
             {'task_id': id, ...body});
+        final edit = editAfterNextWrite;
+        if (edit != null) {
+          editAfterNextWrite = null;
+          rows[id] = {
+            ...merged,
+            ...edit,
+            'updated_at': '2026-12-11T00:01:00.000Z',
+          };
+        }
         data = invalidWriteAcknowledgement
             ? {'unexpected': true}
-            : {'task': rows[id]!};
+            : {
+                'task': legacyCreateAcknowledgement ? rows[id]! : merged,
+                if (request.method == 'POST' && !legacyCreateAcknowledgement)
+                  'created': existing == null,
+              };
       }
     }
     response.write(jsonEncode(data));

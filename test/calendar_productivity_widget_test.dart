@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/screens/day_view.dart';
+import 'package:momentum/screens/home_views.dart';
 import 'package:momentum/screens/month_view.dart';
 import 'package:momentum/screens/week_view.dart';
 import 'package:momentum/screens/year_view.dart';
@@ -116,6 +117,125 @@ void main() {
     await tester.tap(summary);
     await tester.pumpAndSettle();
   }
+
+  test('A reopened task keeps its date bucket when its timestamp shifts',
+      () async {
+    final calendarDay = DateTime(2024, 3, 31);
+    final decodedDueDate = DateTime(2024, 3, 30, 21, 45);
+    final task = Task(task: 'Late shift', dueDate: decodedDueDate);
+    await Hive.box<List>(storage.boxName).put('2024-03-31', [task]);
+    await Hive.close();
+    await storage.init();
+
+    final reopened = storage
+        .getTasksForDate(calendarDay)
+        .singleWhere((item) => item.id == task.id);
+    expect(reopened.dueDate, DateTime(2024, 3, 31, 21, 45));
+    expect(
+        storage
+            .getMasterTaskOccurrencesForDate(calendarDay)
+            .singleWhere((item) => item.id == task.id)
+            .dueDate,
+        reopened.dueDate);
+    expect(storage.findStoredTask(task.id)?.dueDate, reopened.dueDate);
+    expect(
+        storage
+            .getTasksForDate(decodedDueDate)
+            .any((item) => item.id == task.id),
+        isFalse);
+    expect(
+        (Hive.box<List>(storage.boxName).get('2024-03-31')!.single as Task)
+            .dueDate,
+        decodedDueDate);
+  });
+
+  testWidgets('Plan keeps its date picker inside the supported range',
+      (tester) async {
+    await mount(tester, PlanView(service: storage));
+
+    Finder periodButton(String tooltip) => find.byWidgetPredicate(
+        (widget) => widget is IconButton && widget.tooltip == tooltip);
+
+    Future<void> chooseDate(String input) async {
+      await tester.tap(find.byTooltip('Choose a date'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Switch to input'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), input);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+    }
+
+    await chooseDate('01/01/1900');
+    for (final scale in ['Day', 'Week', 'Month', 'Year']) {
+      await tester.tap(find.widgetWithText(ChoiceChip, scale));
+      await tester.pumpAndSettle();
+      final previous = periodButton('Previous ${scale.toLowerCase()}');
+      await tester.tap(previous);
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(previous).onPressed, isNull);
+    }
+    await chooseDate('12/31/2200');
+    for (final scale in ['Day', 'Week', 'Month', 'Year']) {
+      await tester.tap(find.widgetWithText(ChoiceChip, scale));
+      await tester.pumpAndSettle();
+      final next = periodButton('Next ${scale.toLowerCase()}');
+      expect(tester.widget<IconButton>(next).onPressed, isNull);
+    }
+    await tester.tap(find.byTooltip('Choose a date'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Day arrows cross leap day and daylight-saving dates',
+      (tester) async {
+    final selected = <DateTime>[];
+    await mount(
+        tester,
+        DayView(
+          hiveService: storage,
+          initialDate: DateTime(2024, 2, 28),
+          onDateChanged: selected.add,
+        ));
+    for (final date in [DateTime(2024, 2, 29), DateTime(2024, 3, 1)]) {
+      await tester.tap(find.byTooltip('Next day'));
+      await tester.pumpAndSettle();
+      expect(selected.last, date);
+    }
+
+    for (final transition in [DateTime(2024, 3, 31), DateTime(2024, 10, 27)]) {
+      await tester.pumpWidget(MaterialApp(
+          home: DayView(
+        hiveService: storage,
+        initialDate: transition,
+        onDateChanged: selected.add,
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Next day'));
+      await tester.pumpAndSettle();
+      expect(selected.last,
+          DateTime(transition.year, transition.month, transition.day + 1));
+      await tester.tap(find.byTooltip('Previous day'));
+      await tester.pumpAndSettle();
+      expect(selected.last, transition);
+    }
+  });
+
+  testWidgets('A task scheduled at the calendar limit can open its date picker',
+      (tester) async {
+    await tester.runAsync(HiveService.instance.init);
+    await mount(
+        tester, WeekView(hiveService: storage, initialDate: DateTime(1900)));
+    await tester.tap(find.widgetWithText(FilledButton, 'Add task'));
+    await tester.pumpAndSettle();
+    final selectDate = find.widgetWithText(TextButton, 'Select');
+    await tester.ensureVisible(selectDate);
+    await tester.tap(selectDate);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+  });
 
   testWidgets('Week follows Monday through Sunday across the year boundary',
       (tester) async {

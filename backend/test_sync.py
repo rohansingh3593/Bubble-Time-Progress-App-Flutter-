@@ -104,6 +104,34 @@ async def request(headers, method="GET", path="/tasks", body=None, query=b""):
 
 
 class SyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_create_acknowledges_only_its_own_inserted_revision(self):
+        collection = TaskCollection()
+        alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        original_update = collection.update_one
+
+        async def update_then_edit(query, update, upsert=False):
+            result = await original_update(query, update, upsert=upsert)
+            if query["task_id"] == "raced" and result.upserted_id is not None:
+                await original_update(
+                    {"_id": result.upserted_id},
+                    {"$set": {"title": "Newer edit", "updated_at": "2030-01-01T00:00:00Z"}},
+                )
+            return result
+
+        with (
+            patch.object(main, "tasks_collection", collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(collection, "update_one", side_effect=update_then_edit),
+        ):
+            for task_id, expected in (("new", True), ("raced", False), ("new", False)):
+                code, body = await request(alice, "POST", body={
+                    "task_id": task_id, "entity_id": task_id, "title": "From client",
+                })
+                self.assertEqual(code, 200)
+                self.assertEqual(body["created"], expected)
+                title = "Newer edit" if task_id == "raced" else "From client"
+                self.assertEqual(body["task"]["title"], title)
+
     async def test_legacy_client_round_trip_after_backend_upgrade(self):
         collection = TaskCollection()
         alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
@@ -677,6 +705,7 @@ class MongoSyncTests(unittest.TestCase):
                         self.assertEqual(socket.receive_json()["event"], "authenticated")
                         response = client.post("/tasks", headers=alice, json=task)
                         self.assertEqual(response.status_code, 200)
+                        self.assertIs(response.json()["created"], True)
                         original = response.json()["task"]
                         self.assertEqual(socket.receive_json()["data"], original)
                     self.assertEqual(client.get("/tasks", headers=bob).json(), [])
@@ -688,8 +717,13 @@ class MongoSyncTests(unittest.TestCase):
                                                 json={"title": "Stale"}).status_code, 409)
                     self.assertEqual(client.post("/tasks", headers=alice,
                                                  json={**task, "entity_id": "different"}).status_code, 409)
-                    self.assertEqual(client.post("/tasks", headers=bob,
-                                                 json={**task, "entity_id": "bob-id"}).status_code, 200)
+                    bob_task = {**task, "entity_id": "bob-id"}
+                    bob_create = client.post("/tasks", headers=bob, json=bob_task)
+                    bob_replay = client.post("/tasks", headers=bob, json=bob_task)
+                    self.assertEqual((bob_create.status_code, bob_replay.status_code), (200, 200))
+                    self.assertIs(bob_create.json()["created"], True)
+                    self.assertIs(bob_replay.json()["created"], False)
+                    self.assertEqual(bob_create.json()["task"]["_id"], bob_replay.json()["task"]["_id"])
                     guarded_delete = {**revision, "expected_record_id": original["_id"],
                                       "entity_id": task["entity_id"]}
                     self.assertEqual(client.delete("/tasks/shared/revision", headers=alice,

@@ -9,6 +9,7 @@ import '../models/task_model.dart';
 import '../models/productivity_snapshot.dart';
 import 'journal_view.dart';
 import 'day_view.dart';
+import '../utils/calendar_dates.dart';
 import '../utils/text_formatters.dart';
 import '../widgets/app_text.dart';
 
@@ -39,21 +40,21 @@ class _WeekViewState extends State<WeekView> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialDate != null &&
         widget.initialDate != oldWidget.initialDate) {
-      _currentWeekStart = _getWeekStart(widget.initialDate!);
+      _currentWeekStart =
+          startOfCalendarWeek(clampCalendarDate(widget.initialDate!));
     }
   }
 
   @override
   void initState() {
     super.initState();
-    _currentWeekStart = _getWeekStart(widget.initialDate ?? DateTime.now());
+    _currentWeekStart = startOfCalendarWeek(
+        clampCalendarDate(widget.initialDate ?? DateTime.now()));
   }
 
-  DateTime _getWeekStart(DateTime date) {
-    // Monday as start of week
-    final weekday = date.weekday; // 1 = Monday, 7 = Sunday
-    final daysToSubtract = weekday - 1;
-    return DateTime(date.year, date.month, date.day - daysToSubtract);
+  void _goToWeek(DateTime start) {
+    setState(() => _currentWeekStart = start);
+    widget.onDateChanged?.call(start);
   }
 
   void _openJournalForTask(Task task) {
@@ -135,18 +136,14 @@ class _WeekViewState extends State<WeekView> {
     return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   }
 
-  String _formatWeekRange(DateTime start) {
-    final end = start.add(const Duration(days: 6));
+  String _formatWeekRange(DateTime start, DateTime end) {
     final startStr = MaterialLocalizations.of(context).formatShortDate(start);
     final endStr = MaterialLocalizations.of(context).formatShortDate(end);
     return '$startStr - $endStr';
   }
 
-  List<Task> _getWeeklyRepeatingTasks() {
+  List<Task> _getWeeklyRepeatingTasks(DateTime weekStart, DateTime weekEnd) {
     final allTasksByDate = widget.hiveService.getAllTasksByDate();
-    final weekStart = DateTime(
-        _currentWeekStart.year, _currentWeekStart.month, _currentWeekStart.day);
-    final weekEnd = weekStart.add(const Duration(days: 6));
 
     return allTasksByDate.values.expand((tasks) => tasks).where((task) {
       final dueDate =
@@ -645,28 +642,29 @@ class _WeekViewState extends State<WeekView> {
 
   Widget _weekDayProgressMap(
       DashboardThemeStyle theme, List<DateTime> weekDays, DateTime todayStart) {
-    final weekEnd = _currentWeekStart.add(const Duration(days: 6));
+    final weekEnd = weekDays.last;
+    final dayCount = weekDays.length;
     final isCurrentWeek =
         !todayStart.isBefore(_currentWeekStart) && !todayStart.isAfter(weekEnd);
     final isPastWeek = weekEnd.isBefore(todayStart);
     final isFutureWeek = _currentWeekStart.isAfter(todayStart);
     final todayIndex =
-        isCurrentWeek ? todayStart.difference(_currentWeekStart).inDays : -1;
+        isCurrentWeek ? calendarDaysBetween(_currentWeekStart, todayStart) : -1;
     final passedDays = isPastWeek
-        ? 7
+        ? dayCount
         : isFutureWeek
             ? 0
-            : todayIndex.clamp(0, 7).toInt();
+            : todayIndex;
     final remainingDays = isPastWeek
         ? 0
         : isFutureWeek
-            ? 7
-            : (7 - passedDays - 1).clamp(0, 7).toInt();
+            ? dayCount
+            : dayCount - passedDays - 1;
     return PeriodProgressBubbleMap(
       theme: theme,
       title: 'Week progress',
       subtitle: '$passedDays days passed • $remainingDays days left',
-      totalItems: 7,
+      totalItems: dayCount,
       minBubbleSize: 30,
       maxBubbleSize: 38,
       passedItems: passedDays,
@@ -685,10 +683,14 @@ class _WeekViewState extends State<WeekView> {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
-    final weekDays =
-        List.generate(7, (i) => _currentWeekStart.add(Duration(days: i)));
-    final isCurrentWeek = _currentWeekStart.isBefore(todayStart) &&
-        todayStart.isBefore(_currentWeekStart.add(const Duration(days: 7)));
+    final previousWeek = addCalendarDays(_currentWeekStart, -7);
+    final nextWeek = addCalendarDays(_currentWeekStart, 7);
+    final weekEnd = clampCalendarDate(addCalendarDays(_currentWeekStart, 6));
+    final weekDays = List.generate(
+        calendarDaysBetween(_currentWeekStart, weekEnd) + 1,
+        (i) => addCalendarDays(_currentWeekStart, i));
+    final isCurrentWeek =
+        !todayStart.isBefore(_currentWeekStart) && !todayStart.isAfter(weekEnd);
     final fabTargetDate = isCurrentWeek ? todayStart : _currentWeekStart;
 
     return Scaffold(
@@ -701,7 +703,8 @@ class _WeekViewState extends State<WeekView> {
       body: ValueListenableBuilder(
         valueListenable: widget.hiveService.getBoxListenable(),
         builder: (context, box, _) {
-          final weeklyTasks = _getWeeklyRepeatingTasks();
+          final weeklyTasks =
+              _getWeeklyRepeatingTasks(_currentWeekStart, weekEnd);
 
           final weeklyStats = _weeklyProductivityStats(weekDays);
           final selectedDashboardTheme = _selectedDashboardTheme();
@@ -714,23 +717,19 @@ class _WeekViewState extends State<WeekView> {
                   IconButton(
                       tooltip: 'Previous week',
                       icon: const Icon(Icons.chevron_left),
-                      onPressed: () {
-                        setState(() => _currentWeekStart = _currentWeekStart
-                            .subtract(const Duration(days: 7)));
-                        widget.onDateChanged?.call(_currentWeekStart);
-                      }),
+                      onPressed: isSupportedCalendarDate(previousWeek)
+                          ? () => _goToWeek(previousWeek)
+                          : null),
                   Expanded(
-                      child: Text(_formatWeekRange(_currentWeekStart),
+                      child: Text(_formatWeekRange(_currentWeekStart, weekEnd),
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.titleMedium)),
                   IconButton(
                       tooltip: 'Next week',
                       icon: const Icon(Icons.chevron_right),
-                      onPressed: () {
-                        setState(() => _currentWeekStart =
-                            _currentWeekStart.add(const Duration(days: 7)));
-                        widget.onDateChanged?.call(_currentWeekStart);
-                      }),
+                      onPressed: isSupportedCalendarDate(nextWeek)
+                          ? () => _goToWeek(nextWeek)
+                          : null),
                 ]),
               Align(
                 alignment: Alignment.centerLeft,

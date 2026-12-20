@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -15,10 +16,12 @@ class _JournalStorage extends HiveService {
 
   bool blockDrafts = false;
   bool blockEntries = false;
+  Future<void> Function(String text)? beforeDraftWrite;
 
   @override
   Future<void> saveJournalDraft(DateTime date, String text, String mood) async {
     if (blockDrafts) throw const FileSystemException('Draft store unavailable');
+    await beforeDraftWrite?.call(text);
     await super.saveJournalDraft(date, text, mood);
   }
 
@@ -190,5 +193,40 @@ void main() {
     final restored = storage.getJournalEntryForDate(date)!;
     expect(restored.reflection, latest.reflection);
     expect(restored.productivityScore, 100);
+  });
+
+  testWidgets('date change waits for the newest draft and keeps failed edits',
+      (tester) async {
+    final nextDate = DateTime(date.year, date.month, date.day + 1);
+    await tester.runAsync(
+        () => storage.saveJournalDraft(nextDate, 'Draft for next day', 'Good'));
+    await mount(tester);
+    final field = find.byType(TextField);
+    final dateLabel =
+        MaterialLocalizations.of(tester.element(field)).formatFullDate(date);
+    final releaseFirstWrite = Completer<void>();
+    storage.beforeDraftWrite = (text) async {
+      if (text == 'First edit') await releaseFirstWrite.future;
+      if (text == 'Latest edit') throw const FileSystemException('Disk full');
+    };
+
+    await tester.runAsync(() async {
+      await tester.enterText(field, 'First edit');
+      await tester.tap(find.byTooltip('Next day'));
+      await tester.enterText(field, 'Latest edit');
+      releaseFirstWrite.complete();
+    });
+    await waitForText(
+        tester, 'Draft could not be saved. Keep this page open and retry.');
+    expect(find.text(dateLabel), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, 'Latest edit');
+    expect(storage.getJournalDraft(date)?['text'], 'First edit');
+    expect(storage.getJournalDraft(nextDate)?['text'], 'Draft for next day');
+
+    storage.beforeDraftWrite = null;
+    await tester.runAsync(() => tester.tap(find.byTooltip('Next day')));
+    await waitForText(tester, 'Draft for next day');
+    expect(storage.getJournalDraft(date)?['text'], 'Latest edit');
+    expect(storage.getAllJournalEntries(), isEmpty);
   });
 }

@@ -387,10 +387,11 @@ async def create_task(
         current = await tasks_collection.find_one(query)
         previous = current.get("updated_at") if current is not None else None
         changes = normalize_schedule(task_data, current) if schedule_changed else task_data
+        revision = utc_now_iso(previous)
         try:
             result = await tasks_collection.update_one(
                 {**query, "updated_at": previous},
-                {"$set": {**changes, "updated_at": utc_now_iso(previous)}},
+                {"$set": {**changes, "updated_at": revision}},
                 upsert=current is None,
             )
         except DuplicateKeyError:
@@ -410,7 +411,13 @@ async def create_task(
     canonical = public_task(persisted)
     await broadcast_task_event(user_id, event, canonical)
 
-    return {"message": "Task saved", "task": canonical}
+    # A subsequent read can observe another client's edit or replacement.
+    created = (
+        result.upserted_id is not None
+        and persisted["_id"] == result.upserted_id
+        and persisted.get("updated_at") == revision
+    )
+    return {"message": "Task saved", "task": canonical, "created": created}
 
 
 @app.put("/tasks/{task_id}")
