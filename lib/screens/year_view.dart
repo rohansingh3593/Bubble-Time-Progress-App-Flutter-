@@ -1,15 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import '../widgets/period_progress_bubble_map.dart';
 import '../widgets/quick_add_task_dialog.dart';
-import '../widgets/routine_occurrence_dialog.dart';
 import '../widgets/productivity_period_summary.dart';
 import '../services/hive_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
 import '../models/productivity_snapshot.dart';
-import 'journal_view.dart';
+import 'calendar_task_editor.dart';
 import 'day_view.dart';
 import '../utils/calendar_dates.dart';
+import '../utils/calendar_task_counts.dart';
 import '../utils/text_formatters.dart';
 
 class YearView extends StatefulWidget {
@@ -155,74 +155,6 @@ class _YearViewState extends State<YearView> {
     _centerSelectedYearAfterLayout();
   }
 
-  void _openJournalForTask(Task task) {
-    Navigator.of(context).push(
-      JournalView.route(
-          hiveService: widget.hiveService, initialDate: task.dueDate),
-    );
-  }
-
-  Future<void> _editTask(Task task) async {
-    if (isRoutineTask(task) ||
-        hasTaskLinkedInstructions(widget.hiveService, task)) {
-      final action = await showRoutineOccurrenceDialog(
-          context: context, task: task, hiveService: widget.hiveService);
-      if (!mounted ||
-          action == null ||
-          action == RoutineOccurrenceAction.close) {
-        return;
-      }
-
-      switch (action) {
-        case RoutineOccurrenceAction.openJournal:
-          _openJournalForTask(task);
-          return;
-        case RoutineOccurrenceAction.disableRoutine:
-          await widget.hiveService
-              .setRecurringTaskEnabledByReference(task, false);
-          return;
-        case RoutineOccurrenceAction.editDetails:
-          await showTaskFormDialog(
-            context,
-            date: task.dueDate,
-            initialTask: task,
-            title: isRoutineTask(task)
-                ? 'Edit Routine Details'
-                : 'View Task Details',
-            actionLabel: isRoutineTask(task) ? 'Save Routine' : 'Save Task',
-            onSave: (edited) =>
-                widget.hiveService.saveTaskChanges(task, edited),
-          );
-          return;
-        case RoutineOccurrenceAction.missOccurrence:
-          await widget.hiveService.updateTaskByReference(
-              task, task.copyWith(done: false, status: 'Missed'));
-          return;
-        case RoutineOccurrenceAction.completeOccurrence:
-          await widget.hiveService.updateTaskByReference(
-              task, task.copyWith(done: true, status: 'Completed'));
-          return;
-        case RoutineOccurrenceAction.close:
-          return;
-      }
-    }
-
-    await showTaskFormDialog(
-      context,
-      date: task.dueDate,
-      initialTask: task,
-      title: 'Update Task',
-      actionLabel: 'Save Task',
-      onSave: (updated) => widget.hiveService.saveTaskChanges(task, updated),
-      onRestore: () => widget.hiveService.addTask(task.dueDate, task),
-      onDelete: () => widget.hiveService.deleteTaskByReference(task),
-    );
-  }
-
-  bool _isCompletedTask(Task task) {
-    return task.done || task.status.trim().toLowerCase() == 'completed';
-  }
-
   List<DateTime> _daysInCurrentYear() {
     final yearStart = DateTime(_currentYear.year);
     final daysInYear =
@@ -240,19 +172,7 @@ class _YearViewState extends State<YearView> {
     final yearTasks = days
         .expand((date) => widget.hiveService.getTasksForDate(date))
         .toList();
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final completedTasks = yearTasks.where(_isCompletedTask).length;
-    final pendingTasks = yearTasks
-        .where((task) => !_isCompletedTask(task) && task.status != 'Cancelled')
-        .length;
-    final overdueTasks = yearTasks.where((task) {
-      final due =
-          DateTime(task.dueDate.year, task.dueDate.month, task.dueDate.day);
-      return due.isBefore(today) &&
-          !_isCompletedTask(task) &&
-          task.status != 'Cancelled';
-    }).length;
+    final counts = countCalendarTaskStatuses(yearTasks, asOf: DateTime.now());
 
     return PeriodProductivityStats(
       title: '📆 Year Productivity',
@@ -260,9 +180,9 @@ class _YearViewState extends State<YearView> {
       snapshots: snapshots,
       maximumPoints: days.length * ProductivitySnapshot.maximumPoints.round(),
       totalDays: days.length,
-      completedTasks: completedTasks,
-      pendingTasks: pendingTasks,
-      overdueTasks: overdueTasks,
+      completedTasks: counts.completed,
+      pendingTasks: counts.pending,
+      overdueTasks: counts.overdue,
       intervals: _yearlyMonthIntervals(snapshots),
     );
   }
@@ -343,7 +263,11 @@ class _YearViewState extends State<YearView> {
             for (final task in tasks)
               ListTile(
                 dense: true,
-                onTap: () => _editTask(task),
+                onTap: () => showCalendarTaskEditor(
+                  context,
+                  hiveService: widget.hiveService,
+                  task: task,
+                ),
                 title: Text(toTitleCase(task.task)),
                 subtitle: Text('${task.priority} ? ${task.status}'),
               ),

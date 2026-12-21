@@ -5,17 +5,28 @@ import json
 import logging
 import os
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from bson import ObjectId
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
-from pymongo import ReadPreference, ReturnDocument
+from fastapi import (
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+from motor.motor_asyncio import AsyncIOMotorCollection
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
-from pymongo.read_concern import ReadConcern
-from pymongo.write_concern import WriteConcern
 
-from database import tasks_collection
+from database import open_tasks_collection
 from models import BroadcastEvent, TaskPayload, TaskUpdatePayload, WebSocketEvent
 from request_errors import install_request_errors, log_failure
 from security import (
@@ -23,10 +34,10 @@ from security import (
     install_transport_policy,
     load_token_expirations,
 )
+from task_owner_migration import migrate_legacy_task_owner
+from task_schedule import SCHEDULE_FIELDS, normalize_schedule, validate_schedule
 from websocket_manager import SOCKET_SEND_TIMEOUT_SECONDS, WebSocketManager
 
-app = FastAPI(title="Momentum Task Sync Backend")
-manager = WebSocketManager()
 logger = logging.getLogger(__name__)
 
 
@@ -48,25 +59,8 @@ token_expirations = load_token_expirations(
     os.getenv("MOMENTUM_SYNC_TOKEN_EXPIRATIONS", "{}"), token_digests,
 )
 
-install_request_errors(app)
-install_transport_policy(app, os.environ)
 
-TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-DATE_PATTERN = re.compile(
-    r"^\d{4}-\d{2}-\d{2}(?:[T ](?:[01]\d|2[0-3]):[0-5]\d"
-    r"(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$"
-)
-SCHEDULE_FIELDS = {"due_date", "start_time", "end_time", "estimated_minutes"}
-LEGACY_TASK_QUERY = {
-    "user_id": None,
-    # A MongoDB equality query for null also matches arrays containing null.
-    "$expr": {"$in": [{"$type": "$user_id"}, ["missing", "null"]]},
-}
-LEGACY_OWNER_MIGRATION = "legacy-task-owner"
-
-
-@app.on_event("startup")
-async def configure_database_indexes():
+async def configure_database_indexes(tasks_collection: AsyncIOMotorCollection) -> None:
     owner = os.getenv("MOMENTUM_LEGACY_TASK_OWNER", "").strip()
     if owner and owner not in token_digests:
         raise RuntimeError("MOMENTUM_LEGACY_TASK_OWNER must be a configured sync owner.")
@@ -87,7 +81,7 @@ async def configure_database_indexes():
 
     try:
         if owner:
-            migrated = await migrate_legacy_task_owner(owner)
+            migrated = await migrate_legacy_task_owner(tasks_collection, owner)
             logger.info("Assigned %d legacy tasks to the configured owner.", migrated)
         elif await tasks_collection.find_one({"user_id": None}, {"_id": 1}):
             logger.warning("Legacy tasks have no owner. Set MOMENTUM_LEGACY_TASK_OWNER to migrate them.")
@@ -96,84 +90,28 @@ async def configure_database_indexes():
         raise RuntimeError("Could not verify or migrate task storage. Check MongoDB and restart the backend.") from None
 
 
-def verify_legacy_migration_owner(binding: dict | None, owner: str) -> None:
-    if binding is not None and binding.get("owner") != owner:
-        raise RuntimeError(
-            "Legacy task migration is already bound to another owner. "
-            "Review MOMENTUM_LEGACY_TASK_OWNER before retrying."
-        )
-
-
-def legacy_task_owner_conflict() -> RuntimeError:
-    return RuntimeError(
-        "Legacy task ownership conflicts with an existing task ID for the configured owner. "
-        "Reconcile the records before retrying."
-    )
-
-
-async def migrate_legacy_task_owner(owner: str) -> int:
-    database = tasks_collection.database
-    majority_tasks = tasks_collection.with_options(
-        read_concern=ReadConcern("majority"), read_preference=ReadPreference.PRIMARY,
-    )
-    migrations = database["task_owner_migrations"].with_options(
-        read_concern=ReadConcern("majority"), read_preference=ReadPreference.PRIMARY,
-    )
-    pending = await majority_tasks.find_one(LEGACY_TASK_QUERY, {"_id": 1})
-    verify_legacy_migration_owner(await migrations.find_one(LEGACY_OWNER_MIGRATION), owner)
-    if pending is None:
-        return 0
-
-    topology = await database.client.admin.command("hello")
-    if not topology.get("setName") and topology.get("msg") != "isdbgrid":
-        raise RuntimeError(
-            "Legacy task migration requires a MongoDB replica set or sharded cluster for transactions. "
-            "Move the database to a transaction-capable deployment before retrying."
-        )
-
-    async def migrate(session) -> int:
-        binding = await migrations.find_one(LEGACY_OWNER_MIGRATION, session=session)
-        verify_legacy_migration_owner(binding, owner)
-
-        # The owner/task unique index already rules out duplicate legacy task IDs.
-        # Preflight the destination keys in the same snapshot as the ownership write.
-        task_ids = []
-        async for task in tasks_collection.find(LEGACY_TASK_QUERY, {"task_id": 1}, session=session):
-            task_id = task.get("task_id")
-            if not isinstance(task_id, str) or not task_id:
-                raise RuntimeError("A legacy task has an invalid task ID. Reconcile the records before retrying.")
-            task_ids.append(task_id)
-        for start in range(0, len(task_ids), 256):
-            if await tasks_collection.find_one(
-                {"user_id": owner, "task_id": {"$in": task_ids[start:start + 256]}},
-                {"_id": 1},
-                session=session,
-            ):
-                raise legacy_task_owner_conflict()
-        if not task_ids:
-            return 0
-
-        if binding is None:
-            await migrations.insert_one({"_id": LEGACY_OWNER_MIGRATION, "owner": owner}, session=session)
-        result = await tasks_collection.update_many(
-            LEGACY_TASK_QUERY, {"$set": {"user_id": owner}}, session=session,
-        )
-        if result.modified_count != len(task_ids):
-            raise RuntimeError("The legacy task set changed during migration. Retry startup.")
-        return result.modified_count
-
-    async with await database.client.start_session() as session:
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    with open_tasks_collection() as collection:
+        await configure_database_indexes(collection)
+        app.state.tasks_collection = collection
         try:
-            return await session.with_transaction(
-                migrate,
-                read_concern=ReadConcern("snapshot"),
-                write_concern=WriteConcern("majority"),
-                read_preference=ReadPreference.PRIMARY,
-            )
-        except DuplicateKeyError as error:
-            verify_legacy_migration_owner(await migrations.find_one(LEGACY_OWNER_MIGRATION), owner)
-            log_failure(error, operation="startup.database.migrate", category="database_conflict")
-            raise legacy_task_owner_conflict() from None
+            yield
+        finally:
+            del app.state.tasks_collection
+
+
+app = FastAPI(title="Momentum Task Sync Backend", lifespan=lifespan)
+manager = WebSocketManager()
+install_request_errors(app)
+install_transport_policy(app, os.environ)
+
+
+async def get_tasks_collection(request: Request) -> AsyncIOMotorCollection:
+    return request.app.state.tasks_collection
+
+
+TasksCollection = Annotated[AsyncIOMotorCollection, Depends(get_tasks_collection)]
 
 
 def utc_now_iso(previous: object = None) -> str:
@@ -224,114 +162,6 @@ def public_task(task: dict) -> dict:
     return task
 
 
-def validate_schedule(task_data: dict) -> None:
-    for field_name in ("start_time", "end_time"):
-        value = task_data.get(field_name)
-        if value is not None and not TIME_PATTERN.fullmatch(str(value)):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"{field_name} must use HH:MM 24-hour format.",
-            )
-    if "due_date" in task_data:
-        if parse_task_date(task_data["due_date"]) is None:
-            raise HTTPException(status_code=422, detail="Invalid task due date.")
-    if "estimated_minutes" in task_data:
-        duration = task_data["estimated_minutes"]
-        if type(duration) is not int or duration < 0:
-            raise HTTPException(status_code=422, detail="Invalid task duration.")
-    if "title" in task_data and not (task_data["title"] or "").strip():
-        raise HTTPException(status_code=422, detail="A task title is required.")
-    if "entity_id" in task_data:
-        identifier = task_data["entity_id"]
-        if not isinstance(identifier, str) or not identifier.strip():
-            raise HTTPException(status_code=422, detail="Invalid task entity ID.")
-    if "steps" in task_data:
-        steps = task_data["steps"]
-        if not isinstance(steps, list) or any(
-            not isinstance(step, dict)
-            or any(not isinstance(step.get(key), str) or not step[key].strip()
-                   for key in ("id", "name"))
-            or type(step.get("minutes", 15)) is not int
-            or step.get("minutes", 15) < 1
-            for step in steps
-        ):
-            raise HTTPException(status_code=422, detail="Invalid task steps.")
-
-
-def parse_task_date(value: object) -> datetime | None:
-    if not isinstance(value, str) or not DATE_PATTERN.fullmatch(value):
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
-
-
-def minutes_between(start: str, end: str) -> int:
-    start_hour, start_minute = map(int, start.split(":"))
-    end_hour, end_minute = map(int, end.split(":"))
-    return (60 * (end_hour - start_hour) + end_minute - start_minute) % 1440
-
-
-def schedule_end(due: datetime, duration: int) -> str | None:
-    if duration == 0:
-        return None
-    end = (due.hour * 60 + due.minute + duration) % 1440
-    return f"{end // 60:02}:{end % 60:02}"
-
-
-def normalize_schedule(changes: dict, current: dict | None) -> dict:
-    """Use due_date as the canonical timestamp and preserve its wall-clock offset."""
-    current = current or {}
-    raw = changes.get("due_date", current.get("due_date"))
-    due = parse_task_date(raw)
-    if due is None:
-        # Older API records can have times without a verified calendar day.
-        return changes
-
-    old_due = parse_task_date(current.get("due_date"))
-    start = changes.get("start_time")
-    supplied_timestamp = "due_date" in changes and len(raw) > 10
-    if supplied_timestamp and start is not None and start != due.strftime("%H:%M"):
-        raise HTTPException(status_code=422, detail="Start time conflicts with task due date.")
-    if not supplied_timestamp:
-        if start is None and len(raw) == 10:
-            previous = current.get("start_time")
-            if isinstance(previous, str) and TIME_PATTERN.fullmatch(previous):
-                start = previous
-            elif old_due is not None:
-                start = old_due.strftime("%H:%M")
-        if start is not None:
-            hour, minute = map(int, start.split(":"))
-            due = due.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if len(raw) == 10 and old_due is not None:
-            due = due.replace(tzinfo=old_due.tzinfo)
-
-    normalized = {**changes, "due_date": due.isoformat(), "start_time": due.strftime("%H:%M")}
-    if "end_time" in changes:
-        end = changes["end_time"]
-        if "estimated_minutes" in changes:
-            if end != schedule_end(due, changes["estimated_minutes"]):
-                raise HTTPException(status_code=422, detail="End time conflicts with task duration.")
-        elif end is not None:
-            normalized["estimated_minutes"] = minutes_between(normalized["start_time"], end)
-        elif "estimated_minutes" in current:
-            normalized["estimated_minutes"] = 0
-    else:
-        old_start = old_due.strftime("%H:%M") if old_due else current.get("start_time")
-        start_changed = old_start != normalized["start_time"]
-        if start_changed or "estimated_minutes" in changes:
-            duration = changes.get("estimated_minutes", current.get("estimated_minutes"))
-            if duration is None:
-                old_end = current.get("end_time")
-                if (isinstance(old_start, str) and TIME_PATTERN.fullmatch(old_start)
-                        and isinstance(old_end, str) and TIME_PATTERN.fullmatch(old_end)):
-                    duration = minutes_between(old_start, old_end)
-            if type(duration) is int and duration >= 0:
-                normalized["end_time"] = schedule_end(due, duration)
-    return normalized
-
-
 def task_identity_filter(user_id: str, task_id: str, entity_id: str | None) -> dict:
     query = {"user_id": user_id, "task_id": task_id}
     if entity_id is not None:
@@ -371,7 +201,7 @@ async def sync_session(user_id: SyncOwner):
 
 
 @app.get("/tasks")
-async def get_tasks(user_id: SyncOwner, snapshot: bool = False):
+async def get_tasks(user_id: SyncOwner, tasks_collection: TasksCollection, snapshot: bool = False):
     tasks = []
     async for task in tasks_collection.find({"user_id": user_id}):
         tasks.append(public_task(task))
@@ -384,6 +214,7 @@ async def get_tasks(user_id: SyncOwner, snapshot: bool = False):
 async def create_task(
     task: TaskPayload,
     user_id: SyncOwner,
+    tasks_collection: TasksCollection,
 ):
     task_data = task.model_dump(exclude_unset=True, exclude_none=True)
     task_data.pop("user_id", None)
@@ -436,9 +267,10 @@ async def update_task(
     task_id: str,
     task: TaskUpdatePayload,
     user_id: SyncOwner,
+    tasks_collection: TasksCollection,
     expected_updated_at: str | None = None,
 ):
-    return await apply_task_update(task_id, task, user_id, expected_updated_at)
+    return await apply_task_update(tasks_collection, task_id, task, user_id, expected_updated_at)
 
 
 @app.put("/tasks/{task_id}/revision")
@@ -446,15 +278,17 @@ async def update_task_revision(
     task_id: str,
     task: TaskUpdatePayload,
     user_id: SyncOwner,
+    tasks_collection: TasksCollection,
     expected_updated_at: Annotated[str, Query(min_length=1)],
     expected_record_id: Annotated[str, Query(min_length=1)],
 ):
     return await apply_task_update(
-        task_id, task, user_id, expected_updated_at, expected_record_id
+        tasks_collection, task_id, task, user_id, expected_updated_at, expected_record_id
     )
 
 
 async def apply_task_update(
+    tasks_collection: AsyncIOMotorCollection,
     task_id: str,
     task: TaskUpdatePayload,
     user_id: str,
@@ -516,6 +350,7 @@ async def apply_task_update(
 async def delete_task(
     task_id: str,
     user_id: SyncOwner,
+    tasks_collection: TasksCollection,
     entity_id: str | None = None,
 ):
     result = await tasks_collection.delete_one(task_identity_filter(user_id, task_id, entity_id))
@@ -535,6 +370,7 @@ async def delete_task(
 async def delete_task_revision(
     task_id: str,
     user_id: SyncOwner,
+    tasks_collection: TasksCollection,
     expected_updated_at: Annotated[str, Query(min_length=1)],
     expected_record_id: Annotated[str, Query(min_length=1)],
     entity_id: str | None = None,

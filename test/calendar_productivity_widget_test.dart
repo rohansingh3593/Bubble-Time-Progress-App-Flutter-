@@ -321,6 +321,9 @@ void main() {
     stats = tester.widget<ProductivityPeriodSummaryCard>(card).stats;
     expect(stats.totalDays, 31);
     expect(stats.totalPoints, 218);
+    expect(stats.completedTasks, 2);
+    expect(stats.pendingTasks, 33);
+    expect(stats.overdueTasks, 33);
     expect(stats.completedPhases, 2);
     expect(stats.importantHours, 2.5);
     expect(stats.urgentHours, 0.25);

@@ -160,10 +160,10 @@ int taskRecordedMinutesForDay(Task task) {
           .fold<int>(0, (sum, step) => sum + step.recordedMinutes);
     }
   }
-  return _isCompletedTask(task) ? taskPlannedMinutes(task) : 0;
+  return isTaskCompletedForTimeTracking(task) ? taskPlannedMinutes(task) : 0;
 }
 
-bool _isCompletedTask(Task task) =>
+bool isTaskCompletedForTimeTracking(Task task) =>
     task.done || task.status.trim().toLowerCase() == 'completed';
 bool _parseBool(String value) =>
     const ['true', 'yes', '1'].contains(value.trim().toLowerCase());

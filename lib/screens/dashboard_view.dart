@@ -562,19 +562,6 @@ class _DashboardViewState extends State<DashboardView>
     );
   }
 
-  String _normalizedRepeatFrequency(Task task) {
-    final normalized = task.repeatFrequency?.trim().toLowerCase();
-    switch (normalized) {
-      case 'daily':
-      case 'weekly':
-      case 'monthly':
-      case 'yearly':
-        return normalized!;
-      default:
-        return '';
-    }
-  }
-
   void _openJournalForTask(Task task) {
     Navigator.of(context)
         .push(
@@ -1672,11 +1659,7 @@ class _DashboardViewState extends State<DashboardView>
     final grouped = <String, List<Task>>{};
 
     for (final task in tasks) {
-      if (!task.repeatTask) continue;
-      final frequency = _normalizedRepeatFrequency(task);
-      if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency)) {
-        continue;
-      }
+      if (!isRoutineTask(task)) continue;
       grouped.putIfAbsent(task.recurringSeriesKey, () => <Task>[]).add(task);
     }
 
@@ -1766,7 +1749,7 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   DateTime? _previousRoutineOccurrenceDate(Task task, DateTime occurrenceDate) {
-    switch (_normalizedRepeatFrequency(task)) {
+    switch (normalizedRoutineFrequency(task)) {
       case 'daily':
         return occurrenceDate.subtract(const Duration(days: 1));
       case 'weekly':
@@ -1789,11 +1772,7 @@ class _DashboardViewState extends State<DashboardView>
     final grouped = <String, List<Task>>{};
 
     for (final task in tasks) {
-      if (!task.repeatTask) continue;
-      final frequency = _normalizedRepeatFrequency(task);
-      if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency)) {
-        continue;
-      }
+      if (!isRoutineTask(task)) continue;
       grouped.putIfAbsent(task.recurringSeriesKey, () => <Task>[]).add(task);
     }
 
@@ -1836,7 +1815,7 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   DateTime _currentRoutineOccurrenceDate(Task task, DateTime todayStart) {
-    switch (_normalizedRepeatFrequency(task)) {
+    switch (normalizedRoutineFrequency(task)) {
       case 'weekly':
         return todayStart.subtract(Duration(days: todayStart.weekday - 1));
       case 'monthly':
@@ -1850,7 +1829,7 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   int _routineFrequencySortRank(Task task) {
-    switch (_normalizedRepeatFrequency(task)) {
+    switch (normalizedRoutineFrequency(task)) {
       case 'daily':
         return 0;
       case 'weekly':
@@ -1964,8 +1943,8 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   int _routineConsecutiveMisses(Task task) {
-    final frequency = _normalizedRepeatFrequency(task);
-    if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency)) return 0;
+    final frequency = normalizedRoutineFrequency(task);
+    if (frequency.isEmpty) return 0;
     final occurrences = <DateTime, Task>{};
     for (final candidate in widget.hiveService
         .getAllTasksByDate()
@@ -1997,8 +1976,8 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   int _routineCurrentStreak(Task task) {
-    final frequency = _normalizedRepeatFrequency(task);
-    if (!['daily', 'weekly', 'monthly', 'yearly'].contains(frequency)) return 0;
+    final frequency = normalizedRoutineFrequency(task);
+    if (frequency.isEmpty) return 0;
 
     final completedOccurrences = <DateTime>{};
     for (final candidate in widget.hiveService
@@ -2035,7 +2014,7 @@ class _DashboardViewState extends State<DashboardView>
   }
 
   DateTime _routineOccurrenceDateFor(Task task, DateTime date) {
-    switch (_normalizedRepeatFrequency(task)) {
+    switch (normalizedRoutineFrequency(task)) {
       case 'weekly':
         return date.subtract(Duration(days: date.weekday - 1));
       case 'monthly':

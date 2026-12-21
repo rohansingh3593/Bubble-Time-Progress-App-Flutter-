@@ -161,7 +161,8 @@ jobs:
             -r backend/requirements.txt -r backend/requirements-ci.txt
           python -m pip check
           python -m pytest -q backend/test_sync.py backend/test_security.py \
-            backend/test_deployment_dependencies.py tools/data_recovery/test_recover.py \
+            backend/test_deployment_dependencies.py backend/test_error_recovery.py \
+            tools/data_recovery/test_recover.py \
             tool/ci/test_coverage.py \
             tool/ci/test_production_release.py tool/ci/test_android_signing.py \
             tool/ci/test_android_backup_policy.py tool/ci/test_android_upgrade_receipt.py
