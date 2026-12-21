@@ -1,0 +1,191 @@
+{
+  "environment": {
+    "chrome": "159.0.8154.112",
+    "os": "win32 10.0.26300",
+    "arch": "x64",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "logicalCpus": 16,
+    "memoryBytes": 16849948672,
+    "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+    "flutter": "3.50.2",
+    "network": "loopback only, HTTP cache and service worker disabled",
+    "datasetTasks": 0,
+    "trials": 10,
+    "warmups": 2,
+    "sourceState": "committed",
+    "buildMode": "release",
+    "dart": "3.14.2"
+  },
+  "freshContext": {
+    "samples": [
+      {
+        "firstFrameMs": 3512.5,
+        "todayReadyMs": 4230.199999988079,
+        "usedJSHeapBytes": 37978456,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 6360.399999976158,
+        "todayReadyMs": 7120.5,
+        "usedJSHeapBytes": 45059048,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 3968.099999964237,
+        "todayReadyMs": 4665.300000011921,
+        "usedJSHeapBytes": 44648040,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 4178.300000011921,
+        "todayReadyMs": 4931.5,
+        "usedJSHeapBytes": 44399604,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 3692.2999999523163,
+        "todayReadyMs": 4408.599999964237,
+        "usedJSHeapBytes": 44974576,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 4005.300000011921,
+        "todayReadyMs": 4999.199999988079,
+        "usedJSHeapBytes": 45072208,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 4209.800000011921,
+        "todayReadyMs": 5170,
+        "usedJSHeapBytes": 46404064,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 4828.800000011921,
+        "todayReadyMs": 5697,
+        "usedJSHeapBytes": 45309360,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 4250.5,
+        "todayReadyMs": 5094,
+        "usedJSHeapBytes": 44897144,
+        "blockedFontErrors": 0
+      },
+      {
+        "firstFrameMs": 4757.300000011921,
+        "todayReadyMs": 5790.399999976158,
+        "usedJSHeapBytes": 47266496,
+        "blockedFontErrors": 0
+      }
+    ],
+    "summary": {
+      "firstFrameMs": {
+        "median": 4194.050000011921,
+        "p95": 6360.399999976158,
+        "max": 6360.399999976158
+      },
+      "todayReadyMs": {
+        "median": 5046.5999999940395,
+        "p95": 7120.5,
+        "max": 7120.5
+      },
+      "usedJSHeapBytes": {
+        "median": 45016812,
+        "p95": 47266496,
+        "max": 47266496
+      },
+      "blockedFontErrors": {
+        "median": 0,
+        "p95": 0,
+        "max": 0
+      }
+    }
+  },
+  "sameContextReload": {
+    "samples": [
+      {
+        "firstFrameMs": 2052.100000023842,
+        "todayReadyMs": 2692.800000011921,
+        "usedJSHeapBytes": 39097897,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 4021.2999999523163,
+        "todayReadyMs": 4781.099999964237,
+        "usedJSHeapBytes": 39138073,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 3102.5,
+        "todayReadyMs": 3695.100000023842,
+        "usedJSHeapBytes": 39155941,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 3028.399999976158,
+        "todayReadyMs": 3515.199999988079,
+        "usedJSHeapBytes": 65013420,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 3256.300000011921,
+        "todayReadyMs": 3860.900000035763,
+        "usedJSHeapBytes": 66547364,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 4621,
+        "todayReadyMs": 5298,
+        "usedJSHeapBytes": 39121397,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 4796.400000035763,
+        "todayReadyMs": 5549.700000047684,
+        "usedJSHeapBytes": 39119529,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 2957.699999988079,
+        "todayReadyMs": 3615.5,
+        "usedJSHeapBytes": 39139169,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 4378.899999976158,
+        "todayReadyMs": 4972,
+        "usedJSHeapBytes": 39124261,
+        "blockedFontErrors": 1
+      },
+      {
+        "firstFrameMs": 2537,
+        "todayReadyMs": 3530.899999976158,
+        "usedJSHeapBytes": 42581187,
+        "blockedFontErrors": 1
+      }
+    ],
+    "summary": {
+      "firstFrameMs": {
+        "median": 3179.4000000059605,
+        "p95": 4796.400000035763,
+        "max": 4796.400000035763
+      },
+      "todayReadyMs": {
+        "median": 3778.0000000298023,
+        "p95": 5549.700000047684,
+        "max": 5549.700000047684
+      },
+      "usedJSHeapBytes": {
+        "median": 39138621,
+        "p95": 66547364,
+        "max": 66547364
+      },
+      "blockedFontErrors": {
+        "median": 1,
+        "p95": 1,
+        "max": 1
+      }
+    }
+  }
+}

@@ -215,12 +215,15 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_startup_without_configured_legacy_owner_preserves_records(self):
         collection = TaskCollection()
         with (
+            use_tasks(main.app, collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
         ):
             await main.configure_database_indexes(collection)
-            self.assertEqual(await main.get_tasks("alice", collection), [])
-            self.assertEqual([row["task_id"] for row in await main.get_tasks("bob", collection)], ["existing"])
+            self.assertEqual(await request([(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]), (200, []))
+            code, rows = await request([(b"authorization", f"Bearer {BOB_TOKEN}".encode())])
+            self.assertEqual(code, 200)
+            self.assertEqual([row["task_id"] for row in rows], ["existing"])
             self.assertIsNone((await collection.find_one({"task_id": "legacy"})).get("user_id"))
 
     async def test_rest_uses_verified_owner(self):
@@ -338,6 +341,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             "_id": "undated-fixture", "task_id": "undated", "user_id": "alice",
             "title": "Legacy schedule",
             "start_time": "08:15", "end_time": "08:30",
+            "metadata": {"logged_at": datetime(2026, 1, 1, tzinfo=timezone.utc), "note": b"legacy"},
         })
         with (
             use_tasks(main.app, collection),
@@ -347,6 +351,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 200)
             self.assertEqual([row["task_id"] for row in rows], ["undated"])
             self.assertNotIn("due_date", rows[0])
+            self.assertEqual(rows[0]["metadata"], {"logged_at": "2026-01-01T00:00:00+00:00", "note": "legacy"})
             self.assertEqual(await request(alice, query=b"snapshot=true"), (
                 200, {"user_id": "alice", "complete": True, "tasks": rows},
             ))

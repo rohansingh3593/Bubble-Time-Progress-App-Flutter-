@@ -26,7 +26,7 @@ void main() {
     testWidgets('$count tasks in the Android profile app', (tester) async {
       final directory =
           await (await getTemporaryDirectory()).createTemp('perf_');
-      final workload = TaskWorkload(count, directory);
+      final workload = TaskWorkload(count, directory.path);
       addTearDown(() async {
         await Hive.close();
         await directory.delete(recursive: true);
@@ -46,7 +46,7 @@ void main() {
   testWidgets('focus timer resource windows at 10000 tasks', (tester) async {
     final directory =
         await (await getTemporaryDirectory()).createTemp('focus_perf_');
-    final workload = TaskWorkload(volumes.last, directory);
+    final workload = TaskWorkload(volumes.last, directory.path);
     addTearDown(() async {
       await Hive.close();
       await directory.delete(recursive: true);

@@ -1121,6 +1121,39 @@ void main() {
     expect(cloud.maxSockets, 1);
   });
 
+  test('socket notifications coalesce while a task snapshot is in flight',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    final initialRequests = cloud.getRequests;
+    final arrived = cloud.nextSnapshotArrived = Completer<void>();
+    final release = cloud.releaseNextSnapshot = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+
+    final firstPull = first.pullCloudTasks();
+    await arrived.future.timeout(const Duration(seconds: 5));
+    final remote =
+        Task(id: 'slow-snapshot', task: 'Remote edit', dueDate: _day);
+    cloud.seed(remote);
+    for (var event = 0; event < 2; event++) {
+      cloud.notify('task_updated', {'task_id': remote.id});
+      // Let both notifications reach the queue while the first GET is held.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    release.complete();
+    await firstPull;
+    await _until(() => _saved(first).any((task) => task.id == remote.id));
+
+    // An explicit pull also acts as a barrier for previously queued work.
+    await first.pullCloudTasks();
+    expect(cloud.getRequests - initialRequests, 3);
+    expect(_saved(first).single.id, remote.id);
+    expect(_saved(first).single.task, remote.task);
+  });
+
   test('socket recovery stops when the authenticated owner changes', () async {
     await initialize();
     addTearDown(cleanUp);
@@ -1762,6 +1795,8 @@ class _ControlledCloud {
   int recordSequence = 0;
   int writeRevision = 0;
   int maxSockets = 0;
+  Completer<void>? nextSnapshotArrived;
+  Completer<void>? releaseNextSnapshot;
   Completer<void>? nextWriteArrived;
   Completer<void>? releaseNextWrite;
   Map<String, dynamic>? editAfterNextWrite;
@@ -1879,6 +1914,12 @@ class _ControlledCloud {
                   'tasks': rows.values.toList()
                 }
               : rows.values.toList();
+      if (releaseNextSnapshot case final release?) {
+        releaseNextSnapshot = null;
+        nextSnapshotArrived?.complete();
+        nextSnapshotArrived = null;
+        await release.future;
+      }
     } else {
       final body = (jsonDecode(await utf8.decoder.bind(request).join()) as Map)
           .cast<String, dynamic>();

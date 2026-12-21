@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:momentum/models/journal_entry.dart';
 import 'package:momentum/models/task_estimate.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
@@ -37,6 +38,105 @@ void main() {
   tearDown(() async {
     await Hive.close();
     await directory.delete(recursive: true);
+  });
+
+  test('startup repairs missing and dirty snapshots across legacy dates',
+      () async {
+    await service.init(storagePath: directory.path);
+    final task = Task(
+      id: 'leap-day-task',
+      task: 'Review leap-day history',
+      dueDate: day,
+      status: 'Completed',
+      done: true,
+      urgent: true,
+      important: true,
+      estimatedMinutes: 60,
+    );
+    final journalDay = DateTime(2024, 3, 1);
+    final journal = JournalEntry(
+      date: journalDay,
+      mood: 'Neutral',
+      reflection: 'Historical reflection',
+      completedTasks: 0,
+      totalTasks: 0,
+      productivityScore: 0,
+    );
+    await service.addTask(day, task);
+    await service.saveJournalEntry(journal);
+    final box = Hive.box<List>(service.boxName);
+    final rawTasks = box.get(dateKey)!.cast<Task>();
+    final taskFields = rawTasks.map(TaskAdapter.persistedFields).toList();
+    const taskSnapshotKey = '__productivity_snapshot__2024-02-29';
+    const journalSnapshotKey = '__productivity_snapshot__2024-03-01';
+    final journalSnapshot = List.of(box.get(journalSnapshotKey)!);
+    await box.delete(journalSnapshotKey);
+    await box.flush();
+    await Hive.close();
+    await service.init(storagePath: directory.path);
+    final restored = Hive.box<List>(service.boxName);
+    expect(restored.get(journalSnapshotKey), journalSnapshot);
+
+    final dirty = HiveService.dirtyProductivityKey(dateKey);
+    await restored.putAll({
+      taskSnapshotKey: journalSnapshot,
+      dirty: const [],
+    });
+    await restored.flush();
+    await Hive.close();
+    await service.init(storagePath: directory.path);
+    final reopened = Hive.box<List>(service.boxName);
+    expect(reopened.get(dateKey)!.cast<Task>().map(TaskAdapter.persistedFields),
+        taskFields);
+    expect(reopened.get(journalSnapshotKey), journalSnapshot);
+    expect(reopened.containsKey(dirty), isFalse);
+    final repaired = service.getProductivitySnapshotForDate(day);
+    expect(repaired.completedTasks, 1);
+    expect(repaired.basePoints, 100);
+  });
+
+  test('task-only history keeps projected task IDs and search order', () async {
+    await service.init(storagePath: directory.path);
+    final first = Task(id: 'first', task: 'Find two', dueDate: day);
+    final series = Task(
+      id: 'template',
+      task: 'Find two',
+      dueDate: day,
+      repeatTask: true,
+      recurringSeriesId: 'fixture-series',
+    );
+    final terminal = series.copyWith(
+      id: 'complete',
+      done: true,
+      status: 'Completed',
+    );
+    final previousDay = DateTime(2024, 2, 28);
+    final historical = Task(
+      id: 'older',
+      task: 'FIND two',
+      dueDate: DateTime.utc(2024, 2, 29, 8),
+    );
+    final box = Hive.box<List>(service.boxName);
+    await box.putAll({
+      dateKey: [first, series, terminal],
+      '2024-02-28': [historical],
+    });
+    List<Task> search(Map<DateTime, List<Task>> history) => history.values
+        .expand((tasks) => tasks)
+        .where((task) => task.task.toLowerCase().contains('find two'))
+        .toList()
+      ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+
+    final expected = search(service.getAllTasksByDate());
+    final projected = service.getAllTasksByDate(includeJournal: false);
+    final actual = search(projected);
+    expect(actual.map((task) => task.id), ['older', 'first', 'complete']);
+    expect(actual.map(TaskAdapter.persistedFields),
+        expected.map(TaskAdapter.persistedFields));
+    expect(
+        projected[previousDay]!.single.dueDate, DateTime.utc(2024, 2, 28, 8));
+    expect(
+        box.get('2024-02-28')!.cast<Task>().single.dueDate, historical.dueDate);
   });
 
   test('step identity repair preserves nested links across cold restarts',

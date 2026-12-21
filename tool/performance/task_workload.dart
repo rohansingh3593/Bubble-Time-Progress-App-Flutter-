@@ -1,13 +1,14 @@
 import 'dart:convert';
 import 'dart:developer';
-import 'dart:io';
 
 import 'package:hive/hive.dart';
+import 'package:momentum/models/journal_entry.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/services/hive_service.dart';
 
 const volumes = [100, 1000, 5000, 10000];
+const storageWarmups = 3;
 const trials = 25;
 
 // Flutter forwards print to both the host test runner and Android logcat.
@@ -15,11 +16,12 @@ const trials = 25;
 void emit(Map<String, Object> row) => print('MAGIC_PERF ${jsonEncode(row)}');
 
 class TaskWorkload {
-  TaskWorkload(this.count, this.directory);
+  TaskWorkload(this.count, this.storagePath, {HiveService? storage})
+      : storage = storage ?? HiveService.instance;
 
   final int count;
-  final Directory directory;
-  final storage = HiveService.instance;
+  final String? storagePath;
+  final HiveService storage;
   final today = DateTime.now();
   final samples = <String, List<int>>{};
 
@@ -47,7 +49,7 @@ class TaskWorkload {
   }
 
   Future<void> seed() async {
-    Hive.init(directory.path);
+    if (storagePath != null) Hive.init(storagePath);
     await storage.init();
     final buckets = <String, List<Task>>{};
     for (var i = 0; i < count; i++) {
@@ -74,13 +76,20 @@ class TaskWorkload {
             ? [
                 TaskStep(id: '$id-first', name: 'Review the notes', minutes: 5),
                 TaskStep(
-                    id: '$id-next', name: 'Confirm the owner', minutes: 15),
+                  id: '$id-next',
+                  name: 'Confirm the owner',
+                  parentId: '$id-first',
+                  minutes: 15,
+                ),
               ]
             : null,
       );
       (buckets[day.toIso8601String().split('T').first] ??= []).add(task);
     }
-    await Hive.box<List>(storage.boxName).putAll(buckets);
+    await Hive.box<List>(storage.boxName).putAll({
+      ...buckets,
+      for (var offset = 0; offset < 30; offset++) ..._journalFixture(offset),
+    });
     await Hive.close();
     await storage.init(); // Build the same derived data as a reopened user box.
     final seeded =
@@ -91,9 +100,25 @@ class TaskWorkload {
     }
   }
 
+  Map<String, List<dynamic>> _journalFixture(int offset) {
+    final day = DateTime(today.year, today.month, today.day - offset);
+    final entry = JournalEntry(
+      date: day,
+      mood: 'Neutral',
+      reflection: 'Synthetic reflection for day $offset.',
+      completedTasks: 3,
+      totalTasks: 5,
+      productivityScore: 60,
+    );
+    return {
+      '__journal__${day.toIso8601String().split('T').first}':
+          entry.toStorageList()
+    };
+  }
+
   Future<void> runStorage() async {
     final key = today.toIso8601String().split('T').first;
-    for (var i = -3; i < trials; i++) {
+    for (var i = -storageWarmups; i < trials; i++) {
       final include = i >= 0;
       await Hive.close();
       final box = await measure('hive_open',
@@ -113,6 +138,19 @@ class TaskWorkload {
           include: include);
       final occurrences = sync('today_occurrences',
           () => storage.getMasterTaskOccurrencesForDate(today),
+          include: include);
+      sync('task_title_search', () {
+        final matches = storage
+            .getAllTasksByDate(includeJournal: false)
+            .values
+            .expand((day) => day)
+            .where((task) => task.task.toLowerCase().contains('fixture task 0'))
+            .toList()
+          ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
+        if (matches.isEmpty) throw StateError('Missing search results.');
+      }, include: include);
+      sync('daily_productivity',
+          () => storage.calculateProductivitySnapshotForDate(today),
           include: include);
       if (history.isEmpty || occurrences.isEmpty) {
         throw StateError('Missing task history or Today occurrences.');
@@ -144,6 +182,50 @@ class TaskWorkload {
     await storage.init();
     if (storage.findStoredTask('perf-0')?.task != 'Fixture task 00000') {
       throw StateError('Unexpected task after reopening Hive.');
+    }
+  }
+
+  Future<void> runTaskMutations() async {
+    final source = DateTime(today.year, today.month, today.day);
+    final destination = DateTime(today.year, today.month, today.day + 1);
+    for (var i = -storageWarmups; i < trials; i++) {
+      final include = i >= 0;
+      final original =
+          Task(id: 'mutation-$i', task: 'Create trial $i', dueDate: source);
+      await measure(
+          'create_task_service', () => storage.addTask(source, original),
+          include: include);
+      final edited = original.copyWith(task: 'Edit trial $i');
+      await measure(
+          'edit_task_service', () => storage.saveTaskChanges(original, edited),
+          include: include);
+      final moved = edited.copyWith(dueDate: destination);
+      await measure(
+          'move_task_service', () => storage.saveTaskChanges(edited, moved),
+          include: include);
+      final stored = storage.findStoredTask(moved.id);
+      if (stored?.task != moved.task || stored?.dueDate != destination) {
+        throw StateError(
+            'Task ${moved.id} did not retain its edit and date after moving.');
+      }
+      final deleted = await measure(
+          'delete_task_service', () => storage.deleteTaskByReference(moved),
+          include: include);
+      if (!deleted || storage.findStoredTask(moved.id) != null) {
+        throw StateError('Task ${moved.id} remained visible after deletion.');
+      }
+    }
+    await Hive.close();
+    await storage.init();
+    final stored = storage.getAllTasksByDate().values.expand((tasks) => tasks);
+    final fixtureIds = stored
+        .where((task) => task.id.startsWith('perf-'))
+        .map((task) => task.id)
+        .toSet();
+    if (fixtureIds.length != count ||
+        stored.any((task) => task.id.startsWith('mutation-'))) {
+      throw StateError(
+          'The reopened store did not match the synthetic task inventory.');
     }
   }
 

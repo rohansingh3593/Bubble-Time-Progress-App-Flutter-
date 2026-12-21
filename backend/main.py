@@ -22,6 +22,8 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from motor.motor_asyncio import AsyncIOMotorCollection
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
@@ -201,13 +203,16 @@ async def sync_session(user_id: SyncOwner):
 
 
 @app.get("/tasks")
-async def get_tasks(user_id: SyncOwner, tasks_collection: TasksCollection, snapshot: bool = False):
-    tasks = []
-    async for task in tasks_collection.find({"user_id": user_id}):
-        tasks.append(public_task(task))
-    if snapshot:
-        return {"user_id": user_id, "complete": True, "tasks": tasks}
-    return tasks
+async def get_tasks(
+    user_id: SyncOwner, tasks_collection: TasksCollection, snapshot: bool = False,
+) -> JSONResponse:
+    tasks = [public_task(task) async for task in tasks_collection.find({"user_id": user_id})]
+    body = {"user_id": user_id, "complete": True, "tasks": tasks} if snapshot else tasks
+    try:
+        return JSONResponse(body)
+    except TypeError:
+        # Older MongoDB rows can contain values such as BSON dates.
+        return JSONResponse(jsonable_encoder(body))
 
 
 @app.post("/tasks")

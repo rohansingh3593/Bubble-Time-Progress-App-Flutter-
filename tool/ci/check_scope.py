@@ -8,9 +8,17 @@ from pathlib import Path
 
 def scope(event_name, event, release_requested):
     full = event_name in {"schedule", "workflow_dispatch", "merge_group"}
+    first_push = False
     paths = ()
+    base = None
     if event_name == "pull_request":
         base = event["pull_request"]["base"]["sha"]
+    elif event_name == "push":
+        base = event["before"]
+        if base == "0" * 40:
+            first_push = True
+            base = None
+    if base:
         changes = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames",
                                            base, "HEAD", "--"], text=True)
         paths = tuple(changes.split("\0"))
@@ -18,17 +26,22 @@ def scope(event_name, event, release_requested):
     def changed(*prefixes):
         return any(path.startswith(prefixes) for path in paths)
 
+    def pull_request_changed(*prefixes):
+        return event_name == "pull_request" and changed(*prefixes)
+
     common = (".github/", "tool/ci/", "pubspec.")
     return {
-        "android": full or changed(*common, "lib/", "integration_test/", "android/", "native/",
-                                   "assets/", "tool/prepare_voice_model.py"),
-        "desktop_web": full or changed(*common, "lib/", "windows/", "web/", "assets/"),
-        "native": full or changed(*common, "native/", "windows/", "lib/services/magic_",
-                                  "integration_test/magic_todo_native_test.dart"),
-        "microphone": full or changed("tool/ci/android_acceptance.sh", "integration_test/voice_assistant/",
-                                      "lib/services/offline_voice_service.dart"),
-        "performance": full or changed(".github/workflows/checks.yml", "tool/performance/",
-                                       "tool/ci/report_performance.py"),
+        "android": full or pull_request_changed(*common, "lib/", "integration_test/", "android/", "native/",
+                                                "assets/", "tool/prepare_voice_model.py"),
+        "desktop_web": full or pull_request_changed(*common, "lib/", "windows/", "web/", "assets/",
+                                                    "tool/performance/"),
+        "native": full or pull_request_changed(*common, "native/", "windows/", "lib/services/magic_",
+                                               "integration_test/magic_todo_native_test.dart"),
+        "microphone": full or pull_request_changed("tool/ci/android_acceptance.sh", "integration_test/voice_assistant/",
+                                                   "lib/services/offline_voice_service.dart"),
+        "performance": full or first_push or changed(*common, "tool/performance/", "lib/", "backend/",
+                                                     "native/", "android/", "windows/", "web/", "assets/",
+                                                     "integration_test/", "tool/prepare_voice_model.py"),
         "release": event_name == "workflow_dispatch" and release_requested.lower() == "true",
     }
 

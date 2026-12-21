@@ -48,6 +48,8 @@ gh auth login
 
 Review the exact commit and reservation when approving staging. The workflow verifies the APK's package, embedded Git SHA, reserved version, content, and signer. It records the digest on the ledger and places the APK, `SHA256SUMS.txt`, `release.json`, and release notes in a GitHub draft accessible to authorized repository writers. Reviewers obtain the test APK from that draft and compare its SHA-256 to the ledger before installing on an authorized disposable device.
 
+For a performance-sensitive candidate, production reviewers must verify paired profile or release measurements for the affected flows before approving promotion. Attach the sanitized raw samples, tested commit and device, fixture and network settings, median and p95, and correctness checks to the release evidence. [Performance qualification and reproduction commands](PHASE_08_PERFORMANCE.md)
+
 After independently reviewing the historical tests, set `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` in the production environment and dispatch the same commit with both `stage_only` and `verify_only` clear. Obtain explicit production approval for that deployment. The CLI equivalent is below.
 
 ```powershell
