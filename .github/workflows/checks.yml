@@ -1,6 +1,7 @@
 name: Repository checks
 
 on:
+  workflow_call:
   pull_request:
   merge_group:
   push:
@@ -94,11 +95,11 @@ jobs:
   host-tests:
     name: host-tests
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
-      # Raise these floors as verified coverage increases toward 85% line / 80% branch.
-      APP_LINE_COVERAGE_FLOOR: '85'
-      APP_BRANCH_COVERAGE_FLOOR: '72'
+      # Ratchet these floors using comparable runs on the pinned SDK.
+      APP_LINE_COVERAGE_FLOOR: '87'
+      APP_BRANCH_COVERAGE_FLOOR: '74'
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -114,6 +115,9 @@ jobs:
         run: |
           mkdir -p ci-results
           flutter test --no-pub --concurrency=2 --coverage --branch-coverage --machine | tee ci-results/flutter.jsonl
+          python tool/ci/check_test_results.py flutter ci-results/flutter.jsonl \
+            --allow-skip test/offline_voice_native_test.dart \
+              'bundled native model decodes a local sample without a speech API'
       - name: Validate and summarize coverage
         shell: bash
         run: |
@@ -135,7 +139,7 @@ jobs:
   backend:
     name: Backend and recovery tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     services:
       mongo:
         image: mongo:8.0.18@sha256:ea2d3389d685f1cbd41cbad8c9d0fb1a7448ede26263cde4e5e61aa9050d7783
@@ -170,17 +174,38 @@ jobs:
       - name: Start disposable MongoDB replica set
         run: bash tool/ci/start_mongo_replica.sh
       - run: |
-          python -m pytest -q backend/test_sync.py backend/test_security.py \
+          python -m coverage run --rcfile=backend/.coveragerc -m pytest -q backend/test_sync.py backend/test_security.py \
             backend/test_deployment_dependencies.py backend/test_error_recovery.py \
             tools/data_recovery/test_recover.py \
             tool/ci/test_coverage.py tool/ci/test_production_release.py tool/ci/test_android_signing.py \
-            tool/ci/test_android_backup_policy.py \
-            --junitxml=ci-results/backend.xml
+            tool/ci/test_android_backup_policy.py tool/ci/test_android_upgrade_receipt.py \
+            tool/ci/test_test_results.py --junitxml=ci-results/backend.xml
+      - name: Export backend coverage
+        if: always()
+        run: |
+          python -m coverage json --rcfile=backend/.coveragerc -o ci-results/backend-coverage.json
+          python -m coverage xml --rcfile=backend/.coveragerc -o ci-results/backend-coverage.xml
+      - name: Enforce backend results and coverage floors
+        run: |
+          python tool/ci/check_test_results.py junit ci-results/backend.xml \
+            --backend-coverage ci-results/backend-coverage.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/flutter
+        with:
+          version: ${{ env.FLUTTER_VERSION }}
+      - name: Verify Flutter offline conflict against FastAPI and MongoDB
+        run: |
+          python tool/ci/live_sync.py --mongo-port 27017 --results-dir ci-results/live-sync
+          python tool/ci/check_test_results.py flutter ci-results/live-sync/flutter.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: backend-test-results
-          path: ci-results/backend.xml
+          path: |
+            ci-results/backend*.xml
+            ci-results/backend-coverage.json
+            ci-results/live-sync/*.json
+            ci-results/live-sync/*.jsonl
+            ci-results/live-sync/flutter.stderr.log
           retention-days: 14
 
   powershell:
@@ -391,8 +416,10 @@ jobs:
       - name: Verify IndexedDB upgrade and recovery
         run: |
           mkdir -p ci-results/web
-          flutter test --no-pub --platform chrome --reporter expanded \
-            test/hive_migration_backup_browser_test.dart | tee ci-results/web/storage.log
+          python3 tool/ci/web/indexeddb_recovery.py | tee ci-results/web/indexeddb-recovery.json
+          flutter test --no-pub --platform chrome --machine \
+            test/hive_migration_backup_browser_test.dart | tee ci-results/web/storage.jsonl
+          python3 tool/ci/check_test_results.py flutter ci-results/web/storage.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -405,7 +432,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.desktop_web == 'true'
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -416,6 +443,21 @@ jobs:
       - run: flutter build windows --no-pub --release
       - shell: powershell
         run: .\tool\ci\windows_smoke.ps1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Verify the isolated Windows persistence journey
+        run: |
+          mkdir -p ci-results
+          flutter test --no-pub -d windows --machine integration_test/journey_persistence_test.dart \
+            | tee ci-results/windows-journey.jsonl
+          python tool/ci/check_test_results.py flutter ci-results/windows-journey.jsonl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: windows-journey-results
+          path: ci-results/windows-journey.jsonl
+          retention-days: 14
 
   native:
     name: Windows native Magic Todo runtime
@@ -462,6 +504,7 @@ jobs:
             --dart-define="MOMENTUM_MAGIC_LIBRARY=$build_dir/Release/momentum_magic_llm.dll" \
             --dart-define="MOMENTUM_MAGIC_TEST_MODEL=$(cygpath -m "$gguf")" \
             integration_test/magic_todo_native_test.dart | tee ci-results/native.jsonl
+          python tool/ci/check_test_results.py flutter ci-results/native.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

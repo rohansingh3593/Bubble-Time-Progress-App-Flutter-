@@ -238,6 +238,77 @@ void main() {
     expect(await backup.readAsBytes(), knownGood);
   });
 
+  for (final (description, marker, expectedError) in [
+    (
+      'unknown marker text',
+      ['unknown'],
+      isA<HiveMigrationException>().having(
+        (error) => error.message,
+        'message',
+        'The database version could not be read.',
+      ),
+    ),
+    ('negative version', [-1], isA<HiveSchemaVersionException>()),
+    ('future version', [100], isA<HiveSchemaVersionException>()),
+  ]) {
+    test('startup preserves exact Hive bytes with $description', () async {
+      final task = Task(
+        id: 'identifiable',
+        legacyCloudId: 'mapped-remote',
+        task: 'Retained task',
+        dueDate: day,
+        steps: [
+          TaskStep(id: 'parent', name: 'Parent'),
+          TaskStep(id: 'child', parentId: 'parent', name: 'Child'),
+        ],
+      );
+      const metadataKey = '__legacy_fixture__';
+      const metadata = [
+        {
+          'preserve': [null, true, 2]
+        },
+      ];
+      var box = await Hive.openBox<List>('tasksBox');
+      await box.putAll({
+        schemaKey: marker,
+        dateKey: [task],
+        metadataKey: metadata,
+      });
+      await box.close();
+      final originalBytes = await database.readAsBytes();
+
+      await expectLater(
+        service.init(storagePath: directory.path),
+        throwsA(expectedError),
+      );
+      expect(await database.readAsBytes(), originalBytes);
+      expect(
+        await directory
+            .list()
+            .where((file) => file.path.endsWith('.backup'))
+            .length,
+        0,
+      );
+
+      // A supported historical marker can be stored as text.
+      box = await Hive.openBox<List>('tasksBox');
+      await box.put(schemaKey, ['4']);
+      await box.close();
+      await service.init(storagePath: directory.path);
+      box = Hive.box<List>('tasksBox');
+      expect(box.get(schemaKey), [5]);
+      expect(box.get(metadataKey), metadata);
+      expect(
+        TaskAdapter.persistedFields(box.get(dateKey)!.cast<Task>().single),
+        TaskAdapter.persistedFields(task),
+      );
+      expect(
+        await File('${database.path}.before-schema-4.backup').exists(),
+        isTrue,
+      );
+    });
+  }
+
   test('a missing active database beside a snapshot is not recreated',
       () async {
     final box = await Hive.openBox<List>('tasksBox');

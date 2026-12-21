@@ -18,6 +18,19 @@ Future<void> tapAndWaitForHive(
   await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
   await tester.pump();
   await tester.runAsync(() => tester.tap(finder.hitTestable()));
+  await waitForHive(tester, completed,
+      expected: expected, describeFailure: describeFailure);
+  await tester.pumpAndSettle();
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+}
+
+Future<void> waitForHive(
+  WidgetTester tester,
+  bool Function() completed, {
+  required String expected,
+  String Function()? describeFailure,
+}) async {
   final elapsed = Stopwatch()..start();
   while (!completed() && elapsed.elapsed < const Duration(seconds: 30)) {
     await tester.runAsync(
@@ -29,7 +42,4 @@ Future<void> tapAndWaitForHive(
     fail(
         describeFailure == null ? expected : '$expected. ${describeFailure()}');
   }
-  await tester.pumpAndSettle();
-  await tester.pump(const Duration(milliseconds: 400));
-  await tester.runAsync(() => Future<void>.delayed(Duration.zero));
 }

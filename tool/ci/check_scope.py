@@ -30,11 +30,13 @@ def scope(event_name, event, release_requested):
         return event_name == "pull_request" and changed(*prefixes)
 
     common = (".github/", "tool/ci/", "pubspec.")
+    journey_tests = ("test/journey_persistence_test.dart", "test/support/journey_persistence_scenario.dart")
     return {
-        "android": full or pull_request_changed(*common, "lib/", "integration_test/", "android/", "native/",
+        "android": full or pull_request_changed(*common, *journey_tests, "lib/", "integration_test/", "android/", "native/",
                                                 "assets/", "tool/prepare_voice_model.py"),
-        "desktop_web": full or pull_request_changed(*common, "lib/", "windows/", "web/", "assets/",
-                                                    "tool/performance/"),
+        "desktop_web": full or pull_request_changed(*common, *journey_tests, "lib/", "windows/", "web/", "assets/",
+                                                    "tool/performance/", "test/hive_migration_backup_browser_test.dart",
+                                                    "integration_test/journey_persistence_test.dart"),
         "native": full or pull_request_changed(*common, "native/", "windows/", "lib/services/magic_",
                                                "integration_test/magic_todo_native_test.dart"),
         "microphone": full or pull_request_changed("tool/ci/android_acceptance.sh", "integration_test/voice_assistant/",
