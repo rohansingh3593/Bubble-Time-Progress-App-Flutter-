@@ -24,6 +24,8 @@ at the end and [PRD.md](PRD.md)'s A1-A7/AX requirements.
 flowchart LR
   user["User"] --> ui["Flutter screens and dialogs"]
   ui --> hiveService["HiveService"]
+  hiveService --> migration["Hive schema migration"]
+  hiveService --> calculator["Productivity scoring"]
   hiveService --> hiveBox["Local tasksBox"]
   hiveBox --> listeners["Hive listenables"]
   listeners --> ui
@@ -33,23 +35,23 @@ flowchart LR
   motor --> mongo["MongoDB tasks"]
   fastApi --> wsManager["In-process WebSocketManager"]
   wsManager --> syncService["SyncService"]
-  syncService -->|"Task events applied locally"| hiveService
+  syncService -->|"Refresh hints"| hiveService
 ```
 
-The optional path runs only when MOMENTUM_CLOUD_SYNC_ENABLED is true. It is a
-development sync starter, not a reliable offline queue. There is no server involved
-in default local operation, and no direct client-to-MongoDB connection.
+Local operation is the default. Builds that enable `MOMENTUM_CLOUD_SYNC_ENABLED`
+can opt into account-scoped sync with an authenticated connection. Pending
+mutations are stored in Hive and retried after reconnecting.
 
 | Boundary | Current responsibility and evidence |
 | --- | --- |
-| App startup | lib/main.dart initializes Flutter, Hive, TaskAdapter, HiveService, then MyApp; MainScreen supplies navigation, theme and foreground motto timers. |
-| UI | lib/screens contains period views, tasks, dashboard, journal, journey, instructions, goals, reward history, streaks, productivity and Log & Earn. lib/widgets contains common dialogs, bubbles, summaries and profile widgets. |
-| Local application service | lib/services/hive_service.dart owns tasks, recurrence, metadata, journals, instruction history, rewards, derived snapshots and cloud hooks. This is a large service, not a layered repository framework. |
-| Models/utilities | lib/models/task_model.dart uses a generated Hive adapter. Other domain models serialize lists/maps. lib/utils/task_time_utils.dart parses phase metadata; text_formatters.dart and grid_utils.dart are reuse points. |
-| REST adapter | lib/services/api_client.dart serializes tasks and uses package:http. |
-| Socket adapter | lib/services/sync_service.dart opens web_socket_channel, invokes event callback, exposes REST convenience methods. No reconnect/backoff loop is implemented. |
-| Backend | backend/main.py contains all routes, owner resolution, schedule validation, persistence orchestration and broadcasting. backend/models.py defines Pydantic payloads/events. |
-| Persistence/infrastructure | backend/database.py loads dotenv, creates a module-level Motor client and tasks collection; websocket_manager.py keeps user-scoped connection lists in process memory. |
+| App startup | `lib/main.dart` initializes Flutter and Hive. `HiveService.init` registers adapters, guards and opens the box, and completes startup recovery before rendering application data. |
+| UI | Screens own navigation, focus and widget controllers. Day, Week, Month and Year delegate task editor dispatch to `calendar_task_editor.dart`. Week, Month and Year use `calendar_task_counts.dart` for period summaries. |
+| Local application service | `HiveService` owns the open box, Hive listenables, write queues, recurrence, domain writes and sync orchestration. `hive_schema_migration.dart` receives the already-open box and owns the schema upgrade procedure. |
+| Derived productivity | `productivity_calculator.dart` scores the task occurrences and followed instructions selected by `HiveService`. `routine_schedule.dart` interprets persisted schedule markers. Hive owns the snapshot and Journey writes. |
+| Wire boundary | `ApiClient` handles REST payloads. `cloud_snapshot.dart` validates remote rows against live local identities and pending intents inside the task queue before Hive applies them. |
+| Socket boundary | `SyncService` owns socket transport and subscriptions. `HiveService` coordinates session generation, debounce, retries and cancellation. |
+| Backend | FastAPI routes in `main.py` coordinate authentication, Pydantic payloads, database writes and notifications. `task_schedule.py` validates and normalizes schedule fields. `task_owner_migration.py` handles legacy MongoDB ownership migration. |
+| Backend resources | The FastAPI lifespan opens a Motor client through `database.py`, prepares indexes and migrations before serving requests, and closes the client on shutdown or failed startup. `websocket_manager.py` owns account-scoped sockets in process memory. |
 
 Detailed inventory, configuration, endpoints and observations live in
 [details.md](details.md), which is the evidence reference rather than another
@@ -57,12 +59,13 @@ proposed folder tree. Do not split the existing Flutter client by platform.
 
 ## Current data and execution model
 
-Hive opens `Box<List>('tasksBox')`. Date strings index lists of Task records.
-Reserved `__...` keys store settings and domain lists. Task's adapter is typeId 0,
-legacy fields 0-15 unchanged, plus field 16 (immutable id), 17 (typed steps),
-and 18 (frozen legacy cloud key). TaskStep uses typeId 1 and fields 0-8.
-HiveService schema version 3 persists IDs and typed steps after the v1 metadata migration. Other domains use positional lists/maps,
-so field order is part of compatibility even without generated adapters.
+Hive opens `Box<List>('tasksBox')`. Civil-date keys index lists of Task records,
+and reserved `__...` keys hold settings, other domain lists and recovery intents.
+The box schema marker is version 5. Task uses adapter type ID 0 and fields 0–20.
+TaskStep uses adapter type ID 1 and fields 0–9. Existing keys, field numbers and
+positional list layouts are persistence contracts. Migration guards and backs up
+the source before rewriting legacy records. It flushes the new version marker
+after identity repair and compaction.
 
 Task descriptions retain schedule markers and the original legacy phase text.
 Typed steps are authoritative when present; the shared parser handles legacy records.
@@ -71,37 +74,44 @@ Daily Journal is synthesized from journal state rather than stored as an ordinar
 task. Productivity snapshots and automatic journey entries derive from local data.
 Reward goals and ledger entries live locally; no payment API exists.
 
-A local task mutation reads a date list, writes it back, recalculates snapshots,
-then may launch an unawaited cloud request. Hive listeners refresh the UI. On sync
-startup, the service opens a socket and awaits a task pull (8-second timeout).
-Cloud POST uses upsert and broadcasts; PUT emits its supplied fields, not the
-complete persisted document. Incoming events are decoded into Task objects and
-upserted locally, which is unsafe for partial payloads. See risk R2 in details.md.
+A local task write submits bucket changes, pending mutation records and
+dirty-productivity markers in one Hive `putAll`. It schedules sync after the
+write completes. Date moves persist a replayable intent so a restart can finish
+the move. Productivity refresh commits a snapshot before updating its Journey
+entry and removing the dirty marker. Hive listenables refresh screens after the
+same box writes.
+
+WebSocket notifications prompt an authenticated REST pull. The cloud queue
+serializes pull, conflict recording, pending writes and a confirmatory pull
+when a write was sent. The task write queue protects snapshot validation
+and local application against concurrent edits. A malformed or
+partial snapshot cannot authorize absence-based deletion. Pending edits
+retain local fields, and deletions and accepted conflict decisions use
+the reviewed remote revision and record ID. The [upgrade and rollback guide](STORAGE_UPGRADE_AND_ROLLBACK.md) describes recovery procedures.
 
 MongoDB has one implemented domain collection, `tasks`, with a unique compound
 index `(user_id, task_id)` created at startup. No SQL tables, ORM, Alembic migrations,
 users collection, scheduler service, or server-side reward calculation is present.
-Records have arbitrary allowed payload fields and server-assigned updated_at.
-The current timestamp is a timezone-naive UTC string; it is not a conflict version.
+The backend assigns `updated_at`. Conditional writes match it together with
+the document record ID and the authenticated owner.
 
 ## API, identity and integrations
 
-REST exposes `/`, `/tasks`, and `/tasks/{task_id}`. WebSocket `/ws` accepts ping
-and subscribe messages; ping gets pong, while subscription routing is established
-from connection user_id, not a separate topic registration. Task persistence uses
-REST. The endpoint contract is recorded in details.md.
+REST exposes health, `/sync/session`, task collection and record routes, and
+revision-guarded task update and deletion routes. REST requests authenticate
+with a bearer credential. WebSocket `/ws` authenticates its first message and
+routes notifications to sockets for the same verified account. Task state is
+reconciled over REST.
 
-REST owner filtering is implemented, but callers choose X-User-Id and can impersonate
-another owner. WebSocket user_id is also caller supplied. Local profile data is
-presentation, not a login. CORS defaults to `*` with credentials enabled; this is
-not an authorization boundary. Public deployment is blocked until S2.
+Server credentials determine ownership. A local profile controls presentation.
+Production requires HTTPS and WSS and a configured list of allowed browser
+origins. Keep the REST and WebSocket routes on the same backend worker for
+the in-process notification manager. [Backend deployment](BACKEND_DEPLOYMENT.md)
 
-Other integrations are image_picker for local media, google_fonts for font loading,
-and the optional MongoDB server. Fonts may need network/cache; local image paths
-do not automatically transfer between platforms or devices. No Firebase, Supabase,
-notification-provider, analytics SaaS, or external calendar implementation was found.
-The hardcoded api.momentum.com URLs are defaults in source, not verified deployments
-or evidence of domain ownership. Do not send user data there without configuration.
+`image_picker` acquires local media, and the durable image store and recovery
+export manage portable attachment copies. Local fonts use the existing assets
+and `google_fonts` integration. Each deployment configures its own sync
+endpoints and credentials.
 
 ## Technology decisions and costs
 
@@ -109,11 +119,11 @@ or evidence of domain ownership. Do not send user data there without configurati
 | --- | --- | --- |
 | Client | Retain Flutter/Dart and existing views | Existing investment dominates; Dart is a learning requirement despite Python familiarity. A Python frontend rewrite has no demonstrated benefit. |
 | State | Retain Hive listeners and local widget state | No new package or operational cost. Introduce only small seams for storage/clock tests; no blanket Provider/Riverpod/BLoC migration. |
-| Local database | Retain Hive 2.x and append-compatible model migration | No hosting. Existing data makes SQLite conversion riskier than targeted fixes. Backup/recovery still requires explicit work. |
-| HTTP/socket | Retain http and web_socket_channel | Installed, sufficient; centralize timeouts and lifecycle in the later sync milestone instead of adding Dio. |
-| Backend | Retain FastAPI/Pydantic for S1/S2 | Fits Python familiarity and existing routes. No backend operation needed for P0. |
-| Server data | Retain MongoDB; plan Motor-to-PyMongo Async migration before hosted rollout | One database avoids a costly SQL migration. Server/backup/patching cost depends on hosting choice; not estimated as free production hosting. |
-| Tests | flutter_test; Python unittest plus HTTP testing support when S1 starts | Reuse installed tooling. Add httpx only if required for FastAPI TestClient; no Selenium for native Flutter. |
+| Local database | Retain Hive 2.x and append-compatible migration | Existing user data and historical fixtures define the storage contract. Native and browser recovery rely on verified snapshots. |
+| HTTP/socket | Retain http and web_socket_channel | The existing client owns timeouts, retry policy and socket lifecycle. |
+| Backend | Retain FastAPI and Pydantic | Lifespan and explicit route dependencies expose database ownership for tests. |
+| Server data | Retain MongoDB and plan Motor-to-PyMongo Async migration | A driver change needs coverage for connection ownership, contention and transactions. |
+| Tests | Retain Flutter tests and pytest with Starlette TestClient | Backend integration includes both standalone and replica-set MongoDB. Flutter storage tests use synthetic data and per-run isolated stores. |
 | Deployment | Native local pilot first; single backend process for later controlled sync | No Kubernetes, Kafka, Redis or multi-service platform. Single process is an explicit WS fan-out limit. |
 
 Motor's upstream notice places it in critical-fix-only support after 2026-05-14,

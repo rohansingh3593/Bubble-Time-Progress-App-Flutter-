@@ -2,6 +2,12 @@
 
 Use Python 3.12 and install the production dependencies into a fresh virtual environment with `python -m pip install --require-hashes --only-binary=:all: -r backend/requirements.txt` from the repository root. Run `python -m pip check` before starting the service. See [dependency security](DEPENDENCY_SECURITY.md) for lock maintenance and CI audits.
 
+## Database startup and shutdown
+
+The FastAPI lifespan opens one MongoDB client per application process. Startup checks the configured legacy owner, ensures the unique owner/task index, and completes any required legacy owner migration before accepting requests. REST routes share the collection for that lifespan. The process closes the client on shutdown and after startup errors. The [storage upgrade and rollback guide](STORAGE_UPGRADE_AND_ROLLBACK.md) describes the migration's replica-set and backup requirements.
+
+Replacing Motor with PyMongo Async requires a separate compatibility change. Verify startup and shutdown across event loops, transaction retries and rollback on a replica set, concurrent ownership migrations, and owner-scoped REST and socket behavior. [Motor support dates](https://motor.readthedocs.io/en/stable/) · [PyMongo Async migration guide](https://www.mongodb.com/docs/languages/python/pymongo-driver/current/reference/migration/)
+
 ## Browser origins and transport
 
 | Environment | `MOMENTUM_ENVIRONMENT` | Browser origins |
@@ -28,6 +34,8 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000 \
 Run exactly one application process per deployment with one worker and one replica. Route both REST and WebSocket traffic to that process. The subscription manager holds owner-scoped connections in memory and has no cross-worker or cross-replica event delivery. The client treats notifications as refresh hints and uses an authenticated REST snapshot of the same account after reconnecting. Pending writes are reconciled against that snapshot and keep their existing identity and revision guards.
 
 Configure the proxy to cap bodies at 16 MiB and apply connection and request-rate limits appropriate to the deployment. The app additionally limits incoming WebSocket messages to 4 KiB, pending handshakes to 32, authenticated sockets to 256 per worker and 16 per owner, and initial authentication to five seconds. An unresponsive recipient has a bounded send and close time and is removed from the active connections. Keep authorization headers, query strings, WebSocket frames, and request bodies out of proxy logs and telemetry.
+
+The pinned Uvicorn release deprecates the `websockets` transport that provides the configured four-message incoming queue. Verify equivalent queue limits, message-size enforcement, keepalive and reconnect behavior before adopting another transport. [Uvicorn protocol settings](https://uvicorn.dev/settings/#implementation)
 
 ## Credentials and rollout
 

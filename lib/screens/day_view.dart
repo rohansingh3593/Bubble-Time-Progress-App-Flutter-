@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'voice_tasks_screen.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/task_row.dart';
-import '../widgets/routine_occurrence_dialog.dart';
 import '../widgets/period_progress_bubble_map.dart';
 import '../services/hive_service.dart';
 import '../models/journal_entry.dart';
@@ -12,6 +11,7 @@ import '../models/task_model.dart';
 import '../constants/dashboard_themes.dart';
 import '../utils/calendar_dates.dart';
 import '../utils/task_time_utils.dart';
+import 'calendar_task_editor.dart';
 import 'journal_view.dart';
 import '../utils/text_formatters.dart';
 
@@ -82,77 +82,18 @@ class _DayViewState extends State<DayView> {
     return '${hour - 12} PM';
   }
 
-  void _openJournalForTask(Task task) {
-    Navigator.of(context).push(
-      JournalView.route(
-          hiveService: widget.hiveService, initialDate: task.dueDate),
-    );
-  }
-
   void _openJournalForDate(DateTime date) {
     Navigator.of(context).push(
       JournalView.route(hiveService: widget.hiveService, initialDate: date),
     );
   }
 
-  Future<void> _editTask(Task task) async {
-    if (isRoutineTask(task) ||
-        hasTaskLinkedInstructions(widget.hiveService, task)) {
-      final action = await showRoutineOccurrenceDialog(
-          context: context, task: task, hiveService: widget.hiveService);
-      if (!mounted ||
-          action == null ||
-          action == RoutineOccurrenceAction.close) {
-        return;
-      }
-
-      switch (action) {
-        case RoutineOccurrenceAction.openJournal:
-          _openJournalForTask(task);
-          return;
-        case RoutineOccurrenceAction.disableRoutine:
-          await widget.hiveService
-              .setRecurringTaskEnabledByReference(task, false);
-          return;
-        case RoutineOccurrenceAction.editDetails:
-          await showTaskFormDialog(
-            context,
-            date: task.dueDate,
-            initialTask: task,
-            title: isRoutineTask(task)
-                ? 'Edit Routine Details'
-                : 'View Task Details',
-            actionLabel: isRoutineTask(task) ? 'Save Routine' : 'Save Task',
-            onSave: (edited) =>
-                widget.hiveService.saveTaskChanges(task, edited),
-          );
-          return;
-        case RoutineOccurrenceAction.missOccurrence:
-          final updated = task.copyWith(done: false, status: 'Missed');
-          await widget.hiveService.updateTaskByReference(task, updated);
-          return;
-        case RoutineOccurrenceAction.completeOccurrence:
-          final updated = task.copyWith(done: true, status: 'Completed');
-          await widget.hiveService.updateTaskByReference(task, updated);
-          return;
-        case RoutineOccurrenceAction.close:
-          return;
-      }
-    }
-
-    await showTaskFormDialog(
-      context,
-      date: _currentDay,
-      initialTask: task,
-      title: 'Update Task',
-      actionLabel: 'Save Task',
-      onSave: (updated) => widget.hiveService.saveTaskChanges(task, updated),
-      onRestore: () => widget.hiveService.addTask(task.dueDate, task),
-      onDelete: () async {
-        await widget.hiveService.deleteTaskByReference(task);
-      },
-    );
-  }
+  Future<void> _editTask(Task task) => showCalendarTaskEditor(
+        context,
+        hiveService: widget.hiveService,
+        task: task,
+        initialDate: _currentDay,
+      );
 
   Map<String, double> _calculateMatrix(List<Task> tasks) {
     final visibleTasks =

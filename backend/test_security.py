@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 import main
 from security import install_transport_policy, load_token_expirations, load_transport_policy
-from test_sync import ALICE_TOKEN, BOB_TOKEN, TEST_DIGESTS, TaskCollection
+from sync_test_support import ALICE_TOKEN, BOB_TOKEN, TEST_DIGESTS, TaskCollection
 from websocket_manager import WebSocketManager
 
 
@@ -24,9 +24,9 @@ WS_URL = "wss://api.example.test/ws"
 def production_client(monkeypatch):
     monkeypatch.setattr(main, "token_digests", TEST_DIGESTS)
     monkeypatch.setattr(main, "token_expirations", {})
-    monkeypatch.setattr(main, "tasks_collection", TaskCollection())
     monkeypatch.setattr(main, "manager", WebSocketManager())
     app = FastAPI()
+    app.state.tasks_collection = TaskCollection()
     install_transport_policy(app, {
         "MOMENTUM_ENVIRONMENT": "production",
         "CORS_ALLOWED_ORIGINS": WEB_ORIGIN,

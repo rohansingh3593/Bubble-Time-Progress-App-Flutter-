@@ -10,6 +10,7 @@ import 'package:momentum/models/journey_entry.dart';
 import 'package:momentum/models/motivation_motto.dart';
 import 'package:momentum/models/reward_money.dart';
 import 'package:momentum/models/task_model.dart';
+import 'package:momentum/models/task_step.dart';
 import 'package:momentum/services/hive_migration_backup.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/services/local_recovery.dart';
@@ -567,6 +568,49 @@ void main() {
             .where((event) => event.timingBonusPoints > 0)
             .map((event) => event.pointsBonus),
         unorderedEquals([3, 3, 5]));
+  });
+
+  test('mixed task and nested phase scoring survives a persisted snapshot',
+      () async {
+    await store.init();
+    await box().put('2024-03-04', [
+      Task(
+        task: 'Ordinary',
+        dueDate: _day,
+        status: ' Completed ',
+        important: true,
+        estimatedMinutes: 15,
+      ),
+      Task(
+        task: 'Project',
+        dueDate: _day,
+        done: true,
+        steps: [
+          TaskStep(id: 'parent', name: 'Group', status: 'Completed'),
+          TaskStep(
+            name: 'Leaf',
+            parentId: 'parent',
+            status: 'Completed',
+            urgent: true,
+            actualMinutes: 27,
+          ),
+          TaskStep(name: 'Open', parentId: 'parent', important: true),
+        ],
+      ),
+    ]);
+    final snapshot = await store.recalculateProductivitySnapshotForDate(_day);
+    expect(snapshot.completedTasks, 2);
+    expect(snapshot.projectPhasesCompleted, 1);
+    expect(snapshot.basePoints, 43);
+    expect(snapshot.importantHours, 0.25);
+    expect(snapshot.urgentHours, 0.45);
+    expect(snapshot.neitherHours, 0);
+    expect(snapshot.completedTaskNames, ['Ordinary', 'Project (1/2 phases)']);
+    expect(snapshot.pointEvents.map((event) => event.basePoints), [20, 23]);
+
+    await restart();
+    expect(store.getProductivitySnapshotForDate(_day).toStorageList(),
+        snapshot.toStorageList());
   });
 
   test('reward withdrawals serialize at the exact available-balance boundary',

@@ -194,7 +194,8 @@ extension CloudConflictResolution on HiveService {
     });
   }
 
-  bool _matchesReviewedRemote(CloudTaskConflict review, _CloudTask? remote) {
+  bool _matchesReviewedRemote(
+      CloudTaskConflict review, CloudSnapshotTask? remote) {
     final previous = review.remote;
     if (previous == null || remote == null) {
       return previous == null && remote == null;

@@ -1,15 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import '../widgets/quick_add_task_dialog.dart';
-import '../widgets/routine_occurrence_dialog.dart';
 import '../widgets/period_progress_bubble_map.dart';
 import '../widgets/period_task_agenda.dart';
 import '../services/hive_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
 import '../models/productivity_snapshot.dart';
-import 'journal_view.dart';
+import 'calendar_task_editor.dart';
 import 'day_view.dart';
 import '../utils/calendar_dates.dart';
+import '../utils/calendar_task_counts.dart';
 import '../utils/text_formatters.dart';
 import '../widgets/app_text.dart';
 
@@ -57,13 +57,6 @@ class _WeekViewState extends State<WeekView> {
     widget.onDateChanged?.call(start);
   }
 
-  void _openJournalForTask(Task task) {
-    Navigator.of(context).push(
-      JournalView.route(
-          hiveService: widget.hiveService, initialDate: task.dueDate),
-    );
-  }
-
   void _openAgendaDate(DateTime date) {
     if (widget.onOpenDate != null) {
       widget.onOpenDate!(date);
@@ -73,63 +66,6 @@ class _WeekViewState extends State<WeekView> {
       builder: (_) =>
           DayView(hiveService: widget.hiveService, initialDate: date),
     ));
-  }
-
-  Future<void> _editTask(Task task) async {
-    if (isRoutineTask(task) ||
-        hasTaskLinkedInstructions(widget.hiveService, task)) {
-      final action = await showRoutineOccurrenceDialog(
-          context: context, task: task, hiveService: widget.hiveService);
-      if (!mounted ||
-          action == null ||
-          action == RoutineOccurrenceAction.close) {
-        return;
-      }
-
-      switch (action) {
-        case RoutineOccurrenceAction.openJournal:
-          _openJournalForTask(task);
-          return;
-        case RoutineOccurrenceAction.disableRoutine:
-          await widget.hiveService
-              .setRecurringTaskEnabledByReference(task, false);
-          return;
-        case RoutineOccurrenceAction.editDetails:
-          await showTaskFormDialog(
-            context,
-            date: task.dueDate,
-            initialTask: task,
-            title: isRoutineTask(task)
-                ? 'Edit Routine Details'
-                : 'View Task Details',
-            actionLabel: isRoutineTask(task) ? 'Save Routine' : 'Save Task',
-            onSave: (edited) =>
-                widget.hiveService.saveTaskChanges(task, edited),
-          );
-          return;
-        case RoutineOccurrenceAction.missOccurrence:
-          await widget.hiveService.updateTaskByReference(
-              task, task.copyWith(done: false, status: 'Missed'));
-          return;
-        case RoutineOccurrenceAction.completeOccurrence:
-          await widget.hiveService.updateTaskByReference(
-              task, task.copyWith(done: true, status: 'Completed'));
-          return;
-        case RoutineOccurrenceAction.close:
-          return;
-      }
-    }
-
-    await showTaskFormDialog(
-      context,
-      date: task.dueDate,
-      initialTask: task,
-      title: 'Update Task',
-      actionLabel: 'Save Task',
-      onSave: (updated) => widget.hiveService.saveTaskChanges(task, updated),
-      onRestore: () => widget.hiveService.addTask(task.dueDate, task),
-      onDelete: () => widget.hiveService.deleteTaskByReference(task),
-    );
   }
 
   List<String> _getDayLabels() {
@@ -163,30 +99,14 @@ class _WeekViewState extends State<WeekView> {
     final weekTasks = days
         .expand((date) => widget.hiveService.getTasksForDate(date))
         .toList();
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final completedTasks = weekTasks.where(_isCompletedTask).length;
-    final pendingTasks = weekTasks
-        .where((task) => !_isCompletedTask(task) && task.status != 'Cancelled')
-        .length;
-    final overdueTasks = weekTasks.where((task) {
-      final due =
-          DateTime(task.dueDate.year, task.dueDate.month, task.dueDate.day);
-      return due.isBefore(today) &&
-          !_isCompletedTask(task) &&
-          task.status != 'Cancelled';
-    }).length;
+    final counts = countCalendarTaskStatuses(weekTasks, asOf: DateTime.now());
     return _WeeklyProductivityStats(
       weekStart: days.first,
       snapshots: snapshots,
-      completedTasks: completedTasks,
-      pendingTasks: pendingTasks,
-      overdueTasks: overdueTasks,
+      completedTasks: counts.completed,
+      pendingTasks: counts.pending,
+      overdueTasks: counts.overdue,
     );
-  }
-
-  bool _isCompletedTask(Task task) {
-    return task.done || task.status.trim().toLowerCase() == 'completed';
   }
 
   String _formatHours(double hours) {
@@ -624,7 +544,11 @@ class _WeekViewState extends State<WeekView> {
             for (final task in tasks)
               ListTile(
                 dense: true,
-                onTap: () => _editTask(task),
+                onTap: () => showCalendarTaskEditor(
+                  context,
+                  hiveService: widget.hiveService,
+                  task: task,
+                ),
                 title: Text(toTitleCase(task.task)),
                 subtitle: Text('${task.priority} ? ${task.status}'),
               ),

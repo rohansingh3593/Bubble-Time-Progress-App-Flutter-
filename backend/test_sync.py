@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 import os
 import unittest
@@ -15,76 +14,9 @@ from fastapi.testclient import TestClient
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError
 
+import database as task_database
 import main
-
-
-ALICE_TOKEN = "alice-test-token-" * 3
-BOB_TOKEN = "bob-test-token-" * 3
-TEST_DIGESTS = {
-    owner: hashlib.sha256(token.encode()).hexdigest()
-    for owner, token in {"alice": ALICE_TOKEN, "bob": BOB_TOKEN}.items()
-}
-
-
-class TaskCollection:
-    def __init__(self):
-        self.rows = [
-            {"_id": "1", "task_id": "legacy", "title": "Legacy task"},
-            {"_id": "2", "task_id": "existing", "user_id": "bob"},
-        ]
-        self.create_index = AsyncMock()
-
-    async def find(self, query):
-        for row in self.rows:
-            if row.get("user_id") == query["user_id"]:
-                yield row
-
-    @staticmethod
-    def matches(row, query):
-        return all(
-            any(TaskCollection.matches(row, option) for option in value)
-            if key == "$or"
-            else row.get(key) == value
-            for key, value in query.items()
-        )
-
-    async def find_one(self, query, projection=None):
-        for row in self.rows:
-            if self.matches(row, query):
-                return dict(row)
-        return None
-
-    async def update_one(self, query, update, upsert=False):
-        changes = update["$set"]
-        for row in self.rows:
-            if self.matches(row, query):
-                row.update(changes)
-                return SimpleNamespace(matched_count=1, upserted_id=None)
-        if not upsert:
-            return SimpleNamespace(matched_count=0, upserted_id=None)
-        if await self.find_one({key: changes[key] for key in ("task_id", "user_id")}):
-            raise DuplicateKeyError("simulated unique task key")
-        row = {"_id": ObjectId(), **changes}
-        self.rows.append(row)
-        return SimpleNamespace(matched_count=0, upserted_id=row["_id"])
-
-    async def find_one_and_update(self, query, update, *, return_document):
-        assert return_document == main.ReturnDocument.AFTER
-        for row in self.rows:
-            if self.matches(row, query):
-                row.update(update["$set"])
-                return dict(row)
-        return None
-
-    async def delete_one(self, query):
-        removed = await self.find_one_and_delete(query)
-        return SimpleNamespace(deleted_count=int(removed is not None))
-
-    async def find_one_and_delete(self, query):
-        for index, row in enumerate(self.rows):
-            if self.matches(row, query):
-                return self.rows.pop(index)
-        return None
+from sync_test_support import ALICE_TOKEN, BOB_TOKEN, TEST_DIGESTS, TaskCollection, use_tasks
 
 
 async def request(headers, method="GET", path="/tasks", body=None, query=b""):
@@ -119,7 +51,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             return result
 
         with (
-            patch.object(main, "tasks_collection", collection),
+            use_tasks(main.app, collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(collection, "update_one", side_effect=update_then_edit),
         ):
@@ -151,7 +83,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         collection.rows.append(stored)
         before = {**stored, "_id": str(stored["_id"])}
         with (
-            patch.object(main, "tasks_collection", collection),
+            use_tasks(main.app, collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main, "token_expirations", {"alice": datetime(2099, 1, 1, tzinfo=timezone.utc)}),
         ):
@@ -177,7 +109,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
         task = {"task_id": "revision", "title": "Original", "category": "Work"}
         with (
-            patch.object(main, "tasks_collection", collection),
+            use_tasks(main.app, collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main, "datetime", wraps=datetime) as clock,
         ):
@@ -214,7 +146,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         task = {"task_id": "review", "entity_id": "stable-id", "title": "Before review"}
         changes = {"entity_id": "stable-id", "title": "Resolved"}
         with (
-            patch.object(main, "tasks_collection", TaskCollection()),
+            use_tasks(main.app, TaskCollection()),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
         ):
@@ -283,18 +215,17 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_startup_without_configured_legacy_owner_preserves_records(self):
         collection = TaskCollection()
         with (
-            patch.object(main, "tasks_collection", collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
         ):
-            await main.configure_database_indexes()
-            self.assertEqual(await main.get_tasks("alice"), [])
-            self.assertEqual([row["task_id"] for row in await main.get_tasks("bob")], ["existing"])
+            await main.configure_database_indexes(collection)
+            self.assertEqual(await main.get_tasks("alice", collection), [])
+            self.assertEqual([row["task_id"] for row in await main.get_tasks("bob", collection)], ["existing"])
             self.assertIsNone((await collection.find_one({"task_id": "legacy"})).get("user_id"))
 
     async def test_rest_uses_verified_owner(self):
         collection = TaskCollection()
-        with patch.object(main, "tasks_collection", collection), patch.object(main, "token_digests", TEST_DIGESTS):
+        with use_tasks(main.app, collection), patch.object(main, "token_digests", TEST_DIGESTS):
             status, _ = await request([(b"x-user-id", b"bob")])
             self.assertEqual(status, 401)
             status, result = await request([
@@ -333,7 +264,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             "steps": [{"id": "step-1", "name": "First step", "minutes": 5}],
         }
         with (
-            patch.object(main, "tasks_collection", TaskCollection()),
+            use_tasks(main.app, TaskCollection()),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
         ):
@@ -358,7 +289,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
         task = {"task_id": "taken", "entity_id": "first", "title": "First"}
         with (
-            patch.object(main, "tasks_collection", TaskCollection()),
+            use_tasks(main.app, TaskCollection()),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
         ):
@@ -378,7 +309,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         collection = TaskCollection()
         collection.rows.append({"_id": "3", "task_id": "owned", "user_id": "alice"})
         with (
-            patch.object(main, "tasks_collection", collection),
+            use_tasks(main.app, collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
         ):
@@ -409,7 +340,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             "start_time": "08:15", "end_time": "08:30",
         })
         with (
-            patch.object(main, "tasks_collection", collection),
+            use_tasks(main.app, collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
         ):
             status, rows = await request(alice)
@@ -431,7 +362,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             "due_date": "2026-12-13T09:00:00+05:30", "estimated_minutes": 75,
         }
         with (
-            patch.object(main, "tasks_collection", TaskCollection()),
+            use_tasks(main.app, TaskCollection()),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
         ):
@@ -489,7 +420,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
         collection = TaskCollection()
         with (
-            patch.object(main, "tasks_collection", collection),
+            use_tasks(main.app, collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
         ):
@@ -548,7 +479,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             return await update(query, changes, return_document=return_document)
 
         with (
-            patch.object(main, "tasks_collection", collection),
+            use_tasks(main.app, collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(collection, "find_one_and_update", side_effect=race) as writes,
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
@@ -586,7 +517,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
         bob = [(b"authorization", f"Bearer {BOB_TOKEN}".encode())]
         with (
-            patch.object(main, "tasks_collection", TaskCollection()),
+            use_tasks(main.app, TaskCollection()),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
         ):
@@ -626,7 +557,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             }).encode()
 
         with (
-            patch.object(main, "tasks_collection", TaskCollection()),
+            use_tasks(main.app, TaskCollection()),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
         ):
@@ -672,19 +603,18 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         collection = TaskCollection()
         collection.create_index.side_effect = DuplicateKeyError("fixture conflict")
         with (
-            patch.object(main, "tasks_collection", collection),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "unknown"}),
             patch.object(main, "migrate_legacy_task_owner", new_callable=AsyncMock) as backfill,
         ):
             with self.assertRaisesRegex(RuntimeError, "configured sync owner"):
-                await main.configure_database_indexes()
+                await main.configure_database_indexes(collection)
             collection.create_index.assert_not_awaited()
             backfill.assert_not_awaited()
 
             os.environ["MOMENTUM_LEGACY_TASK_OWNER"] = "alice"
             with self.assertRaisesRegex(RuntimeError, "Reconcile the records"):
-                await main.configure_database_indexes()
+                await main.configure_database_indexes(collection)
             collection.create_index.assert_awaited_once()
             backfill.assert_not_awaited()
             self.assertIsNone((await collection.find_one({"task_id": "legacy"})).get("user_id"))
@@ -721,15 +651,14 @@ class MongoSyncTests(unittest.TestCase):
                 database = mongo[f"momentum_owner_standalone_{uuid4().hex}"]
                 try:
                     with (
-                        patch.object(main, "tasks_collection", database.tasks),
                         patch.object(main, "token_digests", TEST_DIGESTS),
                         patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
                     ):
-                        await main.configure_database_indexes()
+                        await main.configure_database_indexes(database.tasks)
                         original = {"_id": "legacy", "task_id": "legacy"}
                         await database.tasks.insert_one(dict(original))
                         with self.assertRaisesRegex(RuntimeError, "requires a MongoDB replica set"):
-                            await main.configure_database_indexes()
+                            await main.configure_database_indexes(database.tasks)
                         self.assertEqual(await database.tasks.find({}).to_list(None), [original])
                 finally:
                     await mongo.drop_database(database.name)
@@ -746,7 +675,8 @@ class MongoSyncTests(unittest.TestCase):
             bob = {"Authorization": f"Bearer {BOB_TOKEN}"}
             task = {"task_id": "shared", "entity_id": "alice-id", "title": "Alice task"}
             with (
-                patch.object(main, "tasks_collection", database.tasks),
+                patch.object(task_database, "MONGO_URL", f"mongodb://127.0.0.1:{port}/?serverSelectionTimeoutMS=3000"),
+                patch.object(task_database, "MONGO_DATABASE", database.name),
                 patch.object(main, "token_digests", TEST_DIGESTS),
                 patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
                 TestClient(main.app) as client,
@@ -824,12 +754,11 @@ class MongoOwnerMigrationTests(unittest.IsolatedAsyncioTestCase):
         ]
         await self.tasks.insert_many([dict(row) for row in before])
         with (
-            patch.object(main, "tasks_collection", self.tasks),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
         ):
             with self.assertRaisesRegex(RuntimeError, "Reconcile the records"):
-                await main.configure_database_indexes()
+                await main.configure_database_indexes(self.tasks)
             self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), before)
 
     async def test_interruption_rolls_back_and_retry_preserves_existing_owners(self):
@@ -846,19 +775,18 @@ class MongoOwnerMigrationTests(unittest.IsolatedAsyncioTestCase):
             raise RuntimeError("simulated interruption before commit")
 
         with (
-            patch.object(main, "tasks_collection", self.tasks),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
         ):
             with patch.object(self.tasks, "update_many", side_effect=interrupt_after_write):
                 with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
-                    await main.configure_database_indexes()
+                    await main.configure_database_indexes(self.tasks)
             self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), before)
             self.assertEqual(await self.database.task_owner_migrations.count_documents({}), 0)
 
             expected = [{**before[0], "user_id": "alice"}, before[1], {**before[2], "user_id": "alice"}]
             for _ in range(2):
-                await main.configure_database_indexes()
+                await main.configure_database_indexes(self.tasks)
                 self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), expected)
 
         port = int(os.environ["MOMENTUM_TEST_MONGO_REPLICA_PORT"])
@@ -868,21 +796,20 @@ class MongoOwnerMigrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_migrations_bind_legacy_records_to_one_owner(self):
         await self.tasks.insert_many([{"task_id": "first"}, {"task_id": "second"}])
-        with patch.object(main, "tasks_collection", self.tasks):
-            await self.tasks.create_index([("user_id", 1), ("task_id", 1)], unique=True)
-            owners = ("alice", "bob")
-            results = await asyncio.gather(
-                *(main.migrate_legacy_task_owner(owner) for owner in owners),
-                return_exceptions=True,
-            )
-            assigned = [owner for owner, result in zip(owners, results) if result == 2]
-            self.assertEqual(len(assigned), 1, results)
-            rejected = [result for result in results if isinstance(result, RuntimeError)]
-            self.assertEqual(len(rejected), 1, results)
-            self.assertIn("already bound to another owner", str(rejected[0]))
-            self.assertEqual(await self.tasks.count_documents({"user_id": assigned[0]}), 2)
-            self.assertEqual(await self.tasks.count_documents({}), 2)
-            self.assertEqual(await main.migrate_legacy_task_owner(assigned[0]), 0)
+        await self.tasks.create_index([("user_id", 1), ("task_id", 1)], unique=True)
+        owners = ("alice", "bob")
+        results = await asyncio.gather(
+            *(main.migrate_legacy_task_owner(self.tasks, owner) for owner in owners),
+            return_exceptions=True,
+        )
+        assigned = [owner for owner, result in zip(owners, results) if result == 2]
+        self.assertEqual(len(assigned), 1, results)
+        rejected = [result for result in results if isinstance(result, RuntimeError)]
+        self.assertEqual(len(rejected), 1, results)
+        self.assertIn("already bound to another owner", str(rejected[0]))
+        self.assertEqual(await self.tasks.count_documents({"user_id": assigned[0]}), 2)
+        self.assertEqual(await self.tasks.count_documents({}), 2)
+        self.assertEqual(await main.migrate_legacy_task_owner(self.tasks, assigned[0]), 0)
 
     async def test_owner_collision_during_migration_rolls_back_updates(self):
         before = [{"_id": "01", "task_id": "first"}, {"_id": "02", "task_id": "second"}]
@@ -895,13 +822,12 @@ class MongoOwnerMigrationTests(unittest.IsolatedAsyncioTestCase):
             return await update_many(*args, **kwargs)
 
         with (
-            patch.object(main, "tasks_collection", self.tasks),
             patch.object(main, "token_digests", TEST_DIGESTS),
             patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": "alice"}),
             patch.object(self.tasks, "update_many", side_effect=add_competitor),
         ):
             with self.assertRaisesRegex(RuntimeError, "Reconcile the records"):
-                await main.configure_database_indexes()
+                await main.configure_database_indexes(self.tasks)
         self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), [*before, competing])
         self.assertEqual(await self.database.task_owner_migrations.count_documents({}), 0)
 
