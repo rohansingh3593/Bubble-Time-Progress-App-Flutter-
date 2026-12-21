@@ -1,7 +1,9 @@
 # Phase 09 Momentum UI and UX
 
-**Reviewed baseline** `develop` at `9050a6c50b48da6c1b0573378624602c4c30b1ca`  
-**Candidate** `feature/ui_ux_enhancement`, local working tree  
+**Reviewed baseline** `develop` at `9050a6c50b48da6c1b0573378624602c4c30b1ca`
+
+**Candidate** `feature/ui_ux_enhancement`, local working tree
+
 **Test data** Isolated Hive fixtures, fresh Chrome browser storage and a disposable Android emulator. Chrome loaded the release over loopback and blocked external requests. Android used the profile package with cloud sync disabled.
 
 Phase 09 improves daily planning, task discovery, journal history, feedback and input accessibility while retaining Momentum's navigation and visual identity. The same palette wallpapers, fixed viewport crop and Today tint remain in place. The changes use the existing task, journal, sync, language and statistics interfaces. See [screen proposals](design_proposals/screen-changes.md), [visual evidence](reports/GALLERY.md) and [test results and gaps](reports/VALIDATION.md).
