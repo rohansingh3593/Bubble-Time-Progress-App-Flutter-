@@ -29,6 +29,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from database import open_tasks_collection
+from health import install_health_routes
 from models import BroadcastEvent, TaskPayload, TaskUpdatePayload, WebSocketEvent
 from request_errors import install_request_errors, log_failure
 from security import (
@@ -94,6 +95,13 @@ async def configure_database_indexes(tasks_collection: AsyncIOMotorCollection) -
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    if os.getenv("MOMENTUM_ENVIRONMENT") == "production":
+        if os.getenv("WEB_CONCURRENCY", "1") != "1":
+            raise RuntimeError("Production synchronization requires one application worker.")
+        if not all(os.getenv(name, "").strip() for name in ("MONGO_URL", "MONGO_DATABASE")):
+            raise RuntimeError("Production requires explicit MONGO_URL and MONGO_DATABASE settings.")
+        if not token_digests:
+            raise RuntimeError("Production requires at least one configured sync owner.")
     with open_tasks_collection() as collection:
         await configure_database_indexes(collection)
         app.state.tasks_collection = collection
@@ -101,12 +109,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             yield
         finally:
             del app.state.tasks_collection
+            app.state.last_ready = None
 
 
 app = FastAPI(title="Momentum Task Sync Backend", lifespan=lifespan)
-manager = WebSocketManager()
-install_request_errors(app)
+log_observations = os.getenv("MOMENTUM_OBSERVABILITY_LOGS") == "true"
+manager = WebSocketManager(log_connections=log_observations)
+install_request_errors(app, log_requests=log_observations)
 install_transport_policy(app, os.environ)
+install_health_routes(app)
 
 
 async def get_tasks_collection(request: Request) -> AsyncIOMotorCollection:

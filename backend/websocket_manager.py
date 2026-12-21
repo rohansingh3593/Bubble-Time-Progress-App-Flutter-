@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 
 from fastapi import WebSocket
 
@@ -14,9 +15,18 @@ logger = logging.getLogger(__name__)
 
 
 class WebSocketManager:
-    def __init__(self):
+    def __init__(self, *, log_connections=False):
         self.active_connections: dict[str, list[WebSocket]] = {}
         self.pending_handshakes = 0
+        self.log_connections = log_connections
+
+    def log_connection_count(self, event):
+        if self.log_connections:
+            logger.info(json.dumps({
+                "event": event,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "active_connections": sum(map(len, self.active_connections.values())),
+            }))
 
     def begin_handshake(self) -> bool:
         if self.pending_handshakes >= MAX_PENDING_HANDSHAKES:
@@ -35,14 +45,17 @@ class WebSocketManager:
         if sum(map(len, self.active_connections.values())) >= MAX_CONNECTIONS:
             return False
         self.active_connections.setdefault(user_id, []).append(websocket)
+        self.log_connection_count("sync.socket.connected")
         return True
 
     def disconnect(self, user_id: str, websocket: WebSocket):
         connections = self.active_connections.get(user_id, [])
-        if websocket in connections:
-            connections.remove(websocket)
+        if websocket not in connections:
+            return
+        connections.remove(websocket)
         if not connections:
             self.active_connections.pop(user_id, None)
+        self.log_connection_count("sync.socket.disconnected")
 
     async def broadcast(self, user_id: str, message: dict):
         connections = tuple(self.active_connections.get(user_id, ()))

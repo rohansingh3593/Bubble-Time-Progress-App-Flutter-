@@ -15,9 +15,11 @@ GitHub Actions allocates the release version, tests the selected commit, and sig
 
 ## Configure GitHub once
 
-Before making the credentials available, enable an active ruleset for `main` with a required pull request, at least one approval, dismissal of stale approvals, and no bypass, force pushes, or deletions. In the `production` environment, set **Selected branches and tags** with exactly one branch rule for `main`, add required reviewers, prevent self-review, and disable administrative bypass. Review workflow and release-tool changes in the pull request. The preflight job checks the effective approval rule and environment gates before the approval job can receive secrets.
+Before making the credentials available, enable an active ruleset for `main` with a required pull request, at least one approval, dismissal of stale approvals, the required `Repository quality gate` check, and no bypass, force pushes, or deletions. Require the same CI check for merging into `develop`. In the `production` environment, set **Selected branches and tags** with exactly one branch rule for `main`, add required reviewers, prevent self-review, and disable administrative bypass. Review workflow and release-tool changes in the pull request. The preflight job checks effective release-branch, ledger, tag and environment protections before the approval job can receive secrets. [GitHub deployment protections](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 
 Create `android-release-ledger` from a reviewed commit. Restrict ledger updates to the release GitHub App. Use a separate ruleset without bypass to block deletion and force pushes. Apply the corresponding creation and immutability rules to `android-v*` release tags.
+
+Audit the branch and tag ruleset bypass actor lists as repository owner. The read-only release preflight can verify active rules and the environment settings. GitHub only returns bypass actors to principals with ruleset write access. Record which rules allow the release App to create tags and update the ledger and which independent rules prohibit edits to published tags and branch history. [GitHub ruleset API](https://docs.github.com/en/rest/repos/rules)
 
 Install a dedicated GitHub App on this repository with **Contents: Read and write**. Store its ID as the `ANDROID_RELEASE_APP_ID` environment variable and its private key as the `ANDROID_RELEASE_APP_PRIVATE_KEY` environment secret. The workflow's default `GITHUB_TOKEN` is read-only. The App writes version reservations and release receipts to `production/android-ledger.json` on the ledger branch. Keep this branch and its history when changing workflow filenames or CI runners.
 
@@ -30,6 +32,7 @@ Configure the following in the protected `production` environment.
 | `ANDROID_BASELINE_VERSION_NAME`, `ANDROID_BASELINE_VERSION_CODE` | Verified version name and highest previously distributed code |
 | `ANDROID_BASELINE_APK_SHA256` | SHA-256 checksum from the independently verified distributed APK. Stage, promote, and signing verification require it. |
 | `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` | Sanitized, independently reviewed JSON receipt for the exact staged candidate. Required at promotion. |
+| `ANDROID_RELEASE_QUALIFICATION` | Reviewed promotion JSON identifying the signed candidate, original build run and all required qualification artifacts. Required at promotion. |
 | `ANDROID_RELEASE_KEYSTORE_TYPE` | `PKCS12` by default, or `JKS` |
 | `ANDROID_CLOUD_SYNC_ENABLED`, `ANDROID_API_BASE_URL` | Explicitly choose `true` or `false` based on the distributed app's sync configuration. When enabled, supply the approved HTTPS base URL. WebSocket auth uses `/ws` on the same origin and base path. |
 
@@ -46,19 +49,21 @@ gh auth login
 ./pro.ps1 -Commit <reviewed-default-branch-sha> -Bump patch -StageOnly
 ```
 
-Review the exact commit and reservation when approving staging. The workflow verifies the APK's package, embedded Git SHA, reserved version, content, and signer. It records the digest on the ledger and places the APK, `SHA256SUMS.txt`, `release.json`, and release notes in a GitHub draft accessible to authorized repository writers. Reviewers obtain the test APK from that draft and compare its SHA-256 to the ledger before installing on an authorized disposable device.
+Review the exact commit and reservation when approving staging. The workflow verifies the APK's package, embedded Git SHA, reserved version, content, and signer. It records the digest on the ledger and places the APK, `SHA256SUMS.txt`, `release.json`, `build-provenance.json`, and release notes in a GitHub draft accessible to authorized repository writers. Reviewers obtain the test APK from that draft and compare its SHA-256 to the ledger before installing on an authorized disposable device.
 
 For a performance-sensitive candidate, production reviewers must verify paired profile or release measurements for the affected flows before approving promotion. Attach the sanitized raw samples, tested commit and device, fixture and network settings, median and p95, and correctness checks to the release evidence. [Performance qualification and reproduction commands](PHASE_08_PERFORMANCE.md)
 
-After independently reviewing the historical tests, set `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` in the production environment and dispatch the same commit with both `stage_only` and `verify_only` clear. Obtain explicit production approval for that deployment. The CLI equivalent is below.
+Follow the [production release checklist](PRODUCTION_RELEASE_CHECKLIST.md) to archive the candidate's qualification artifacts and prepare the protected receipts while the candidate commit is the `main` tip. Independently review the source reports before setting `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` and `ANDROID_RELEASE_QUALIFICATION`. Dispatch promotion with the exact staged commit and both `stage_only` and `verify_only` clear. Obtain explicit owner approval for that deployment. The CLI equivalent is below.
 
 ```powershell
 ./pro.ps1 -Commit <reviewed-default-branch-sha>
 ```
 
-Promotion compares the GitHub asset digest to the staged ledger receipt, verifies the historical evidence, and publishes the draft with `historical-upgrade.json`. Verify the published APK against its `SHA256SUMS.txt` before distribution. The verified fingerprint, commit, and version are recorded in `release.json`.
+Promotion compares the GitHub asset digest to the staged ledger receipt, verifies the original successful staging run and the qualification artifacts, and publishes the draft with the historical and qualification receipts. Verify the published APK against its `SHA256SUMS.txt` before distribution. The verified fingerprint, commit, and version are recorded in `release.json`.
 
-One production deployment runs at a time. A failed run retains any reservation it obtained. Retry the same workflow run to reuse the original commit, version, and complete staged candidate. Recover a missing staged draft from the exact verified bytes before resuming promotion. A new reservation requires the current default-branch tip. If the reserved commit cannot ship, a reviewer can authorize staging a new default-branch commit with `supersede_commit` set to exactly the pending commit being abandoned. Its version code stays consumed. Use the same procedure for a rollback, publishing the required code as a new higher-version release with a compatible database reader.
+One production operation runs at a time. A failed run retains any reservation it obtained. Retry the same workflow run to reuse the original commit, version, and complete staged candidate. Recover a missing staged draft from the exact verified bytes before resuming promotion. A new reservation requires the current default-branch tip. After the qualification artifacts are archived, promotion can target the original staged commit while it remains an ancestor of protected `main`. If the reserved commit cannot ship, a reviewer can authorize staging a new default-branch commit with `supersede_commit` set to exactly the pending commit being abandoned. Its version code stays consumed. Use the same procedure for a rollback, publishing the required code as a new higher-version release with a compatible database reader.
+
+The original attempt recorded in `build-provenance.json` must finish successfully. If that attempt failed after recording the staged bytes, use the reviewed supersede procedure for a new candidate. A later attempt that only rechecks the draft cannot replace its original provenance.
 
 ## Signing backup and recovery
 
@@ -96,4 +101,10 @@ Compute the data hashes over complete canonical user-data manifests, including a
 | `pending-sync` | Most recent release seeded with pending changes |
 | `large-with-attachments` | Most recent release seeded with a large fixture and attachments |
 | `interrupted-restart` | Most recent release followed by a candidate migration interruption and verified recovery |
+| `staging-sync` | Most recent release with verified compatibility against the isolated staging backend |
+| `low-storage` | Most recent release with a controlled storage failure and verified retry |
+| `incompatible-signing` | Most recent release with a disposable wrong-signer update attempt and verified rejection |
+| `incompatible-package` | Most recent release with a disposable incompatible package and verified sandbox isolation |
 | `direct-<version_code>` | Every additional supported inventory APK without an `oldest-to-candidate`, `previous-to-candidate`, or `skipped` direct path |
+
+Follow the [historical APK qualification procedure](STORAGE_UPGRADE_AND_ROLLBACK.md#historical-apk-qualification) to generate the candidate-bound receipt from an isolated emulator and synthetic data.

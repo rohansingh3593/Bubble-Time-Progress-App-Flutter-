@@ -450,6 +450,9 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   }
 
   @override
+  void didHaveMemoryPressure() => recordMemoryPressure();
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
@@ -462,8 +465,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   Future<void> _flushLocalStorage() async {
     try {
       await widget.hiveService.flush();
-    } catch (_) {
-      debugPrint('Momentum: local storage flush failed.');
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('storage.flush', error, stackTrace);
     }
   }
 

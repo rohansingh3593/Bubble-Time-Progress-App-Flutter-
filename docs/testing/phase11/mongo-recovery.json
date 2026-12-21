@@ -1,0 +1,13 @@
+{
+  "scope": "synthetic isolated standalone MongoDB filesystem restore",
+  "mongodb_version": "9.0.9",
+  "record_comparison": {
+    "tasks_sha256": "d3459cc205af896ceea0dd301a584336cd02d24dd3c7ef895f070e8049b37841",
+    "tasks_count": 6,
+    "tasks_indexes_sha256": "cc8dc51bf3b50d286d94adf82632b4880e0b7d79e030cd6b6f6e75dccf96d0e7",
+    "migration_state_sha256": "36c181a37b987f77e751a6a9132dace11cd3bf34f0cca65852844c4bf76de0b3"
+  },
+  "account_snapshot_comparison": "pass",
+  "duplicate_identity_rejection": "pass",
+  "recover_seconds": 3.59
+}

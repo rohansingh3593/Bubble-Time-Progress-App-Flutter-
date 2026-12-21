@@ -21,6 +21,20 @@ class PerformanceScopeTest(unittest.TestCase):
         jobs = scope("pull_request", {"pull_request": {"base": {"sha": "base"}}}, "")
         self.assertFalse(jobs["performance"])
 
+    @patch("check_scope.subprocess.check_output")
+    def test_protected_branches_and_candidate_require_full_scope(self, git_diff):
+        events = [
+            scope("push", {"before": "older", "ref": f"refs/heads/{branch}"}, "")
+            for branch in ("develop", "main")
+        ]
+        events.append(scope("workflow_call", {}, "", qualification=True))
+        for jobs in events:
+            self.assertTrue(all(jobs[name] for name in (
+                "android", "desktop_web", "native", "microphone", "performance",
+            )))
+            self.assertFalse(jobs["release"])
+        git_diff.assert_not_called()
+
 
 class PerformanceComparisonTest(unittest.TestCase):
     def report(self, median, p95, mode="flutter-tester"):

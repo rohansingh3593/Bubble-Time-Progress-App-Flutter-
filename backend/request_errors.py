@@ -2,6 +2,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import PurePath
+from time import monotonic
 from traceback import walk_tb
 from uuid import uuid4
 
@@ -58,20 +59,23 @@ def log_failure(error, *, operation, category, status=None, request_id=None):
 
 
 class RequestErrorsMiddleware:
-    def __init__(self, app):
+    def __init__(self, app, *, log_requests):
         self.app = app
+        self.log_requests = log_requests
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
         request_id = str(uuid4())
-        response_started = False
+        scope.setdefault("state", {})["request_id"] = request_id
+        started_at = monotonic()
+        response_status = None
 
         async def send_with_id(message):
-            nonlocal response_started
+            nonlocal response_status
             if message["type"] == "http.response.start":
-                response_started = True
+                response_status = message["status"]
                 MutableHeaders(scope=message)["X-Request-ID"] = request_id
             await send(message)
 
@@ -83,12 +87,22 @@ class RequestErrorsMiddleware:
                 error, operation=getattr(scope.get("endpoint"), "__name__", "http_request"),
                 category=category, status=status, request_id=request_id,
             )
-            if response_started:
+            if response_status is not None:
                 # ASGI cannot replace headers that have already been sent.
                 raise RuntimeError("HTTP response failed after it started.") from None
             await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send_with_id)
+        finally:
+            if self.log_requests:
+                logger.info(json.dumps({
+                    "event": "http.request",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "request_id": request_id,
+                    "operation": getattr(scope.get("endpoint"), "__name__", "http_request"),
+                    "status": response_status,
+                    "duration_ms": round((monotonic() - started_at) * 1000, 2),
+                }))
 
 
-def install_request_errors(app):
+def install_request_errors(app, *, log_requests=False):
     app.add_exception_handler(RequestValidationError, invalid_request)
-    app.add_middleware(RequestErrorsMiddleware)
+    app.add_middleware(RequestErrorsMiddleware, log_requests=log_requests)

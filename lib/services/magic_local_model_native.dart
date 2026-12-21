@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'magic_local_model_types.dart';
 import 'local_recovery.dart';
+import 'recovery_diagnostics.dart';
 
 class MagicLocalModel {
   MagicLocalModel._({File? storage})
@@ -221,10 +222,21 @@ class MagicLocalModel {
         if (cancelled) throw _cancelled;
         deadline.cancel();
         deadline = Timer(_deadline, () {
-          interrupt(const MagicModelException(
-              'Local generation timed out. Try shorter input.'));
+          const error = MagicModelException(
+              'Local generation timed out. Try shorter input.');
+          recordRecoveryFailure('magic.native.inference', error, null,
+              category: 'timeout');
+          interrupt(error);
         });
-        return await _worker((model.path, prompt, grammar, id));
+        try {
+          return await _worker((model.path, prompt, grammar, id));
+        } catch (error, stackTrace) {
+          if (!cancelled) {
+            recordRecoveryFailure('magic.native.inference', error, stackTrace,
+                category: 'worker_failed');
+          }
+          rethrow;
+        }
       } on MagicModelException {
         rethrow;
       } catch (_) {

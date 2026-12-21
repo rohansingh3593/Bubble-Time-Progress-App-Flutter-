@@ -29,10 +29,11 @@ class TestAndroidSigning(unittest.TestCase):
         cls.signing_configs = {
             "JKS": cls.generate_fixture(keytool, "JKS", KEY_PASSWORD),
             "PKCS12": cls.generate_fixture(keytool, "PKCS12", STORE_PASSWORD),
+            "debug": cls.generate_fixture(keytool, "JKS", KEY_PASSWORD, "CN=Android Debug,O=Android,C=US"),
         }
 
     @classmethod
-    def generate_fixture(cls, keytool, store_type, key_password):
+    def generate_fixture(cls, keytool, store_type, key_password, subject="CN=Disposable Momentum QA"):
         fixture_env = dict(cls.tool_env, MOMENTUM_KEYSTORE_PASSWORD=STORE_PASSWORD,
                            MOMENTUM_KEY_PASSWORD=key_password)
         with TemporaryDirectory(prefix="android-signing-fixture-") as directory:
@@ -43,7 +44,7 @@ class TestAndroidSigning(unittest.TestCase):
             ]
             subprocess.run(
                 [keytool, "-genkeypair", *keystore_args, "-keypass:env", "MOMENTUM_KEY_PASSWORD",
-                 "-keyalg", "RSA", "-dname", "CN=Disposable Momentum QA"],
+                 "-keyalg", "RSA", "-dname", subject],
                 env=fixture_env, capture_output=True, check=True,
             )
             cert = subprocess.check_output(
@@ -80,6 +81,11 @@ class TestAndroidSigning(unittest.TestCase):
     def test_verified_credentials_remain_available_until_step_exit(self):
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_pinned_debug_key_is_still_rejected(self):
+        result = self.run_verifier("debug")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("debug certificates are prohibited", result.stderr)
 
     def test_pkcs12_credentials_verify_and_require_correct_key_password(self):
         result = self.run_verifier("PKCS12")

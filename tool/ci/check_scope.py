@@ -6,8 +6,9 @@ import subprocess
 from pathlib import Path
 
 
-def scope(event_name, event, release_requested):
-    full = event_name in {"schedule", "workflow_dispatch", "merge_group"}
+def scope(event_name, event, release_requested, *, qualification=False):
+    full = (qualification or event_name in {"schedule", "workflow_dispatch", "merge_group"}
+            or event_name == "push" and event.get("ref") in {"refs/heads/develop", "refs/heads/main"})
     first_push = False
     paths = ()
     base = None
@@ -18,7 +19,7 @@ def scope(event_name, event, release_requested):
         if base == "0" * 40:
             first_push = True
             base = None
-    if base:
+    if base and not full:
         changes = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames",
                                            base, "HEAD", "--"], text=True)
         paths = tuple(changes.split("\0"))
@@ -51,7 +52,8 @@ def scope(event_name, event, release_requested):
 if __name__ == "__main__":
     event_name = os.environ["GITHUB_EVENT_NAME"]
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    jobs = scope(event_name, event, os.environ.get("RELEASE_PREFLIGHT", ""))
+    jobs = scope(event_name, event, os.environ.get("RELEASE_PREFLIGHT", ""),
+                 qualification=os.environ.get("QUALIFICATION") == "true")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         for name, enabled in jobs.items():
             print(f"{name}={str(enabled).lower()}", file=output)

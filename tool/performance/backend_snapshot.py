@@ -7,6 +7,7 @@ import json
 import math
 import os
 import platform
+import shutil
 import socket
 import statistics
 import subprocess
@@ -42,11 +43,14 @@ from sync_test_support import ALICE_TOKEN, TEST_DIGESTS
 
 
 @contextmanager
-def disposable_mongo(executable, *, replica_set=False):
+def disposable_mongo(executable, *, replica_set=False, data_snapshot=None):
     executable = str(Path(executable).resolve(strict=True))
     with tempfile.TemporaryDirectory(prefix="momentum-perf-mongo-") as directory:
         db_path = Path(directory) / "data"
-        db_path.mkdir()
+        if data_snapshot is None:
+            db_path.mkdir()
+        else:
+            shutil.copytree(data_snapshot, db_path)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
