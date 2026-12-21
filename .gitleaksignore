@@ -1,2 +1,5 @@
 # Public Qwen GGUF SHA-256 previously used as a cache key in checks.yml.
 c8ea89b8311ce40856d0e620900799fe818df0a6:.github/workflows/checks.yml:generic-api-key:355
+
+# Public Whisper vocabulary SHA-256 recorded in the AOT speech benchmark.
+695ea2b08dad848597f7f558b12113ab2b9b5e88:docs/performance/phase08/windows-speech-aot.json:generic-api-key:15
