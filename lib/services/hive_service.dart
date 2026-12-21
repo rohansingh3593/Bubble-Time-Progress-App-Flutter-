@@ -676,13 +676,18 @@ class HiveService {
     return operation;
   }
 
-  Future<void> pullCloudTasks() async {
+  Future<void> pullCloudTasks() => _pullCloudTasks(onlyIfRequested: false);
+
+  Future<void> _pullCloudTasks({required bool onlyIfRequested}) async {
     final apiClient = _cloudApiClient;
     final owner = _cloudOwner;
     if (apiClient == null || owner == null || !_hasCloudSession) return;
     try {
       await _queueCloudOperation(() async {
-        if (!identical(apiClient, _cloudApiClient) || _cloudRecovery != null) {
+        // A previous pull may have handled all requests while this one waited.
+        if (!identical(apiClient, _cloudApiClient) ||
+            _cloudRecovery != null ||
+            (onlyIfRequested && !_refreshRequested)) {
           return;
         }
         _refreshRequested = false;
@@ -739,9 +744,10 @@ class HiveService {
   }
 
   void _scheduleCloudPull() {
+    _refreshRequested = true;
     _cloudPullDebounce?.cancel();
     _cloudPullDebounce = Timer(const Duration(milliseconds: 220), () {
-      unawaited(pullCloudTasks());
+      unawaited(_pullCloudTasks(onlyIfRequested: true));
     });
   }
 
@@ -1082,7 +1088,7 @@ class HiveService {
     return task.copyWith(task: task.task.trim(), steps: taskSteps(task));
   }
 
-  List<Task> _dedupeRecurringTasksForDate(List<Task> tasks) {
+  List<Task> _dedupeRecurringTasksForDate(Iterable<Task> tasks) {
     final result = <Task>[];
     final recurringIndex = <String, int>{};
 
@@ -1125,7 +1131,8 @@ class HiveService {
   int get legacyCloudConflictCount => _legacyCloudConflicts.length;
 
   String _formatKey(DateTime date) {
-    return date.toIso8601String().split('T').first;
+    final text = date.toIso8601String();
+    return text.substring(0, text.indexOf('T'));
   }
 
   List<Task> _storedTasksForDate(DateTime date) {
@@ -1800,22 +1807,19 @@ class HiveService {
     await recalculateProductivitySnapshotForDate(day);
   }
 
-  List<JournalEntry> getAllJournalEntries() {
-    final entries = <JournalEntry>[];
-
+  Iterable<JournalEntry> _journalEntries() sync* {
     for (final key in _box.keys) {
       if (key is! String || !key.startsWith(_journalPrefix)) continue;
       final dateText = key.substring(_journalPrefix.length);
       final parsedDate = DateTime.tryParse(dateText);
       final raw = _box.get(key);
       if (parsedDate == null || raw == null) continue;
-      entries
-          .add(JournalEntry.fromStorageList(raw.cast<dynamic>(), parsedDate));
+      yield JournalEntry.fromStorageList(raw.cast<dynamic>(), parsedDate);
     }
-
-    entries.sort((a, b) => b.date.compareTo(a.date));
-    return entries;
   }
+
+  List<JournalEntry> getAllJournalEntries() =>
+      _journalEntries().toList()..sort((a, b) => b.date.compareTo(a.date));
 
   String _journeyKey(String id) {
     return '$_journeyPrefix$id';
@@ -3082,6 +3086,9 @@ class HiveService {
 
   Future<void> refreshProductivitySnapshotsFromTasks(
       {bool onlyMissing = false}) async {
+    // A current database usually has a snapshot for every represented day.
+    // Check their keys before projecting the entire task and journal history.
+    if (onlyMissing && !_hasPendingProductivitySnapshots()) return;
     final tasks = getAllTasksByDate();
     final dates = {
       for (final day in tasks.keys)
@@ -3118,6 +3125,18 @@ class HiveService {
           lifetime: lifetime);
       await _box.delete(dirtyProductivityKey(_formatKey(entry.key)));
     }
+  }
+
+  bool _hasPendingProductivitySnapshots() {
+    bool hasSnapshot(DateTime date) => _box.containsKey(_productivityKey(date));
+
+    if (!hasSnapshot(DateTime.now())) return true;
+    for (final key in _box.keys.whereType<String>()) {
+      if (key.startsWith(_dirtyProductivityPrefix)) return true;
+      final date = parseHiveTaskBucket(key);
+      if (date != null && !hasSnapshot(date)) return true;
+    }
+    return _journalEntries().any((entry) => !hasSnapshot(entry.date));
   }
 
   Future<ProductivitySnapshot> recalculateProductivitySnapshotForDate(
@@ -3453,7 +3472,9 @@ class HiveService {
     };
   }
 
-  Map<DateTime, List<Task>> getAllTasksByDate() {
+  /// Returns the visible task buckets. Consumers such as task search can skip
+  /// the derived Daily Journal tasks by setting [includeJournal] to false.
+  Map<DateTime, List<Task>> getAllTasksByDate({bool includeJournal = true}) {
     final result = <DateTime, List<Task>>{};
     final move = _visibleTaskMove();
 
@@ -3469,18 +3490,17 @@ class HiveService {
       final day = DateTime(parsedDate.year, parsedDate.month, parsedDate.day);
       final hiddenId =
           move != null && move.sourceKeys.contains(key) ? move.taskId : null;
-      result[day] = [
-        ..._dedupeRecurringTasksForDate(
-          tasks
-              .cast<Task>()
-              .where(
-                  (task) => task.id != hiddenId && !_isDailyJournalTask(task))
-              .map((task) => _withStoredCalendarDate(task, day))
-              .toList(),
-        ),
-        _dailyJournalTaskForDate(day),
-      ];
+      final projected = _dedupeRecurringTasksForDate(
+        tasks
+            .cast<Task>()
+            .where((task) => task.id != hiddenId && !_isDailyJournalTask(task))
+            .map((task) => _withStoredCalendarDate(task, day)),
+      );
+      if (includeJournal) projected.add(_dailyJournalTaskForDate(day));
+      result[day] = projected;
     }
+
+    if (!includeJournal) return result;
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);

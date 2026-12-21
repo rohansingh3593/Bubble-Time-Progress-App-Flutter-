@@ -106,8 +106,10 @@ class _TaskScreenState extends State<TaskScreen> {
                   padding: const EdgeInsets.all(16),
                   child: TextField(
                       controller: _search,
-                      onChanged: (value) =>
-                          setState(() => _query = value.trim().toLowerCase()),
+                      onChanged: (value) {
+                        final query = value.trim().toLowerCase();
+                        if (query != _query) setState(() => _query = query);
+                      },
                       decoration: InputDecoration(
                           labelText: 'Search tasks',
                           prefixIcon: const Icon(Icons.search),
@@ -158,20 +160,17 @@ class _TaskScreenState extends State<TaskScreen> {
                   child: ValueListenableBuilder(
                       valueListenable: widget.hiveService.getBoxListenable(),
                       builder: (context, _, __) {
+                        final today = DateUtils.dateOnly(DateTime.now());
                         final tasks = widget.hiveService
-                            .getAllTasksByDate()
+                            .getAllTasksByDate(includeJournal: false)
                             .values
                             .expand((tasks) => tasks)
                             .where((task) {
-                          if (widget.hiveService.isDailyJournalTask(task)) {
-                            return false;
-                          }
                           if (!task.task.toLowerCase().contains(_query)) {
                             return false;
                           }
                           final complete =
                               task.done || task.status == 'Completed';
-                          final today = DateUtils.dateOnly(DateTime.now());
                           final due = DateUtils.dateOnly(task.dueDate);
                           final active = !complete &&
                               task.status != 'Cancelled' &&

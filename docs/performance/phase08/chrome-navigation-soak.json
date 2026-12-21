@@ -1,0 +1,485 @@
+{
+  "environment": {
+    "chrome": "159.0.8154.112",
+    "os": "win32 10.0.26300",
+    "arch": "x64",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "logicalCpus": 16,
+    "memoryBytes": 16849948672,
+    "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+    "sourceState": "working-tree",
+    "buildMode": "release",
+    "flutter": "3.50.2",
+    "dart": "3.14.2",
+    "network": "loopback only, HTTP cache and service worker disabled",
+    "datasetTasks": 0,
+    "trials": 1,
+    "warmups": 0
+  },
+  "freshContext": {
+    "samples": [
+      {
+        "firstFrameMs": 1894.9000000357628,
+        "todayReadyMs": 2361.5,
+        "usedJSHeapBytes": 43564374,
+        "blockedFontErrors": 1
+      }
+    ],
+    "summary": {
+      "firstFrameMs": {
+        "median": 1894.9000000357628,
+        "p95": 1894.9000000357628,
+        "max": 1894.9000000357628
+      },
+      "todayReadyMs": {
+        "median": 2361.5,
+        "p95": 2361.5,
+        "max": 2361.5
+      },
+      "usedJSHeapBytes": {
+        "median": 43564374,
+        "p95": 43564374,
+        "max": 43564374
+      },
+      "blockedFontErrors": {
+        "median": 1,
+        "p95": 1,
+        "max": 1
+      }
+    }
+  },
+  "jsBuildSha256": "fa30b43508375c2b4ebb56b1a26116879b2daba0cf2c55d468fab5feac0df964",
+  "navigation": {
+    "viewport": {
+      "width": 480,
+      "height": 820
+    },
+    "order": [
+      "Plan",
+      "Progress",
+      "More",
+      "Today"
+    ],
+    "warmupCycles": 2,
+    "cycles": 35,
+    "transitions": 140,
+    "cyclePeriodMs": 1800,
+    "elapsedMs": 61918,
+    "sampleEveryCycles": 5,
+    "browserApplicationErrors": 0,
+    "samples": [
+      {
+        "planMs": 157.5,
+        "progressMs": 143.67,
+        "moreMs": 147.25,
+        "todayMs": 129.34
+      },
+      {
+        "planMs": 144.16,
+        "progressMs": 141.76,
+        "moreMs": 138.76,
+        "todayMs": 135.85
+      },
+      {
+        "planMs": 132.65,
+        "progressMs": 128.87,
+        "moreMs": 130.09,
+        "todayMs": 132.44
+      },
+      {
+        "planMs": 128.61,
+        "progressMs": 128.44,
+        "moreMs": 122.46,
+        "todayMs": 104.04
+      },
+      {
+        "planMs": 123.44,
+        "progressMs": 138.12,
+        "moreMs": 133.31,
+        "todayMs": 126.22
+      },
+      {
+        "planMs": 127.56,
+        "progressMs": 128.14,
+        "moreMs": 122.19,
+        "todayMs": 115.05
+      },
+      {
+        "planMs": 130.27,
+        "progressMs": 138.33,
+        "moreMs": 165.62,
+        "todayMs": 145.27
+      },
+      {
+        "planMs": 125.01,
+        "progressMs": 128.51,
+        "moreMs": 133.18,
+        "todayMs": 135.54
+      },
+      {
+        "planMs": 128.64,
+        "progressMs": 118.39,
+        "moreMs": 133.77,
+        "todayMs": 118.11
+      },
+      {
+        "planMs": 127.85,
+        "progressMs": 140.7,
+        "moreMs": 158.02,
+        "todayMs": 148.53
+      },
+      {
+        "planMs": 136.68,
+        "progressMs": 137.89,
+        "moreMs": 145.34,
+        "todayMs": 181.09
+      },
+      {
+        "planMs": 187.95,
+        "progressMs": 189.52,
+        "moreMs": 171.11,
+        "todayMs": 153.03
+      },
+      {
+        "planMs": 133.52,
+        "progressMs": 184.41,
+        "moreMs": 140.43,
+        "todayMs": 173.84
+      },
+      {
+        "planMs": 123.97,
+        "progressMs": 130.47,
+        "moreMs": 136.84,
+        "todayMs": 128.17
+      },
+      {
+        "planMs": 131.82,
+        "progressMs": 131.6,
+        "moreMs": 146.7,
+        "todayMs": 161.2
+      },
+      {
+        "planMs": 159.81,
+        "progressMs": 182.54,
+        "moreMs": 139.42,
+        "todayMs": 136.1
+      },
+      {
+        "planMs": 129.09,
+        "progressMs": 125.69,
+        "moreMs": 120.25,
+        "todayMs": 127.96
+      },
+      {
+        "planMs": 152.99,
+        "progressMs": 140.08,
+        "moreMs": 138.53,
+        "todayMs": 121.96
+      },
+      {
+        "planMs": 135.52,
+        "progressMs": 158.08,
+        "moreMs": 143.19,
+        "todayMs": 131.85
+      },
+      {
+        "planMs": 119.32,
+        "progressMs": 142.58,
+        "moreMs": 121.39,
+        "todayMs": 130.46
+      },
+      {
+        "planMs": 125.12,
+        "progressMs": 126.16,
+        "moreMs": 136.25,
+        "todayMs": 105.43
+      },
+      {
+        "planMs": 214.55,
+        "progressMs": 142.29,
+        "moreMs": 128.64,
+        "todayMs": 136.17
+      },
+      {
+        "planMs": 116.49,
+        "progressMs": 120.28,
+        "moreMs": 119.36,
+        "todayMs": 127.4
+      },
+      {
+        "planMs": 157.44,
+        "progressMs": 120.84,
+        "moreMs": 147.02,
+        "todayMs": 128.03
+      },
+      {
+        "planMs": 144.52,
+        "progressMs": 147.51,
+        "moreMs": 126.59,
+        "todayMs": 141.73
+      },
+      {
+        "planMs": 131.17,
+        "progressMs": 128.78,
+        "moreMs": 140.99,
+        "todayMs": 125.79
+      },
+      {
+        "planMs": 116.27,
+        "progressMs": 126.25,
+        "moreMs": 117.9,
+        "todayMs": 129.48
+      },
+      {
+        "planMs": 136.24,
+        "progressMs": 138.42,
+        "moreMs": 120.97,
+        "todayMs": 118.79
+      },
+      {
+        "planMs": 111.88,
+        "progressMs": 122.64,
+        "moreMs": 116.82,
+        "todayMs": 126.59
+      },
+      {
+        "planMs": 115.63,
+        "progressMs": 117.66,
+        "moreMs": 128.66,
+        "todayMs": 118.52
+      },
+      {
+        "planMs": 127.45,
+        "progressMs": 111.56,
+        "moreMs": 123.84,
+        "todayMs": 129.25
+      },
+      {
+        "planMs": 118.75,
+        "progressMs": 123.94,
+        "moreMs": 126.3,
+        "todayMs": 126.39
+      },
+      {
+        "planMs": 121.44,
+        "progressMs": 119.16,
+        "moreMs": 126.12,
+        "todayMs": 114.37
+      },
+      {
+        "planMs": 91.49,
+        "progressMs": 145.2,
+        "moreMs": 128.08,
+        "todayMs": 148.3
+      },
+      {
+        "planMs": 108.34,
+        "progressMs": 116.99,
+        "moreMs": 139.13,
+        "todayMs": 140.24
+      }
+    ],
+    "summary": {
+      "planMs": {
+        "median": 128.64,
+        "p95": 187.95,
+        "max": 214.55
+      },
+      "progressMs": {
+        "median": 130.47,
+        "p95": 184.41,
+        "max": 189.52
+      },
+      "moreMs": {
+        "median": 133.31,
+        "p95": 165.62,
+        "max": 171.11
+      },
+      "todayMs": {
+        "median": 129.34,
+        "p95": 173.84,
+        "max": 181.09
+      }
+    },
+    "resources": [
+      {
+        "cycle": 0,
+        "forcedGc": true,
+        "browserProcessesCpuMs": {
+          "browser": 2337,
+          "renderer": 6984,
+          "GPU": 1549,
+          "network.mojom.NetworkService": 313,
+          "storage.mojom.StorageService": 49
+        },
+        "usedJSHeapBytes": 36474352,
+        "heapCapacityBytes": 38617088,
+        "domNodes": 112,
+        "rendererTaskMs": 2212,
+        "rendererScriptMs": 2011
+      },
+      {
+        "cycle": 5,
+        "forcedGc": false,
+        "browserProcessesCpuMs": {
+          "browser": 2500,
+          "renderer": 12002,
+          "GPU": 2274,
+          "network.mojom.NetworkService": 329,
+          "storage.mojom.StorageService": 49
+        },
+        "usedJSHeapBytes": 46255716,
+        "heapCapacityBytes": 84230144,
+        "domNodes": 616,
+        "rendererTaskMs": 5710,
+        "rendererScriptMs": 5251
+      },
+      {
+        "cycle": 10,
+        "forcedGc": false,
+        "browserProcessesCpuMs": {
+          "browser": 2629,
+          "renderer": 16697,
+          "GPU": 3149,
+          "network.mojom.NetworkService": 329,
+          "storage.mojom.StorageService": 49
+        },
+        "usedJSHeapBytes": 71500108,
+        "heapCapacityBytes": 120143872,
+        "domNodes": 1456,
+        "rendererTaskMs": 9281,
+        "rendererScriptMs": 8527
+      },
+      {
+        "cycle": 15,
+        "forcedGc": false,
+        "browserProcessesCpuMs": {
+          "browser": 2865,
+          "renderer": 21518,
+          "GPU": 4129,
+          "network.mojom.NetworkService": 330,
+          "storage.mojom.StorageService": 49,
+          "chrome.mojom.UtilWin": 152
+        },
+        "usedJSHeapBytes": 68964812,
+        "heapCapacityBytes": 129056768,
+        "domNodes": 2296,
+        "rendererTaskMs": 13159,
+        "rendererScriptMs": 12011
+      },
+      {
+        "cycle": 20,
+        "forcedGc": false,
+        "browserProcessesCpuMs": {
+          "browser": 2997,
+          "renderer": 25797,
+          "GPU": 5093,
+          "network.mojom.NetworkService": 331,
+          "storage.mojom.StorageService": 49
+        },
+        "usedJSHeapBytes": 55354208,
+        "heapCapacityBytes": 128532480,
+        "domNodes": 952,
+        "rendererTaskMs": 16885,
+        "rendererScriptMs": 15321
+      },
+      {
+        "cycle": 25,
+        "forcedGc": false,
+        "browserProcessesCpuMs": {
+          "browser": 3178,
+          "renderer": 29718,
+          "GPU": 6020,
+          "network.mojom.NetworkService": 331,
+          "storage.mojom.StorageService": 49
+        },
+        "usedJSHeapBytes": 74570752,
+        "heapCapacityBytes": 128794624,
+        "domNodes": 1789,
+        "rendererTaskMs": 20309,
+        "rendererScriptMs": 18415
+      },
+      {
+        "cycle": 30,
+        "forcedGc": false,
+        "browserProcessesCpuMs": {
+          "browser": 3294,
+          "renderer": 33669,
+          "GPU": 6803,
+          "network.mojom.NetworkService": 331,
+          "storage.mojom.StorageService": 50
+        },
+        "usedJSHeapBytes": 65395264,
+        "heapCapacityBytes": 130367488,
+        "domNodes": 616,
+        "rendererTaskMs": 23465,
+        "rendererScriptMs": 21233
+      },
+      {
+        "cycle": 35,
+        "forcedGc": false,
+        "browserProcessesCpuMs": {
+          "browser": 3440,
+          "renderer": 37338,
+          "GPU": 7630,
+          "network.mojom.NetworkService": 337,
+          "storage.mojom.StorageService": 53
+        },
+        "usedJSHeapBytes": 78513756,
+        "heapCapacityBytes": 130891776,
+        "domNodes": 1453,
+        "rendererTaskMs": 26662,
+        "rendererScriptMs": 24119
+      }
+    ],
+    "finalAfterGc": {
+      "cycle": 35,
+      "forcedGc": true,
+      "browserProcessesCpuMs": {
+        "browser": 3444,
+        "renderer": 37899,
+        "GPU": 7699,
+        "network.mojom.NetworkService": 337,
+        "storage.mojom.StorageService": 53
+      },
+      "usedJSHeapBytes": 42043812,
+      "heapCapacityBytes": 47529984,
+      "domNodes": 112,
+      "rendererTaskMs": 27007,
+      "rendererScriptMs": 24224
+    },
+    "peakSampledJSHeapBytes": 78513756,
+    "rendererTaskMs": 24450,
+    "rendererScriptMs": 22108
+  },
+  "procedure": {
+    "fixture": "Fresh empty Chrome context with loopback-only requests and service workers blocked",
+    "timing": "Playwright wall time from a pointer click to the destination accessibility marker becoming visible",
+    "navigationY": 780,
+    "targets": [
+      {
+        "view": "Plan",
+        "x": 180,
+        "marker": "heading Plan"
+      },
+      {
+        "view": "Progress",
+        "x": 300,
+        "marker": "heading Progress"
+      },
+      {
+        "view": "More",
+        "x": 420,
+        "marker": "heading More"
+      },
+      {
+        "view": "Today",
+        "x": 60,
+        "marker": "button Add task"
+      }
+    ],
+    "resources": "DevTools Performance renderer counters and SystemInfo process CPU, sampled every five cycles",
+    "garbageCollection": "Forced immediately after warmup and again after 750 ms of idle following the measured run",
+    "scope": "Single release-browser smoke run. Timings include Playwright overhead and are not a baseline comparison."
+  }
+}

@@ -1,0 +1,319 @@
+{
+  "environment": {
+    "label": "phase-08",
+    "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+    "route_source_sha256": "b9b8481591f4ec42ebd93f18dc6091ab1feeea8a5387234e9a04697fbcd65e2f",
+    "build_mode": "Python FastAPI in-process host test client",
+    "network": "ASGI in-process; MongoDB loopback only",
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpus": 16,
+    "python": "3.12.0",
+    "fastapi": "0.168.2",
+    "starlette": "1.10.0",
+    "pymongo": "4.20.3",
+    "mongodb": "9.0.9",
+    "warmup_samples": 5,
+    "measured_samples": 25,
+    "fixture": "Equal counts of Alice and Bob tasks with completion, recurrence, and checklist fields"
+  },
+  "execution_stats": {
+    "tasks_per_owner": 10000,
+    "owner_snapshot": {
+      "nReturned": 10000,
+      "totalKeysExamined": 10000,
+      "totalDocsExamined": 10000,
+      "executionTimeMillis": 31,
+      "stages": [
+        {
+          "stage": "FETCH"
+        },
+        {
+          "stage": "IXSCAN",
+          "indexName": "user_id_1_task_id_1"
+        }
+      ]
+    },
+    "owner_task": {
+      "nReturned": 1,
+      "totalKeysExamined": 1,
+      "totalDocsExamined": 1,
+      "executionTimeMillis": 6,
+      "stages": [
+        {
+          "stage": "FETCH"
+        },
+        {
+          "stage": "IXSCAN",
+          "indexName": "user_id_1_task_id_1"
+        }
+      ]
+    }
+  },
+  "snapshot_by_tasks_per_owner": {
+    "100": {
+      "latency": {
+        "samples_us": [
+          10905,
+          10206,
+          10463,
+          9917,
+          9726,
+          11000,
+          12844,
+          9555,
+          10717,
+          11039,
+          11351,
+          10446,
+          12043,
+          11504,
+          10740,
+          11160,
+          11988,
+          11011,
+          11941,
+          25934,
+          11775,
+          10725,
+          11104,
+          12067,
+          12935
+        ],
+        "median_us": 11039,
+        "p95_us": 12935
+      },
+      "python_process_cpu": {
+        "samples_us": [
+          0,
+          15625,
+          0,
+          15625,
+          0,
+          15625,
+          15625,
+          15625,
+          0,
+          15625,
+          0,
+          31250,
+          0,
+          15625,
+          15625,
+          15625,
+          15625,
+          0,
+          15625,
+          15625,
+          15625,
+          0,
+          15625,
+          31250,
+          15625
+        ],
+        "median_us": 15625,
+        "p95_us": 31250
+      },
+      "response_bytes": 44347,
+      "matching_records_verified": 100
+    },
+    "1000": {
+      "latency": {
+        "samples_us": [
+          31570,
+          30968,
+          24212,
+          32417,
+          28726,
+          68174,
+          26041,
+          24226,
+          30253,
+          31711,
+          30001,
+          32027,
+          33572,
+          30205,
+          28547,
+          26916,
+          24341,
+          30814,
+          31752,
+          30643,
+          27058,
+          22593,
+          28234,
+          25013,
+          60029
+        ],
+        "median_us": 30205,
+        "p95_us": 60029
+      },
+      "python_process_cpu": {
+        "samples_us": [
+          15625,
+          31250,
+          31250,
+          31250,
+          15625,
+          93750,
+          15625,
+          15625,
+          31250,
+          31250,
+          15625,
+          46875,
+          31250,
+          15625,
+          31250,
+          15625,
+          31250,
+          31250,
+          15625,
+          31250,
+          15625,
+          31250,
+          31250,
+          31250,
+          62500
+        ],
+        "median_us": 31250,
+        "p95_us": 62500
+      },
+      "response_bytes": 444082,
+      "matching_records_verified": 1000
+    },
+    "5000": {
+      "latency": {
+        "samples_us": [
+          187670,
+          137557,
+          148186,
+          127218,
+          229351,
+          126970,
+          128352,
+          130114,
+          196579,
+          136789,
+          129867,
+          132283,
+          204041,
+          104744,
+          119976,
+          100477,
+          212904,
+          97694,
+          108434,
+          133304,
+          223393,
+          130259,
+          127551,
+          135138,
+          285538
+        ],
+        "median_us": 132283,
+        "p95_us": 229351
+      },
+      "python_process_cpu": {
+        "samples_us": [
+          187500,
+          109375,
+          125000,
+          109375,
+          218750,
+          93750,
+          125000,
+          109375,
+          187500,
+          109375,
+          109375,
+          109375,
+          171875,
+          78125,
+          93750,
+          78125,
+          171875,
+          78125,
+          93750,
+          109375,
+          187500,
+          109375,
+          125000,
+          109375,
+          218750
+        ],
+        "median_us": 109375,
+        "p95_us": 218750
+      },
+      "response_bytes": 2224683,
+      "matching_records_verified": 5000
+    },
+    "10000": {
+      "latency": {
+        "samples_us": [
+          434911,
+          291764,
+          435236,
+          320547,
+          607766,
+          622558,
+          536311,
+          361539,
+          419592,
+          274998,
+          506866,
+          325972,
+          375661,
+          282447,
+          370208,
+          271193,
+          324013,
+          262639,
+          381404,
+          277833,
+          468480,
+          271680,
+          387753,
+          277516,
+          466614
+        ],
+        "median_us": 370208,
+        "p95_us": 607766
+      },
+      "python_process_cpu": {
+        "samples_us": [
+          234375,
+          187500,
+          265625,
+          140625,
+          250000,
+          218750,
+          218750,
+          171875,
+          281250,
+          218750,
+          296875,
+          218750,
+          281250,
+          250000,
+          328125,
+          218750,
+          281250,
+          218750,
+          359375,
+          187500,
+          328125,
+          187500,
+          343750,
+          234375,
+          375000
+        ],
+        "median_us": 234375,
+        "p95_us": 359375
+      },
+      "response_bytes": 4450432,
+      "matching_records_verified": 10000
+    }
+  }
+}

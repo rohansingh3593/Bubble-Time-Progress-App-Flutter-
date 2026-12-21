@@ -6,6 +6,16 @@ package=com.example.momentum.dev
 out=ci-results/android
 apk=build/app/outputs/flutter-apk/app-safe-debug.apk
 mkdir -p "$out"
+aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+
+check_apk() {
+  local built_package
+  built_package=$("$aapt" dump badging "$apk" | awk -F "'" '/^package: name=/ {print $2}') || return 1
+  if [[ $built_package != "$package" ]]; then
+    printf '::error::Android acceptance requires the isolated APK %s.\n' "$package" >&2
+    return 1
+  fi
+}
 
 redact_vm_service() {
   sed -u -E 's#((https?|wss?)://(127\.0\.0\.1|0\.0\.0\.0|localhost):[0-9]+/)[a-zA-Z0-9_=+%-]+/#\1[redacted]/#g'
@@ -21,16 +31,23 @@ finish() {
   adb -s "$device" shell am force-stop "$package" || true
   exit "$status"
 }
-trap finish EXIT
-
 clear_safe_install() {
   if adb -s "$device" shell pm path "$package" | grep -q '^package:'; then
     adb -s "$device" uninstall "$package"
   fi
 }
 
+[[ $(adb devices -l | awk -v serial="$device" '$1 == serial {print $2}') == device ]]
 [[ $(adb -s "$device" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]
 [[ $(adb -s "$device" shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
+packages=$(adb -s "$device" shell pm list packages -u | tr -d '\r')
+[[ -n "$packages" ]]
+if grep -Fxq 'package:com.example.momentum' <<< "$packages"; then
+  printf '::error::Android acceptance requires a disposable emulator without the production package.\n' >&2
+  exit 1
+fi
+check_apk
+trap finish EXIT
 adb -s "$device" logcat -c
 adb -s "$device" install -r "$apk" | tee "$out/install.log"
 activity="$package/com.example.momentum.MainActivity"
@@ -54,10 +71,9 @@ adb -s "$device" shell pidof "$package"
 adb -s "$device" shell dumpsys meminfo "$package" | awk '/TOTAL PSS/' | tee "$out/startup-memory.txt"
 
 result=0
-aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
 
 run_suite() {
-  local suite=$1 target=$2 attempt report log host_port drive_status built_package
+  local suite=$1 target=$2 attempt report log host_port drive_status
   local -a install_options=()
   shift 2
   if [[ $suite == microphone ]]; then
@@ -66,8 +82,7 @@ run_suite() {
 
   bash tool/ci/build_android_apk.sh --keep-central-fallback --no-pub --debug --flavor safe \
     --target-platform android-x64 --target "$target" "$@" | tee "$out/$suite-build.log" || return 1
-  built_package=$("$aapt" dump badging "$apk" | awk -F "'" '/^package:/ {print $2}') || return 1
-  [[ $built_package == "$package" ]] || return 1
+  check_apk || return 1
 
   for attempt in 1 2; do
     report=$suite

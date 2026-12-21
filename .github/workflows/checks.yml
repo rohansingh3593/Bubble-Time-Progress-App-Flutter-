@@ -69,6 +69,8 @@ jobs:
           bash -n tool/ci/install_android_ndk.sh
           bash -n tool/ci/install_linux_tool.sh
       - run: python3 tool/ci/check_workflow_paths.py
+      - run: python3 -m unittest discover -s tool/performance -p 'test_android*.py'
+      - run: python3 -m unittest discover -s tool/ci -p 'test_performance_ci.py'
 
   code-quality:
     name: Flutter analysis and generated code
@@ -355,7 +357,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.desktop_web == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -364,15 +366,33 @@ jobs:
         with:
           version: ${{ env.FLUTTER_VERSION }}
       - run: flutter build web --no-pub --release --no-web-resources-cdn
+      - name: Check web asset packaging
+        run: test ! -d build/web/assets/assets/offline_voice
+      - run: npm ci --prefix tool/ci/web --ignore-scripts --no-audit --no-fund
+      - name: Record web release launch samples
+        env:
+          MOMENTUM_WEB_TRIALS: '3'
+          MOMENTUM_WEB_WARMUPS: '1'
+        run: |
+          mkdir -p ci-results/web
+          export DART_VERSION
+          DART_VERSION=$(flutter --version --machine | python3 -c 'import json, sys; print(json.load(sys.stdin)["dartSdkVersion"])')
+          node tool/ci/web/smoke.mjs | tee ci-results/web/startup.json
+      - name: Run synthetic release IndexedDB workload
+        if: needs.scope.outputs.performance == 'true'
+        run: |
+          dart_version=$(flutter --version --machine | python3 -c 'import json, sys; print(json.load(sys.stdin)["dartSdkVersion"])')
+          flutter build web --no-pub --release --no-web-resources-cdn --no-wasm-dry-run \
+            --target tool/performance/web_release.dart --output "$RUNNER_TEMP/momentum-storage-performance" \
+            --dart-define="MOMENTUM_PERF_COMMIT=$GITHUB_SHA" \
+            --dart-define="MOMENTUM_PERF_FLUTTER_VERSION=$FLUTTER_VERSION" \
+            --dart-define="MOMENTUM_PERF_DART_VERSION=$dart_version"
+          node tool/ci/web/storage_performance.mjs "$RUNNER_TEMP/momentum-storage-performance" ci-results/web/storage-performance.json
       - name: Verify IndexedDB upgrade and recovery
         run: |
           mkdir -p ci-results/web
           flutter test --no-pub --platform chrome --reporter expanded \
             test/hive_migration_backup_browser_test.dart | tee ci-results/web/storage.log
-      - run: npm ci --prefix tool/ci/web --ignore-scripts --no-audit --no-fund
-      - run: |
-          mkdir -p ci-results/web
-          node tool/ci/web/smoke.mjs 2>&1 | tee ci-results/web/startup.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -450,7 +470,7 @@ jobs:
           retention-days: 14
 
   performance:
-    name: Windows synthetic performance and native speech
+    name: Windows synthetic workload and native speech diagnostics
     needs: scope
     if: needs.scope.outputs.performance == 'true'
     runs-on: windows-2022
@@ -474,7 +494,10 @@ jobs:
             --dart-define=RUN_NATIVE_VOICE_TEST=true \
             tool/performance/windows_host_test.dart test/offline_voice_native_test.dart \
             | tee ci-results/performance.log
-          python tool/ci/report_performance.py ci-results/performance.log > ci-results/performance.json
+          flutter --version --machine > "$RUNNER_TEMP/performance-sdk.json"
+          python tool/ci/report_performance.py ci-results/performance.log \
+            --commit "$GITHUB_SHA" --sdk "$RUNNER_TEMP/performance-sdk.json" \
+            > ci-results/performance.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -484,7 +507,7 @@ jobs:
 
   release-preflight:
     name: Android release preflight with temporary signing
-    needs: scope
+    needs: [scope, performance]
     if: needs.scope.outputs.release == 'true'
     runs-on: windows-2022
     timeout-minutes: 40

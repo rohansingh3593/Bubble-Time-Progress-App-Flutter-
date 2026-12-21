@@ -1,0 +1,151 @@
+{
+  "environment": "isolated Chromium synthetic IndexedDB workload",
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "build_mode": "release",
+  "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c+phase08-history-working-tree",
+  "flutter": "3.50.2",
+  "dart": "3.14.2",
+  "network": "loopback only",
+  "workload": "current snapshot readiness",
+  "warmups": 3,
+  "samples_per_metric": 25,
+  "volumes": [
+    {
+      "count": 100,
+      "samples_us": {
+        "snapshot_readiness": [
+          1600,
+          1600,
+          1701,
+          1700,
+          1600,
+          1101,
+          1000,
+          2399,
+          1100,
+          1300,
+          1100,
+          1000,
+          799,
+          1000,
+          1000,
+          1200,
+          1000,
+          900,
+          801,
+          800,
+          900,
+          800,
+          701,
+          801,
+          1000
+        ]
+      }
+    },
+    {
+      "count": 1000,
+      "samples_us": {
+        "snapshot_readiness": [
+          3300,
+          4000,
+          5700,
+          3900,
+          3399,
+          3800,
+          3300,
+          3300,
+          4200,
+          3799,
+          3600,
+          3800,
+          3700,
+          3300,
+          3301,
+          3600,
+          4101,
+          3500,
+          4400,
+          3800,
+          3100,
+          3100,
+          3500,
+          3500,
+          3099
+        ]
+      }
+    },
+    {
+      "count": 5000,
+      "samples_us": {
+        "snapshot_readiness": [
+          2800,
+          2000,
+          2099,
+          2801,
+          2299,
+          2299,
+          2400,
+          2500,
+          2200,
+          2600,
+          2400,
+          2601,
+          3000,
+          2900,
+          2200,
+          3000,
+          3100,
+          3300,
+          3200,
+          4199,
+          3099,
+          2301,
+          2901,
+          2600,
+          2400
+        ]
+      }
+    },
+    {
+      "count": 10000,
+      "samples_us": {
+        "snapshot_readiness": [
+          3200,
+          3200,
+          3400,
+          3100,
+          3200,
+          3299,
+          3099,
+          3000,
+          2900,
+          3300,
+          3000,
+          3101,
+          2900,
+          2700,
+          3000,
+          2899,
+          4099,
+          3200,
+          3200,
+          2800,
+          3400,
+          2900,
+          2900,
+          2500,
+          3199
+        ]
+      }
+    }
+  ],
+  "host": {
+    "os": "win32",
+    "version": "10.0.26300",
+    "arch": "x64",
+    "model": "12th Gen Intel(R) Core(TM) i5-12500H",
+    "logicalCpus": 16,
+    "totalMemoryBytes": 16849948672,
+    "browserVersion": "159.0.8154.112"
+  }
+}

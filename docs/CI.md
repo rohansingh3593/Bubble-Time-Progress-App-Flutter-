@@ -1,6 +1,6 @@
 # Repository checks
 
-Pull requests always run workflow validation, Flutter analysis and adapter generation, Flutter host tests, backend tests against synthetic data and disposable MongoDB, PowerShell guards, and security checks. Android, Windows, web, native Magic Todo, and performance run when the tested pull request tree changes their inputs. Merge queues, weekly schedules, and manual runs exercise the platform jobs. Pushes to `develop` and `main` run the independent host checks after merge. Feature branch pushes use the pull request run for validation.
+Pull requests always run workflow validation, Flutter analysis and adapter generation, Flutter host tests, backend tests against synthetic data and disposable MongoDB, PowerShell guards, and security checks. Android, Windows, web, native Magic Todo, and performance run when the tested pull request tree changes their inputs. Merge queues, weekly schedules, and manual runs exercise the platform jobs. Pushes to `develop` and `main` run the independent host checks after merge and run performance diagnostics when the push changes performance-sensitive inputs. Feature branch pushes use the pull request run for validation.
 
 ```mermaid
 flowchart LR
@@ -16,6 +16,7 @@ flowchart LR
   Android --> Gate
   Desktop --> Gate
   Native --> Gate
+  Performance --> Release
   Performance --> Gate
   Release --> Gate
 ```
@@ -30,10 +31,10 @@ flowchart LR
 | PowerShell and launch guards | Windows 2022 | 1–3 minutes | Script parse and guard outcomes |
 | Security and Python lint | Ubuntu 24.04 | 2–6 minutes | Redacted Gitleaks, Bandit diagnostics, and Python, Dart, web tooling, Gradle and llama.cpp advisory reports |
 | `android-acceptance` | Ubuntu 24.04 | 9–18 minutes | Safe APK metadata and checksum, install and launch logs, Flutter JSONL, failure logcat and screenshots |
-| Web release and Chrome startup | Ubuntu 24.04 | 3–8 minutes | Release compilation, first-frame timing and a failure screenshot |
+| Web release and Chrome startup | Ubuntu 24.04 | Up to 20 minutes | Web package scope, first-frame and Today readiness samples, release IndexedDB workload, browser recovery checks and a failure screenshot |
 | Windows release build and startup | Windows 2022 | 4–12 minutes | Release compilation and runner window check |
 | Windows native Magic Todo runtime | Windows 2022 | 7–20 minutes | Checksummed GGUF import, rejection and five generation cases |
-| Windows synthetic performance and native speech | Windows 2022 | 3–9 minutes | Raw samples, median and p95 across four task volumes and offline decoding |
+| Windows synthetic workload and native speech diagnostics | Windows 2022 | 3–9 minutes | Raw samples, median, p95 and maximum across four task volumes and offline decoding |
 | Android release preflight | Windows 2022 | 10–25 minutes | Production-shaped APK metadata and checksum from a disposable certificate |
 | Repository quality gate | Ubuntu 24.04 | Under 1 minute | Expected and actual result for every upstream job |
 
@@ -44,10 +45,10 @@ flowchart LR
 - The ordinary Flutter suite has one opt-in native speech test, which runs with the speech fixture in the performance job.
 - The Mongo test uses a unique database name on a loopback-only service and drops it after execution. Hive tests use temporary directories. For version rollback to a build with an older adapter, use the verified isolated snapshot restore in [storage upgrade and rollback](STORAGE_UPGRADE_AND_ROLLBACK.md).
 - Android installs only `com.example.momentum.dev` on the job emulator after verifying package, launcher, debuggable flag, release version, checksums and required native libraries across three ABIs. The emulator can exercise recorder start, cancel, navigation and reopen. Operator speech scenarios in `voice_assistant_device_test.dart` still require a physical audio test session.
-- The web smoke test uses locked Playwright Core to launch the runner's installed Chrome through DevTools pipes and report its version. It runs the release build with a fresh browser context, waits for Flutter's first frame, and captures browser errors. With Chrome installed, run `npm ci --prefix tool/ci/web` and `node tool/ci/web/smoke.mjs` after compiling the web build.
+- The web smoke test uses locked Playwright Core to launch the runner's installed Chrome through DevTools pipes. The release runs in a fresh loopback-only context and records Flutter's first frame, Today readiness and any browser errors. With Chrome installed, run `npm ci --prefix tool/ci/web` and `node tool/ci/web/smoke.mjs` after compiling the web build.
 - The Windows runtime test downloads the publisher's Apache-2.0 Qwen 1.5B fixture at an immutable revision and verifies the SHA-256 the app already accepts, including on cache hits. The smaller 0.5B fixture did not consistently produce valid results for the existing acceptance cases. CI compiles the C++ bridge with the x64 AVX2 option in Release mode against pinned llama.cpp v1.2.0, then loads that DLL from the Flutter integration test. The security job requires that OSV return no known advisory for that exact revision. Generations use an imported model in temporary application storage.
-- Performance records 25 samples per storage metric at 100, 1,000, 5,000 and 10,000 tasks, plus 12 native speech decodes. Compare reports with `python tool/ci/report_performance.py current.log --baseline previous.json` on matching runner, SDK and workload. Both median and p95 must exceed the baseline by 50% and 500 μs for the comparison to fail. The workflow gates sample completeness and correctness. Retain several hosted reports before choosing a timing baseline. Dedicated instrumentation is still needed for peak memory, live synchronization and native model token throughput on hosted runners.
-- Manual signing preflight builds the isolated `upgrade` flavor with a disposable keystore. It verifies the candidate and retains public metadata. The separately approved production workflow uses the distribution baseline and protected credentials described in the [Android release runbook](ANDROID_RELEASE.md).
+- Windows diagnostics record 25 samples per storage metric at 100, 1,000, 5,000 and 10,000 tasks, plus 12 native speech decodes. Capture `flutter --version --machine` in `sdk.json` and run `python tool/ci/report_performance.py current.log --commit SHA --sdk sdk.json --baseline previous.json` to compare runs on a matching host, SDK, build mode and fixture. Both median and p95 must exceed the baseline by 50% and 500 μs for the comparison to fail. Shared CI runs validate sample completeness and correctness. Collect the paired release or profile measurements separately using the [Phase 08 reproduction commands](PHASE_08_PERFORMANCE.md#reproduction-and-budgets).
+- Manual signing preflight requires the synthetic performance job to pass and builds the isolated `upgrade` flavor with a disposable keystore. It verifies the candidate and retains public metadata. The separately approved production workflow uses the distribution baseline and protected credentials described in the [Android release runbook](ANDROID_RELEASE.md).
 
 ## Flutter coverage gates
 

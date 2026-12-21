@@ -7,6 +7,8 @@ import re
 import subprocess
 import time
 
+from android_target import disposable_target
+
 
 def emit(metric, microseconds):
     print("MAGIC_PERF", json.dumps({"count": 0, "metric": metric,
@@ -20,22 +22,29 @@ def check_rewrite(output):
         rewrite = value["rewrite"]
         if "$42" in rewrite and "Friday" in rewrite:
             return
-    raise ValueError(f"Rewrite did not preserve amount and due date: {output}")
+    raise ValueError("Rewrite did not preserve amount and due date.")
 
 
-def android(serial, trials):
+def android(serial, trials, disposable):
     directory = "/data/local/tmp/magic_perf"
-    shell = ["adb", "-s", serial, "shell"]
+    target = disposable_target(serial, disposable)
     for trial in range(-1, trials):
         for mode in ("init", "generate"):
             files = " rewrite.txt acceptance-rewrite.gbnf" if mode == "generate" else ""
             command = (f"cd {directory} && LD_LIBRARY_PATH={directory} "
                        f"./magic_perf_model {mode} magic-perf-qwen.gguf{files}")
-            result = subprocess.check_output(shell + [command], text=True, timeout=120)
+            result = target.shell(command, timeout=120)
             if mode == "generate":
                 check_rewrite(result)
             if trial >= 0:
-                print(result.strip(), flush=True)
+                metric = f"android_ai_{mode}"
+                samples = re.findall(
+                    rf'^MAGIC_PERF \{{"count":0,"metric":"{metric}","values":\[(\d+)\]\}}$',
+                    result, re.M,
+                )
+                if len(samples) != 1:
+                    raise ValueError(f"Missing or ambiguous timing for {metric}.")
+                emit(metric, int(samples[0]))
 
 
 def windows(executable, model, trials):
@@ -69,11 +78,20 @@ if __name__ == "__main__":
     targets = parser.add_subparsers(dest="target", required=True)
     android_args = targets.add_parser("android")
     android_args.add_argument("serial")
+    android_args.add_argument("--disposable", action="store_true",
+                              help="Confirm this device and staged fixtures are disposable")
     windows_args = targets.add_parser("windows")
     windows_args.add_argument("executable")
     windows_args.add_argument("model")
     args = parser.parse_args()
+    if args.trials < 1:
+        parser.error("Provide at least one measured trial.")
     if args.target == "android":
-        android(args.serial, args.trials)
+        try:
+            android(args.serial, args.trials, args.disposable)
+        except ValueError as error:
+            parser.exit(1, f"{error}\n")
+        except (OSError, subprocess.SubprocessError):
+            parser.exit(1, "Could not verify the disposable device or execute the native fixture.\n")
     else:
         windows(args.executable, args.model, args.trials)

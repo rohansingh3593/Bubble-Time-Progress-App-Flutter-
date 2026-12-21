@@ -1,0 +1,47 @@
+{
+  "scope": "Web release packaging-only comparison",
+  "flutter": "3.50.2",
+  "dart": "3.14.2",
+  "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+  "candidate_source_state": "baseline app code with Phase 08 pubspec asset platform selection",
+  "before": {
+    "deployment_bytes": 261269993,
+    "main_dart_js_bytes": 8205094,
+    "main_dart_js_sha256": "9afce446d1ac5b54f141f21600b26a4bc540727b0ead570f6c2e7ff8425ecf4a",
+    "speech_asset_bytes": 160612118,
+    "wallpapers_sha256": {
+      "02_Emerald_Grey.png": "2bbabc0c70f57de8cfd5f48e6db828584aeb9b2e7ee76adf2531dca3efc8f332",
+      "05_Royal_Focus_Wider_Coastline.png": "575746172202ad1c9e827c76400613331425e941c6f46771337390bb0148dd46",
+      "06_Minimal_Cream.png": "03b483a9ed3c889fca3b4d1b1cde218bd040c6d86fc8bb0b80de99a8545990be",
+      "13_Midnight_Navy_Version_2.png": "473f0bff5d0c1f7aeaae843890e96406b7a105338b1418b71f80d8ffb0861020",
+      "14_Sunset_Orange_Version_2.png": "7ddaae2bc1ef443cb85e61b7501e187d05231da78032727fba3919a1a101fee3",
+      "18_Purple_Haze_Version_2.png": "fc4ffe7b745ac2124da169be1383b3b8d3b2f3d39a89f3795ead32b2cdb4386e",
+      "19_Forest_Glow_Version_2.png": "d2a8711e879a9c6f099839d97e1ca73155f7577ccdf7329c670987436dcf4aa6",
+      "21_Rose_Blush.png": "c5c8bc0c4a1e064bddae65d5eceec6cd517b00aa353b301448dac0ec2d74ff7a",
+      "22_Arctic_Blue.png": "e5160478b4dcf42dabd40bf54b724f2bd21e38f3f2d6f855136a64d6b1e551e2",
+      "23_Ocean_Teal.png": "4467cdbc82c9bd7011659b5c24e902cff3a306707b4e14b5bf995d191d16b7fc",
+      "25_Olive_Luxe.png": "b793a3f86fb7abea1cb52bf7603659139964223778a9b355156981325cc10024",
+      "26_Mocha_Earth.png": "6239c1539c0bf2aa282e2bb3efc8958ad450c615bd0ff0e61a30b0f01f0211ff"
+    }
+  },
+  "after": {
+    "deployment_bytes": 100656679,
+    "main_dart_js_bytes": 8205094,
+    "main_dart_js_sha256": "9afce446d1ac5b54f141f21600b26a4bc540727b0ead570f6c2e7ff8425ecf4a",
+    "speech_asset_bytes": 0,
+    "wallpapers_sha256": {
+      "02_Emerald_Grey.png": "2bbabc0c70f57de8cfd5f48e6db828584aeb9b2e7ee76adf2531dca3efc8f332",
+      "05_Royal_Focus_Wider_Coastline.png": "575746172202ad1c9e827c76400613331425e941c6f46771337390bb0148dd46",
+      "06_Minimal_Cream.png": "03b483a9ed3c889fca3b4d1b1cde218bd040c6d86fc8bb0b80de99a8545990be",
+      "13_Midnight_Navy_Version_2.png": "473f0bff5d0c1f7aeaae843890e96406b7a105338b1418b71f80d8ffb0861020",
+      "14_Sunset_Orange_Version_2.png": "7ddaae2bc1ef443cb85e61b7501e187d05231da78032727fba3919a1a101fee3",
+      "18_Purple_Haze_Version_2.png": "fc4ffe7b745ac2124da169be1383b3b8d3b2f3d39a89f3795ead32b2cdb4386e",
+      "19_Forest_Glow_Version_2.png": "d2a8711e879a9c6f099839d97e1ca73155f7577ccdf7329c670987436dcf4aa6",
+      "21_Rose_Blush.png": "c5c8bc0c4a1e064bddae65d5eceec6cd517b00aa353b301448dac0ec2d74ff7a",
+      "22_Arctic_Blue.png": "e5160478b4dcf42dabd40bf54b724f2bd21e38f3f2d6f855136a64d6b1e551e2",
+      "23_Ocean_Teal.png": "4467cdbc82c9bd7011659b5c24e902cff3a306707b4e14b5bf995d191d16b7fc",
+      "25_Olive_Luxe.png": "b793a3f86fb7abea1cb52bf7603659139964223778a9b355156981325cc10024",
+      "26_Mocha_Earth.png": "6239c1539c0bf2aa282e2bb3efc8958ad450c615bd0ff0e61a30b0f01f0211ff"
+    }
+  }
+}

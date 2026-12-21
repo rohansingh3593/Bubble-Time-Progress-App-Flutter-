@@ -1,0 +1,2 @@
+Snapshot corruption rejected, clean retry verified, missing database guarded.
+Verified task restored with nested steps and estimate after Chrome process restart.

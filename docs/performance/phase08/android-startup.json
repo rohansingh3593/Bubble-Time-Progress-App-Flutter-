@@ -1,0 +1,646 @@
+{
+  "benchmark": "Android profile startup on a disposable emulator",
+  "emulator": {
+    "version": "37.3.10.0",
+    "profile": "Pixel 6 x86_64, 4 virtual CPUs",
+    "host_os": "Windows-11-10.0.26300-SP0",
+    "host_cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "host_logical_cpus": 16,
+    "network_setup": "Airplane mode enabled with no active default network"
+  },
+  "build_args": [
+    "build",
+    "apk",
+    "--profile",
+    "--flavor",
+    "safe",
+    "--target-platform",
+    "android-x64",
+    "--no-pub",
+    "--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=false"
+  ],
+  "runs": {
+    "baseline": {
+      "environment": {
+        "kind": "emulator",
+        "device_model": "sdk_gphone64_x86_64",
+        "android_version": "17",
+        "android_api": "37",
+        "hardware": "ranchu",
+        "cpu_abis": "x86_64,arm64-v8a",
+        "system_memory": "MemTotal:        4006184 kB",
+        "flutter_version": "3.50.2",
+        "dart_version": "3.14.2",
+        "build_mode": "profile",
+        "apk_sha256": "b00203fc7923f017c53da8ed9909960515bf2ace47dd411a1d247f0a0cd50392",
+        "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+        "source_state": "checkout",
+        "package": "com.example.momentum.profile",
+        "network": "offline",
+        "task_count": 0,
+        "warmups": 3,
+        "trials": 25,
+        "timer": "Android ActivityManager TotalTime"
+      },
+      "results": {
+        "android_cold": {
+          "samples_us": [
+            2318000,
+            2128000,
+            2192000,
+            2239000,
+            2356000,
+            2451000,
+            2118000,
+            2446000,
+            2469000,
+            2025000,
+            2731000,
+            2437000,
+            2455000,
+            2261000,
+            2383000,
+            2519000,
+            2305000,
+            2352000,
+            2301000,
+            2170000,
+            2314000,
+            2354000,
+            3164000,
+            3629000,
+            4284000
+          ],
+          "median_us": 2354000,
+          "p95_us": 3629000
+        },
+        "android_warm": {
+          "samples_us": [
+            1391000,
+            1531000,
+            1428000,
+            1235000,
+            1356000,
+            1388000,
+            1292000,
+            1345000,
+            1422000,
+            1432000,
+            1238000,
+            1380000,
+            1399000,
+            1323000,
+            1520000,
+            1364000,
+            1378000,
+            1474000,
+            1408000,
+            1262000,
+            1553000,
+            1586000,
+            1614000,
+            1627000,
+            1754000
+          ],
+          "median_us": 1399000,
+          "p95_us": 1627000
+        }
+      },
+      "post_suite_sample": {
+        "pss_kib": 133370,
+        "rss_kib": 255728,
+        "sampling_method": "One post-suite dumpsys meminfo reading. File size is base.apk only.",
+        "seconds_after_suite_log": 121.8,
+        "installed_base_apk_bytes": 266038895
+      }
+    },
+    "candidate": {
+      "environment": {
+        "kind": "emulator",
+        "device_model": "sdk_gphone64_x86_64",
+        "android_version": "17",
+        "android_api": "37",
+        "hardware": "ranchu",
+        "cpu_abis": "x86_64,arm64-v8a",
+        "system_memory": "MemTotal:        4006184 kB",
+        "flutter_version": "3.50.2",
+        "dart_version": "3.14.2",
+        "build_mode": "profile",
+        "apk_sha256": "edbd4dfdc5a98519e4a3849831187ed6e034afd2f5a52ded0377427b154d5e83",
+        "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+        "source_state": "working-tree",
+        "package": "com.example.momentum.profile",
+        "network": "offline",
+        "task_count": 0,
+        "warmups": 3,
+        "trials": 25,
+        "timer": "Android ActivityManager TotalTime"
+      },
+      "results": {
+        "android_cold": {
+          "samples_us": [
+            1830000,
+            1942000,
+            1732000,
+            1772000,
+            1752000,
+            1628000,
+            1693000,
+            1986000,
+            1577000,
+            1684000,
+            1556000,
+            1406000,
+            1608000,
+            1550000,
+            1458000,
+            1558000,
+            1452000,
+            1459000,
+            1575000,
+            1469000,
+            1657000,
+            1417000,
+            1782000,
+            1351000,
+            1501000
+          ],
+          "median_us": 1577000,
+          "p95_us": 1942000
+        },
+        "android_warm": {
+          "samples_us": [
+            1156000,
+            1346000,
+            981000,
+            954000,
+            1078000,
+            1279000,
+            927000,
+            1109000,
+            881000,
+            971000,
+            934000,
+            951000,
+            911000,
+            899000,
+            914000,
+            946000,
+            1071000,
+            921000,
+            884000,
+            844000,
+            906000,
+            808000,
+            901000,
+            994000,
+            888000
+          ],
+          "median_us": 934000,
+          "p95_us": 1279000
+        }
+      },
+      "post_suite_sample": {
+        "pss_kib": 133614,
+        "rss_kib": 255572,
+        "sampling_method": "One post-suite dumpsys meminfo reading. File size is base.apk only.",
+        "seconds_after_suite_log": 152.2,
+        "installed_base_apk_bytes": 288787477
+      }
+    }
+  },
+  "apks": {
+    "baseline": {
+      "apk_bytes": 266038895,
+      "apk_sha256": "b00203fc7923f017c53da8ed9909960515bf2ace47dd411a1d247f0a0cd50392",
+      "application_id": "com.example.momentum.profile",
+      "version_code": 2,
+      "version_name": "1.0.1-profile",
+      "gradle_elapsed_seconds": 714.6,
+      "native_library_count": 15,
+      "native_library_compressed_bytes": 124522340,
+      "native_library_uncompressed_bytes": 124522340,
+      "zip_entries": 164,
+      "zip_compressed_payload_bytes": 265890762,
+      "zip_uncompressed_payload_bytes": 332957311,
+      "zip_largest_gap_before_entry_bytes": 0,
+      "libapp_sha256": "f2bcf4c56ae7f67f8a7ff9a09221e35b8cc0d8eb3b5afd99ba1ebef0654e6f41",
+      "assets": {
+        "wallpapers": {
+          "02_Emerald_Grey.png": {
+            "bytes": 3298654,
+            "sha256": "2bbabc0c70f57de8cfd5f48e6db828584aeb9b2e7ee76adf2531dca3efc8f332"
+          },
+          "05_Royal_Focus_Wider_Coastline.png": {
+            "bytes": 3254116,
+            "sha256": "575746172202ad1c9e827c76400613331425e941c6f46771337390bb0148dd46"
+          },
+          "06_Minimal_Cream.png": {
+            "bytes": 2191654,
+            "sha256": "03b483a9ed3c889fca3b4d1b1cde218bd040c6d86fc8bb0b80de99a8545990be"
+          },
+          "13_Midnight_Navy_Version_2.png": {
+            "bytes": 2321290,
+            "sha256": "473f0bff5d0c1f7aeaae843890e96406b7a105338b1418b71f80d8ffb0861020"
+          },
+          "14_Sunset_Orange_Version_2.png": {
+            "bytes": 2601861,
+            "sha256": "7ddaae2bc1ef443cb85e61b7501e187d05231da78032727fba3919a1a101fee3"
+          },
+          "18_Purple_Haze_Version_2.png": {
+            "bytes": 3167230,
+            "sha256": "fc4ffe7b745ac2124da169be1383b3b8d3b2f3d39a89f3795ead32b2cdb4386e"
+          },
+          "19_Forest_Glow_Version_2.png": {
+            "bytes": 3373782,
+            "sha256": "d2a8711e879a9c6f099839d97e1ca73155f7577ccdf7329c670987436dcf4aa6"
+          },
+          "21_Rose_Blush.png": {
+            "bytes": 2766783,
+            "sha256": "c5c8bc0c4a1e064bddae65d5eceec6cd517b00aa353b301448dac0ec2d74ff7a"
+          },
+          "22_Arctic_Blue.png": {
+            "bytes": 2476273,
+            "sha256": "e5160478b4dcf42dabd40bf54b724f2bd21e38f3f2d6f855136a64d6b1e551e2"
+          },
+          "23_Ocean_Teal.png": {
+            "bytes": 3299407,
+            "sha256": "4467cdbc82c9bd7011659b5c24e902cff3a306707b4e14b5bf995d191d16b7fc"
+          },
+          "25_Olive_Luxe.png": {
+            "bytes": 3224956,
+            "sha256": "b793a3f86fb7abea1cb52bf7603659139964223778a9b355156981325cc10024"
+          },
+          "26_Mocha_Earth.png": {
+            "bytes": 2854876,
+            "sha256": "6239c1539c0bf2aa282e2bb3efc8958ad450c615bd0ff0e61a30b0f01f0211ff"
+          }
+        },
+        "offline_voice": {
+          "README.md": {
+            "bytes": 1058,
+            "sha256": "bbcc422f8df94f3224311484aa31d9fed4bdba94243c50f48999724666aa20bf"
+          },
+          "WHISPER_LICENSE.txt": {
+            "bytes": 1084,
+            "sha256": "328df171594796be1ffa76628981c82bdbe2e391edb0204ac37acac6a63cc852"
+          },
+          "decoder.int8.onnx": {
+            "bytes": 130672026,
+            "sha256": "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d"
+          },
+          "encoder.int8.onnx": {
+            "bytes": 29120534,
+            "sha256": "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11"
+          },
+          "manifest.json": {
+            "bytes": 705,
+            "sha256": "81f2c661996eff4d9ccc508218f575e96cd87c8ab8195905d934ca64d01e1927"
+          },
+          "tokens.txt": {
+            "bytes": 816730,
+            "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+          }
+        }
+      }
+    },
+    "candidate": {
+      "apk_bytes": 288787477,
+      "apk_sha256": "edbd4dfdc5a98519e4a3849831187ed6e034afd2f5a52ded0377427b154d5e83",
+      "application_id": "com.example.momentum.profile",
+      "version_code": 2,
+      "version_name": "1.0.1-profile",
+      "gradle_elapsed_seconds": 173.1,
+      "native_library_count": 15,
+      "native_library_compressed_bytes": 124522340,
+      "native_library_uncompressed_bytes": 124522340,
+      "zip_entries": 164,
+      "zip_compressed_payload_bytes": 265890762,
+      "zip_uncompressed_payload_bytes": 332957311,
+      "zip_largest_gap_before_entry_bytes": 22745180,
+      "libapp_sha256": "ab3259941ad068f41b13a1aff5d90d634f765025993613a75c672e4100b8fc5c",
+      "assets": {
+        "wallpapers": {
+          "02_Emerald_Grey.png": {
+            "bytes": 3298654,
+            "sha256": "2bbabc0c70f57de8cfd5f48e6db828584aeb9b2e7ee76adf2531dca3efc8f332"
+          },
+          "05_Royal_Focus_Wider_Coastline.png": {
+            "bytes": 3254116,
+            "sha256": "575746172202ad1c9e827c76400613331425e941c6f46771337390bb0148dd46"
+          },
+          "06_Minimal_Cream.png": {
+            "bytes": 2191654,
+            "sha256": "03b483a9ed3c889fca3b4d1b1cde218bd040c6d86fc8bb0b80de99a8545990be"
+          },
+          "13_Midnight_Navy_Version_2.png": {
+            "bytes": 2321290,
+            "sha256": "473f0bff5d0c1f7aeaae843890e96406b7a105338b1418b71f80d8ffb0861020"
+          },
+          "14_Sunset_Orange_Version_2.png": {
+            "bytes": 2601861,
+            "sha256": "7ddaae2bc1ef443cb85e61b7501e187d05231da78032727fba3919a1a101fee3"
+          },
+          "18_Purple_Haze_Version_2.png": {
+            "bytes": 3167230,
+            "sha256": "fc4ffe7b745ac2124da169be1383b3b8d3b2f3d39a89f3795ead32b2cdb4386e"
+          },
+          "19_Forest_Glow_Version_2.png": {
+            "bytes": 3373782,
+            "sha256": "d2a8711e879a9c6f099839d97e1ca73155f7577ccdf7329c670987436dcf4aa6"
+          },
+          "21_Rose_Blush.png": {
+            "bytes": 2766783,
+            "sha256": "c5c8bc0c4a1e064bddae65d5eceec6cd517b00aa353b301448dac0ec2d74ff7a"
+          },
+          "22_Arctic_Blue.png": {
+            "bytes": 2476273,
+            "sha256": "e5160478b4dcf42dabd40bf54b724f2bd21e38f3f2d6f855136a64d6b1e551e2"
+          },
+          "23_Ocean_Teal.png": {
+            "bytes": 3299407,
+            "sha256": "4467cdbc82c9bd7011659b5c24e902cff3a306707b4e14b5bf995d191d16b7fc"
+          },
+          "25_Olive_Luxe.png": {
+            "bytes": 3224956,
+            "sha256": "b793a3f86fb7abea1cb52bf7603659139964223778a9b355156981325cc10024"
+          },
+          "26_Mocha_Earth.png": {
+            "bytes": 2854876,
+            "sha256": "6239c1539c0bf2aa282e2bb3efc8958ad450c615bd0ff0e61a30b0f01f0211ff"
+          }
+        },
+        "offline_voice": {
+          "README.md": {
+            "bytes": 1058,
+            "sha256": "bbcc422f8df94f3224311484aa31d9fed4bdba94243c50f48999724666aa20bf"
+          },
+          "WHISPER_LICENSE.txt": {
+            "bytes": 1084,
+            "sha256": "328df171594796be1ffa76628981c82bdbe2e391edb0204ac37acac6a63cc852"
+          },
+          "decoder.int8.onnx": {
+            "bytes": 130672026,
+            "sha256": "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d"
+          },
+          "encoder.int8.onnx": {
+            "bytes": 29120534,
+            "sha256": "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11"
+          },
+          "manifest.json": {
+            "bytes": 705,
+            "sha256": "81f2c661996eff4d9ccc508218f575e96cd87c8ab8195905d934ca64d01e1927"
+          },
+          "tokens.txt": {
+            "bytes": 816730,
+            "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+          }
+        }
+      }
+    },
+    "candidate_clean_repackage": {
+      "apk_bytes": 266038895,
+      "apk_sha256": "c857d44e6eb68fa8ee72f583a51447b7eb51938d7dc1a199d45a4f462b15c745",
+      "application_id": "com.example.momentum.profile",
+      "version_code": 2,
+      "version_name": "1.0.1-profile",
+      "gradle_elapsed_seconds": 23.5,
+      "native_library_count": 15,
+      "native_library_compressed_bytes": 124522340,
+      "native_library_uncompressed_bytes": 124522340,
+      "zip_entries": 164,
+      "zip_compressed_payload_bytes": 265890762,
+      "zip_uncompressed_payload_bytes": 332957311,
+      "zip_largest_gap_before_entry_bytes": 0,
+      "libapp_sha256": "ab3259941ad068f41b13a1aff5d90d634f765025993613a75c672e4100b8fc5c",
+      "assets": {
+        "wallpapers": {
+          "02_Emerald_Grey.png": {
+            "bytes": 3298654,
+            "sha256": "2bbabc0c70f57de8cfd5f48e6db828584aeb9b2e7ee76adf2531dca3efc8f332"
+          },
+          "05_Royal_Focus_Wider_Coastline.png": {
+            "bytes": 3254116,
+            "sha256": "575746172202ad1c9e827c76400613331425e941c6f46771337390bb0148dd46"
+          },
+          "06_Minimal_Cream.png": {
+            "bytes": 2191654,
+            "sha256": "03b483a9ed3c889fca3b4d1b1cde218bd040c6d86fc8bb0b80de99a8545990be"
+          },
+          "13_Midnight_Navy_Version_2.png": {
+            "bytes": 2321290,
+            "sha256": "473f0bff5d0c1f7aeaae843890e96406b7a105338b1418b71f80d8ffb0861020"
+          },
+          "14_Sunset_Orange_Version_2.png": {
+            "bytes": 2601861,
+            "sha256": "7ddaae2bc1ef443cb85e61b7501e187d05231da78032727fba3919a1a101fee3"
+          },
+          "18_Purple_Haze_Version_2.png": {
+            "bytes": 3167230,
+            "sha256": "fc4ffe7b745ac2124da169be1383b3b8d3b2f3d39a89f3795ead32b2cdb4386e"
+          },
+          "19_Forest_Glow_Version_2.png": {
+            "bytes": 3373782,
+            "sha256": "d2a8711e879a9c6f099839d97e1ca73155f7577ccdf7329c670987436dcf4aa6"
+          },
+          "21_Rose_Blush.png": {
+            "bytes": 2766783,
+            "sha256": "c5c8bc0c4a1e064bddae65d5eceec6cd517b00aa353b301448dac0ec2d74ff7a"
+          },
+          "22_Arctic_Blue.png": {
+            "bytes": 2476273,
+            "sha256": "e5160478b4dcf42dabd40bf54b724f2bd21e38f3f2d6f855136a64d6b1e551e2"
+          },
+          "23_Ocean_Teal.png": {
+            "bytes": 3299407,
+            "sha256": "4467cdbc82c9bd7011659b5c24e902cff3a306707b4e14b5bf995d191d16b7fc"
+          },
+          "25_Olive_Luxe.png": {
+            "bytes": 3224956,
+            "sha256": "b793a3f86fb7abea1cb52bf7603659139964223778a9b355156981325cc10024"
+          },
+          "26_Mocha_Earth.png": {
+            "bytes": 2854876,
+            "sha256": "6239c1539c0bf2aa282e2bb3efc8958ad450c615bd0ff0e61a30b0f01f0211ff"
+          }
+        },
+        "offline_voice": {
+          "README.md": {
+            "bytes": 1058,
+            "sha256": "bbcc422f8df94f3224311484aa31d9fed4bdba94243c50f48999724666aa20bf"
+          },
+          "WHISPER_LICENSE.txt": {
+            "bytes": 1084,
+            "sha256": "328df171594796be1ffa76628981c82bdbe2e391edb0204ac37acac6a63cc852"
+          },
+          "decoder.int8.onnx": {
+            "bytes": 130672026,
+            "sha256": "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d"
+          },
+          "encoder.int8.onnx": {
+            "bytes": 29120534,
+            "sha256": "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11"
+          },
+          "manifest.json": {
+            "bytes": 705,
+            "sha256": "81f2c661996eff4d9ccc508218f575e96cd87c8ab8195905d934ca64d01e1927"
+          },
+          "tokens.txt": {
+            "bytes": 816730,
+            "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+          }
+        }
+      }
+    }
+  },
+  "first_pair_order": [
+    "baseline",
+    "candidate"
+  ],
+  "first_pair_context": "Host activity differed across the two first runs.",
+  "same_assets": {
+    "wallpapers": true,
+    "offline_voice": true
+  },
+  "clean_repackage_has_same_candidate_libapp": true,
+  "clean_repackage_has_same_candidate_entry_contents": true,
+  "first_pair_timed_candidate_artifact": "candidate",
+  "repeated_measurement": {
+    "order": [
+      "candidate",
+      "baseline"
+    ],
+    "timed_candidate_artifact": "candidate_clean_repackage",
+    "host_context": "No Phase 08 APK compilation ran during the reversed repeat.",
+    "runs": {
+      "candidate": {
+        "environment": {
+          "kind": "emulator",
+          "device_model": "sdk_gphone64_x86_64",
+          "android_version": "17",
+          "android_api": "37",
+          "hardware": "ranchu",
+          "cpu_abis": "x86_64,arm64-v8a",
+          "system_memory": "MemTotal:        4006184 kB",
+          "flutter_version": "3.50.2",
+          "dart_version": "3.14.2",
+          "build_mode": "profile",
+          "apk_sha256": "c857d44e6eb68fa8ee72f583a51447b7eb51938d7dc1a199d45a4f462b15c745",
+          "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+          "source_state": "working-tree",
+          "package": "com.example.momentum.profile",
+          "network": "offline",
+          "task_count": 0,
+          "warmups": 2,
+          "trials": 10,
+          "timer": "Android ActivityManager TotalTime"
+        },
+        "results": {
+          "android_cold": {
+            "samples_us": [
+              1821000,
+              1291000,
+              1284000,
+              1370000,
+              1612000,
+              1378000,
+              1429000,
+              1462000,
+              1342000,
+              1330000
+            ],
+            "median_us": 1374000.0,
+            "p95_us": 1821000
+          },
+          "android_warm": {
+            "samples_us": [
+              737000,
+              802000,
+              878000,
+              766000,
+              957000,
+              848000,
+              860000,
+              903000,
+              814000,
+              871000
+            ],
+            "median_us": 854000.0,
+            "p95_us": 957000
+          }
+        }
+      },
+      "baseline": {
+        "environment": {
+          "kind": "emulator",
+          "device_model": "sdk_gphone64_x86_64",
+          "android_version": "17",
+          "android_api": "37",
+          "hardware": "ranchu",
+          "cpu_abis": "x86_64,arm64-v8a",
+          "system_memory": "MemTotal:        4006184 kB",
+          "flutter_version": "3.50.2",
+          "dart_version": "3.14.2",
+          "build_mode": "profile",
+          "apk_sha256": "b00203fc7923f017c53da8ed9909960515bf2ace47dd411a1d247f0a0cd50392",
+          "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+          "source_state": "checkout",
+          "package": "com.example.momentum.profile",
+          "network": "offline",
+          "task_count": 0,
+          "warmups": 2,
+          "trials": 10,
+          "timer": "Android ActivityManager TotalTime"
+        },
+        "results": {
+          "android_cold": {
+            "samples_us": [
+              1750000,
+              1708000,
+              1763000,
+              2050000,
+              1599000,
+              1493000,
+              1342000,
+              1335000,
+              1318000,
+              1344000
+            ],
+            "median_us": 1546000.0,
+            "p95_us": 2050000
+          },
+          "android_warm": {
+            "samples_us": [
+              914000,
+              820000,
+              801000,
+              1138000,
+              855000,
+              814000,
+              882000,
+              872000,
+              858000,
+              814000
+            ],
+            "median_us": 856500.0,
+            "p95_us": 1138000
+          }
+        }
+      }
+    }
+  },
+  "candidate_source_files": [
+    {
+      "path": "lib/screens/task_screen.dart",
+      "sha256": "471c069f8fb3b9e262740d7f513576301267197f927ee1730c1a6c9135556006"
+    },
+    {
+      "path": "lib/services/hive_service.dart",
+      "sha256": "bfbef8e5414f4fc06e2bbf326b771c52c6cef1e5e95c971d53bd3c46aa3dcb54"
+    },
+    {
+      "path": "pubspec.yaml",
+      "sha256": "493ec15666faef72b1a5b89b1c03dbbccc8e3a886b1af375afa104d7a84a9a9d"
+    }
+  ]
+}

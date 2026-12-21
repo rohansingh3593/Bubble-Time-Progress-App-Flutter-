@@ -1,0 +1,115 @@
+{
+  "environment": "Windows host, standalone Dart AOT PCM decoder",
+  "scope": "PCM conversion and recognizer creation, decoding, and cleanup per call",
+  "baseline_commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+  "candidate": "workspace with matching production decoder body",
+  "decoder_body_sha256": "685b1f8e3b26eed33bc7309bb6e0cce12a8199f754388fcfae36dd9fd443dcb5",
+  "os": "Windows-11-10.0.26300-SP0",
+  "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+  "logical_cpus": 16,
+  "dart": "Dart SDK version: 3.14.2 (stable) (Tue Dec 1 00:07:37 2026 -0800) on \"windows_x64\"",
+  "network": "local synthesis and local inference",
+  "model_sha256": {
+    "encoder.int8.onnx": "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11",
+    "decoder.int8.onnx": "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d",
+    "tokens.txt": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+  },
+  "fixture": {
+    "voice": "Microsoft David Desktop",
+    "reference": "Schedule a task to review the project notes tomorrow morning.",
+    "sample_rate_hz": 16000,
+    "wav_sha256": "d09d061014a4af97b54d93b54abb83228aa5773ce58fc54336f7c7f842893f73",
+    "pcm_sha256": "7bf3cddef754a38c723551b6eb16347c3e21d0e68b0e2f574294babf922be7f2",
+    "duration_seconds": 4.085
+  },
+  "warmups_per_run": 3,
+  "samples_per_run": 25,
+  "runs": [
+    {
+      "samples_us": [
+        5371463,
+        6165274,
+        5837962,
+        4063494,
+        4089226,
+        4100739,
+        4461343,
+        3958978,
+        4007764,
+        3548543,
+        3648688,
+        4561769,
+        3601350,
+        2971361,
+        3401360,
+        3004730,
+        2999668,
+        3066540,
+        3251265,
+        3435431,
+        3995813,
+        3689034,
+        4332747,
+        3748601,
+        3725027
+      ],
+      "initial_rss_bytes": 13692928,
+      "setup_before_decoding_rss_bytes": 15835136,
+      "final_rss_bytes": 70541312,
+      "peak_working_set_bytes": 373874688,
+      "process_cpu_seconds": 163.984375,
+      "median_us": 3748601,
+      "p95_us": 5837962,
+      "recognition": [
+        {
+          "text": "Schedule a task to review the project notes tomorrow morning.",
+          "count": 25,
+          "word_error_rate": 0.0
+        }
+      ]
+    },
+    {
+      "samples_us": [
+        4536133,
+        3749515,
+        3450181,
+        3400699,
+        3019904,
+        3754974,
+        3809464,
+        3147578,
+        3259496,
+        2769160,
+        2900443,
+        3271192,
+        2962537,
+        3110652,
+        5244116,
+        13901319,
+        7208878,
+        13330106,
+        12223849,
+        13693915,
+        9690238,
+        18526457,
+        11656481,
+        7315731,
+        6194140
+      ],
+      "initial_rss_bytes": 13709312,
+      "setup_before_decoding_rss_bytes": 15859712,
+      "final_rss_bytes": 63922176,
+      "peak_working_set_bytes": 373813248,
+      "process_cpu_seconds": 160.46875,
+      "median_us": 3809464,
+      "p95_us": 13901319,
+      "recognition": [
+        {
+          "text": "Schedule a task to review the project notes tomorrow morning.",
+          "count": 25,
+          "word_error_rate": 0.0
+        }
+      ]
+    }
+  ]
+}

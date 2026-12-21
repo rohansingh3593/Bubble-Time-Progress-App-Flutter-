@@ -17,7 +17,7 @@ void main() {
         await Hive.close();
         await directory.delete(recursive: true);
       });
-      final workload = TaskWorkload(count, directory);
+      final workload = TaskWorkload(count, directory.path);
       await workload.seed();
       await workload.runStorage();
       workload.report();
