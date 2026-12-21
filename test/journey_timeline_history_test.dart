@@ -118,9 +118,9 @@ void main() {
     expect(find.text('Unfinished Report'), findsNothing);
     expect(find.text(reflection), findsOneWidget);
     expect(find.text('😊'), findsOneWidget);
-    expect(find.text('89%'), findsOneWidget);
+    expect(find.text('89% productivity'), findsOneWidget);
     expect(find.text('😟'), findsOneWidget);
-    expect(find.text('33%'), findsOneWidget);
+    expect(find.text('33% productivity'), findsOneWidget);
     expect(find.text(attachment), findsOneWidget);
     expect(find.byTooltip('Delete entry'), findsNWidgets(3),
         reason: 'Only manually logged content can be deleted');
@@ -131,6 +131,20 @@ void main() {
     expect(position('Morning Update'), lessThan(position('Yesterday Note')));
     expect(position('Yesterday Note'), lessThan(position('Monthly Journey')));
     expect(position('Monthly Journey'), lessThan(position('Anxious')));
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(320, 900);
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: JourneyTimelineView(hiveService: storage),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('89% productivity'), findsOneWidget);
+    expect(find.text(reflection), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

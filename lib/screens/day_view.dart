@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'voice_tasks_screen.dart';
 import '../widgets/quick_add_task_dialog.dart';
+import '../widgets/task_command_button.dart';
 import '../widgets/task_row.dart';
 import '../widgets/period_progress_bubble_map.dart';
 import '../services/hive_service.dart';
@@ -569,13 +569,7 @@ class _DayViewState extends State<DayView> {
           ? null
           : AppBar(
               actions: [
-                IconButton(
-                    tooltip: 'Add by voice',
-                    icon: const Icon(Icons.mic),
-                    onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                            builder: (_) => VoiceTasksScreen(
-                                hiveService: widget.hiveService))))
+                TaskCommandButton(service: widget.hiveService),
               ],
               title: Row(
                 mainAxisSize: MainAxisSize.min,

@@ -123,7 +123,7 @@ void main() {
       (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    await tester.binding.setSurfaceSize(const Size(1000, 1200));
+    await tester.binding.setSurfaceSize(const Size(320, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(
         home: VoiceTasksScreen(hiveService: hive, taskService: taskService)));
@@ -131,9 +131,11 @@ void main() {
     expect(find.text('Typed task commands'), findsOneWidget);
     expect(find.text('Record a command'), findsNothing);
     expect(find.textContaining('Type your command below'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Add walk for five minutes');
+    await tester.enterText(find.widgetWithText(TextField, 'Task command'),
+        'Add walk for five minutes');
     await tester.tap(find.text('Analyse command'));
     await tester.pumpAndSettle();
+    expect(find.text('Review commands'), findsOneWidget);
     expect(find.text('Add · walk'), findsOneWidget);
     expect(taskService.tasks, isEmpty);
   });

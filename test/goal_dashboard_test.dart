@@ -32,6 +32,36 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('goal actions stay readable at 320 logical pixels and 200% text',
+      (tester) async {
+    const name = 'Restore The Family Garden Over Winter';
+    await tester.runAsync(() => storage.saveRewardGoal(RewardGoal(
+          id: 'garden',
+          name: name,
+          targetAmountRupees: 30,
+          createdAt: DateTime.now(),
+        )));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: GoalDashboardView(hiveService: storage),
+    ));
+    await tester.pumpAndSettle();
+    final addMoney = find.widgetWithText(ElevatedButton, 'Add money');
+    await tester.scrollUntilVisible(addMoney, 300);
+    expect(find.text(name), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Edit'), findsOneWidget);
+    expect(addMoney, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('goal form validates whole amounts and edits the existing goal',
       (tester) async {
     await mount(tester);

@@ -10,6 +10,7 @@ import '../models/task_estimate.dart';
 import '../screens/magic_todo/magic_todo_screen.dart';
 import '../services/hive_service.dart';
 import '../services/local_recovery.dart';
+import '../services/offline_voice_service.dart';
 import '../services/recovery_diagnostics.dart';
 import '../services/voice_task_service.dart';
 import '../utils/calendar_dates.dart';
@@ -47,10 +48,6 @@ const List<String> _projectPhaseStatusOptions = [
   'Completed',
   'Cancelled'
 ];
-const String _legacyScheduledTimeMarker = '⏰ Scheduled:';
-const String _scheduleStartMarker = '⏰ Schedule Start:';
-const String _scheduleEndMarker = '⏰ Schedule End:';
-const String _scheduleBonusMarker = '⏰ Schedule Bonus:';
 const int _defaultScheduleBonusPoints = 20;
 const List<int> _scheduleBonusOptions = [5, 10, 20, 30, 50, 75, 100];
 
@@ -78,6 +75,7 @@ Future<Task?> showTaskFormDialog(
   Future<void> Function(Task task)? onSave,
 }) async {
   final isEditing = initialTask != null;
+  final recordingSupported = OfflineVoiceService.recordingSupported;
   final taskId = initialTask?.id ?? newEntityId();
   bool saving = false;
   Task? committedTask;
@@ -91,7 +89,7 @@ Future<Task?> showTaskFormDialog(
   final initialSchedule = _parseSchedule(initialDescription);
   final nameController = TextEditingController(text: initialTask?.task ?? '');
   final descriptionController = TextEditingController(
-    text: _stripSchedule(initialDescription),
+    text: stripTaskSchedule(initialDescription),
   );
   final hiveService = HiveService.instance;
   final categories = hiveService.getCategories().toList();
@@ -349,10 +347,14 @@ Future<Task?> showTaskFormDialog(
                             spacing: 4,
                             children: [
                               TextButton.icon(
-                                icon: const Icon(Icons.mic_none_outlined),
-                                label: Text(isEditing
-                                    ? 'Update by voice'
-                                    : 'Add by voice'),
+                                  icon: Icon(recordingSupported
+                                      ? Icons.mic_none_outlined
+                                      : Icons.keyboard_outlined),
+                                  label: Text(recordingSupported
+                                      ? (isEditing
+                                          ? 'Update by voice'
+                                          : 'Add by voice')
+                                      : 'Type a command'),
                                 onPressed: saving
                                     ? null
                                     : () => useVoice(context, setDialogState),
@@ -2147,20 +2149,20 @@ _ScheduleDraft _parseSchedule(String description) {
 
   for (final line in description.split('\n')) {
     final trimmed = line.trim();
-    if (trimmed.startsWith(_scheduleStartMarker)) {
+    if (trimmed.startsWith(scheduleStartMarker)) {
       start = _parseTimeOfDay(
-          trimmed.substring(_scheduleStartMarker.length).trim());
-    } else if (trimmed.startsWith(_scheduleEndMarker)) {
+          trimmed.substring(scheduleStartMarker.length).trim());
+    } else if (trimmed.startsWith(scheduleEndMarker)) {
       end =
-          _parseTimeOfDay(trimmed.substring(_scheduleEndMarker.length).trim());
-    } else if (trimmed.startsWith(_scheduleBonusMarker)) {
+          _parseTimeOfDay(trimmed.substring(scheduleEndMarker.length).trim());
+    } else if (trimmed.startsWith(scheduleBonusMarker)) {
       bonus = int.tryParse(trimmed
-          .substring(_scheduleBonusMarker.length)
+          .substring(scheduleBonusMarker.length)
           .replaceAll('points', '')
           .trim());
-    } else if (trimmed.startsWith(_legacyScheduledTimeMarker)) {
+    } else if (trimmed.startsWith(legacyScheduledTimeMarker)) {
       legacy = _parseTimeOfDay(
-          trimmed.substring(_legacyScheduledTimeMarker.length).trim());
+          trimmed.substring(legacyScheduledTimeMarker.length).trim());
     }
   }
 
@@ -2195,20 +2197,6 @@ TimeOfDay? _parseTimeOfDay(String raw) {
   return TimeOfDay(hour: hour, minute: minute);
 }
 
-String _stripSchedule(String description) {
-  return description
-      .split('\n')
-      .where((line) {
-        final trimmed = line.trim();
-        return !trimmed.startsWith(_legacyScheduledTimeMarker) &&
-            !trimmed.startsWith(_scheduleStartMarker) &&
-            !trimmed.startsWith(_scheduleEndMarker) &&
-            !trimmed.startsWith(_scheduleBonusMarker);
-      })
-      .join('\n')
-      .trim();
-}
-
 String _mergeSchedule(
   String description, {
   required bool enabled,
@@ -2216,13 +2204,13 @@ String _mergeSchedule(
   required TimeOfDay? end,
   required int bonusPoints,
 }) {
-  final cleaned = _stripSchedule(description);
+  final cleaned = stripTaskSchedule(description);
   if (!enabled || start == null || end == null) return cleaned;
   final lines = <String>[
     if (cleaned.isNotEmpty) cleaned,
-    '$_scheduleStartMarker ${_encodeTimeOfDay(start)}',
-    '$_scheduleEndMarker ${_encodeTimeOfDay(end)}',
-    '$_scheduleBonusMarker $bonusPoints',
+    '$scheduleStartMarker ${_encodeTimeOfDay(start)}',
+    '$scheduleEndMarker ${_encodeTimeOfDay(end)}',
+    '$scheduleBonusMarker $bonusPoints',
   ];
   return lines.join('\n');
 }

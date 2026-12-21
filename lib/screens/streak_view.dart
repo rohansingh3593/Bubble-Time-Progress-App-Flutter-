@@ -617,6 +617,13 @@ class _DayActivity {
   bool get hasMeaningfulActivity =>
       completed > 0 || activityCount > 0 || journaled;
   double get ratio => total == 0 ? 0 : completed / total;
+
+  String get description {
+    if (total > 0) return '$completed of $total tasks complete';
+    if (journaled) return 'Journal entry saved';
+    if (activityCount > 0) return '$activityCount activity updates';
+    return 'No activity recorded';
+  }
 }
 
 class _StreakInfo {
@@ -1112,6 +1119,7 @@ class _ActivityHeatmapState extends State<_ActivityHeatmap> {
   Widget build(BuildContext context) {
     final stats = widget.stats;
     final yearStart = DateTime(stats.year, 1, 1);
+    final scheme = Theme.of(context).colorScheme;
 
     return Container(
       padding: EdgeInsets.all(18),
@@ -1151,18 +1159,11 @@ class _ActivityHeatmapState extends State<_ActivityHeatmap> {
                   addCalendarDays(yearStart, stats.dayOfYear - index - 1);
               final activity =
                   stats.activityByDate[date] ?? _DayActivity.empty();
-              final description = activity.total > 0
-                  ? '${activity.completed} of ${activity.total} tasks complete'
-                  : activity.journaled
-                      ? 'Journal entry saved'
-                      : activity.activityCount > 0
-                          ? '${activity.activityCount} activity updates'
-                          : 'No activity recorded';
               return ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 title: Text(_formatBoardDate(date)),
-                subtitle: Text(description),
+                subtitle: Text(activity.description),
                 trailing: activity.hasMeaningfulActivity
                     ? Icon(Icons.check_circle_outline,
                         color: Theme.of(context).colorScheme.primary)
@@ -1185,19 +1186,32 @@ class _ActivityHeatmapState extends State<_ActivityHeatmap> {
                     stats.activityByDate[date] ?? _DayActivity.empty();
                 final color = _heatColor(activity);
                 final isToday = date == stats.today;
+                final description = date.isAfter(stats.today)
+                    ? 'Upcoming date'
+                    : activity.description;
                 final label =
-                    '${_formatBoardDate(date)}: ${activity.completed} of ${activity.total} tasks complete';
+                    '${isToday ? 'Today, ' : ''}${_formatBoardDate(date)}: $description';
+                final border = isToday
+                    ? Border.all(
+                        color: ThemeData.estimateBrightnessForColor(
+                                    Color.alphaBlend(color, scheme.surface)) ==
+                                Brightness.dark
+                            ? Colors.white
+                            : Colors.black,
+                        width: 1.5,
+                      )
+                    : null;
 
                 return Semantics(
                   label: label,
                   child: Tooltip(
                     message: label,
+                    excludeFromSemantics: true,
                     child: Container(
                       decoration: BoxDecoration(
                         color: color,
                         borderRadius: BorderRadius.circular(4),
-                        border:
-                            isToday ? Border.all(color: color, width: 2) : null,
+                        border: border,
                       ),
                     ),
                   ),
@@ -1228,6 +1242,8 @@ class _WeeklyDateIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final weekStart = startOfCalendarWeek(today);
+    final scheme = Theme.of(context).colorScheme;
+    final localizations = MaterialLocalizations.of(context);
     const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     return Container(
@@ -1239,48 +1255,66 @@ class _WeeklyDateIndicator extends StatelessWidget {
           Text('This Week',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           SizedBox(height: 10),
-          Row(
-            children: List.generate(7, (index) {
-              final date = addCalendarDays(weekStart, index);
-              final isToday = _isSameDate(date, today);
-              return Expanded(
-                child: Container(
-                  margin: EdgeInsets.symmetric(horizontal: 3),
-                  padding: EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
-                    color: isToday
-                        ? AppColors.accent
-                        : Theme.of(context).colorScheme.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                        color: isToday ? AppColors.accent : Colors.black12),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        labels[index],
-                        style: TextStyle(
-                          color: isToday ? Colors.white : Colors.black54,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 11,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final requiredWidth = MediaQuery.textScalerOf(context).scale(26);
+              final columns =
+                  constraints.maxWidth / 7 >= requiredWidth + 6 ? 7 : 4;
+              return Wrap(
+                runSpacing: 6,
+                children: List.generate(7, (index) {
+                  final date = addCalendarDays(weekStart, index);
+                  final isToday = _isSameDate(date, today);
+                  return Semantics(
+                    label: isToday
+                        ? 'Today, ${localizations.formatFullDate(date)}'
+                        : localizations.formatFullDate(date),
+                    selected: isToday,
+                    excludeSemantics: true,
+                    child: SizedBox(
+                      width: constraints.maxWidth / columns,
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: isToday ? scheme.primary : scheme.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                              color: isToday
+                                  ? scheme.primary
+                                  : scheme.outlineVariant),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              labels[index],
+                              style: TextStyle(
+                                color: isToday
+                                    ? scheme.onPrimary
+                                    : scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 11,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${date.day}',
+                              style: TextStyle(
+                                color: isToday
+                                    ? scheme.onPrimary
+                                    : scheme.onSurface,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      SizedBox(height: 4),
-                      Text(
-                        '${date.day}',
-                        style: TextStyle(
-                          color: isToday
-                              ? Colors.white
-                              : Theme.of(context).colorScheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 16,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                }),
               );
-            }),
+            },
           ),
         ],
       ),

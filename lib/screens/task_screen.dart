@@ -4,7 +4,7 @@ import '../models/task_model.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/task_row.dart';
 import '../widgets/recoverable_delete.dart';
-import 'voice_tasks_screen.dart';
+import '../widgets/task_command_button.dart';
 import 'magic_todo/magic_todo_screen.dart';
 
 Future<void> openMagicTodoLanguageTools(
@@ -77,6 +77,48 @@ class _TaskScreenState extends State<TaskScreen> {
     }
   }
 
+  void _clearSearch() => setState(() {
+        _search.clear();
+        _query = '';
+      });
+
+  Widget _emptyResults(BuildContext context) {
+    final searching = _query.isNotEmpty;
+    final message = searching
+        ? 'No tasks match your search'
+        : switch (_filter) {
+            'Active' => 'No active tasks',
+            'Today' => 'No active tasks for today',
+            'Overdue' => 'No overdue tasks',
+            'Upcoming' => 'No upcoming tasks',
+            'Completed' => 'No completed tasks',
+            'Routines' => 'No routines',
+            _ => 'No tasks yet',
+          };
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 80),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium),
+            if (searching || _filter != 'All') ...[
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: searching
+                    ? _clearSearch
+                    : () => setState(() => _filter = 'All'),
+                child: Text(searching ? 'Clear search' : 'Show all tasks'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Tasks'), actions: [
@@ -85,12 +127,7 @@ class _TaskScreenState extends State<TaskScreen> {
             icon: const Icon(Icons.auto_awesome_outlined),
             onPressed: _openMagicTools,
           ),
-          IconButton(
-              tooltip: 'Add by voice',
-              icon: const Icon(Icons.mic_none_outlined),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) =>
-                      VoiceTasksScreen(hiveService: widget.hiveService))))
+          TaskCommandButton(service: widget.hiveService),
         ]),
         floatingActionButton: FloatingActionButton.extended(
             onPressed: () => showQuickAddTaskDialog(
@@ -118,10 +155,7 @@ class _TaskScreenState extends State<TaskScreen> {
                               : IconButton(
                                   tooltip: 'Clear task search',
                                   icon: const Icon(Icons.close),
-                                  onPressed: () => setState(() {
-                                        _search.clear();
-                                        _query = '';
-                                      }))))),
+                                  onPressed: _clearSearch)))),
               Semantics(
                 container: true,
                 explicitChildNodes: true,
@@ -189,12 +223,7 @@ class _TaskScreenState extends State<TaskScreen> {
                           };
                         }).toList()
                           ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
-                        if (tasks.isEmpty) {
-                          return const Center(
-                              child: Padding(
-                                  padding: EdgeInsets.all(24),
-                                  child: Text('No matching tasks')));
-                        }
+                        if (tasks.isEmpty) return _emptyResults(context);
                         return ListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
                             itemCount: tasks.length,

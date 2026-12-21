@@ -15,6 +15,7 @@ class _JournalStorage extends HiveService {
             boxName: 'journal_test', apiBaseUrl: '', webSocketUrl: '');
 
   bool blockDrafts = false;
+  bool blockDraftClears = false;
   bool blockEntries = false;
   Future<void> Function(String text)? beforeDraftWrite;
 
@@ -23,6 +24,14 @@ class _JournalStorage extends HiveService {
     if (blockDrafts) throw const FileSystemException('Draft store unavailable');
     await beforeDraftWrite?.call(text);
     await super.saveJournalDraft(date, text, mood);
+  }
+
+  @override
+  Future<void> clearJournalDraft(DateTime date) async {
+    if (blockDraftClears) {
+      throw const FileSystemException('Draft cleanup unavailable');
+    }
+    await super.clearJournalDraft(date);
   }
 
   @override
@@ -91,6 +100,7 @@ void main() {
     await tester.tap(save);
     await tester.pump();
     expect(find.text('Write a reflection before saving.'), findsOneWidget);
+    expect(find.text('Retry saving draft'), findsNothing);
 
     storage.blockDrafts = true;
     final initialDateLabel =
@@ -121,6 +131,7 @@ void main() {
     await tester.runAsync(() => tester.tap(save));
     await waitForText(tester,
         'Could not save the entry. Your writing is still here; please retry.');
+    expect(find.text('Retry saving draft'), findsNothing);
     expect(storage.getJournalEntryForDate(date), isNull);
     expect(storage.getJournalDraft(date)?['text'], '  Preserve these words.  ');
 
@@ -135,6 +146,74 @@ void main() {
     expect(entry.totalTasks, 3);
     expect(entry.productivityScore, 67);
     expect(storage.getJournalDraft(date), isNull);
+  });
+
+  testWidgets(
+      'journal opens a chosen date and preserves its draft on history navigation',
+      (tester) async {
+    final earlier = DateTime(date.year, date.month, date.day - 1);
+    const archived = 'An earlier reflection.';
+    await tester.runAsync(() => storage.saveJournalEntry(JournalEntry(
+          date: earlier,
+          mood: 'Happy',
+          reflection: archived,
+          completedTasks: 1,
+          totalTasks: 1,
+          productivityScore: 100,
+        )));
+    await mount(tester);
+
+    final field = find.byType(TextField);
+    await tester.tap(find.byTooltip('Choose journal date'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose journal date'), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(DatePickerDialog),
+        matching: find.text('${earlier.day}')));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => tester.tap(find.text('OK')));
+    await waitForText(tester, archived);
+    await tester.pumpAndSettle();
+    expect(storage.getJournalDraft(date), isNull);
+
+    await tester.runAsync(() => tester.tap(find.byTooltip('Next day')));
+    await waitForText(tester, 'New reflection');
+    const draft = 'Still working on this day.';
+    await tester.runAsync(() => tester.enterText(field, draft));
+    await waitForText(tester, 'Draft saved on this device');
+    await tester.tap(find.text('History and insights'));
+    await tester.pumpAndSettle();
+    final historyEntry = find.text(archived);
+    await tester.ensureVisible(historyEntry);
+    await tester.runAsync(() => tester.tap(historyEntry));
+    final dateLabel =
+        MaterialLocalizations.of(tester.element(field)).formatFullDate(earlier);
+    await waitForText(tester, dateLabel);
+    expect(tester.widget<TextField>(field).controller!.text, archived);
+    expect(storage.getJournalDraft(date)?['text'], draft);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('entry success survives a failure to clear its saved draft',
+      (tester) async {
+    await mount(tester);
+    const reflection = 'A saved entry with a draft copy.';
+    await tester
+        .runAsync(() => tester.enterText(find.byType(TextField), reflection));
+    await waitForText(tester, 'Draft saved on this device');
+    storage.blockDraftClears = true;
+    await tester.runAsync(() => tester.tap(find.text('Save reflection')));
+    await waitForText(tester, 'Retry draft cleanup');
+    expect(find.text('Entry saved'), findsOneWidget);
+    expect(storage.getJournalEntryForDate(date)?.reflection, reflection);
+    expect(storage.getJournalDraft(date)?['text'], reflection);
+
+    storage.blockDraftClears = false;
+    await tester.runAsync(() => tester.tap(find.text('Retry draft cleanup')));
+    await tester.pumpAndSettle();
+    expect(find.text('Retry draft cleanup'), findsNothing);
+    expect(storage.getJournalDraft(date), isNull);
+    expect(storage.getJournalEntryForDate(date)?.reflection, reflection);
   });
 
   testWidgets('journal history and undo preserve the saved reflection',

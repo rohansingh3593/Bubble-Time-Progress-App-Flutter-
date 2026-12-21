@@ -4,6 +4,10 @@ import '../models/task_step.dart';
 const List<int> taskDurationOptions = [5, 10, 15, 30, 45, 60, 75, 90, 105, 120];
 const int defaultTaskDurationMinutes = 15;
 const String taskPhaseMarker = '---PHASES---';
+const String legacyScheduledTimeMarker = '⏰ Scheduled:';
+const String scheduleStartMarker = '⏰ Schedule Start:';
+const String scheduleEndMarker = '⏰ Schedule End:';
+const String scheduleBonusMarker = '⏰ Schedule Bonus:';
 
 // Compatibility name for callers that present phases rather than steps.
 typedef TaskPhaseInfo = TaskStep;
@@ -122,6 +126,18 @@ String taskDescriptionForEditing(Task task) {
       .where((part) => part.isNotEmpty)
       .join('\n');
 }
+
+String stripTaskSchedule(String description) => description
+    .split('\n')
+    .where((line) {
+      final trimmed = line.trim();
+      return !trimmed.startsWith(legacyScheduledTimeMarker) &&
+          !trimmed.startsWith(scheduleStartMarker) &&
+          !trimmed.startsWith(scheduleEndMarker) &&
+          !trimmed.startsWith(scheduleBonusMarker);
+    })
+    .join('\n')
+    .trim();
 
 /// Kept for importing/exporting the old text format, never used for app storage.
 String serializeTaskPhase({
