@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +12,7 @@ import '../../services/hive_service.dart';
 import '../../services/magic_local_model.dart';
 import '../../services/magic_model_tools.dart';
 import '../../services/local_recovery.dart';
+import '../../services/offline_voice_service.dart';
 import 'magic_dictation_dialog.dart';
 import 'magic_focus_screen.dart';
 import 'magic_todo_layout.dart';
@@ -109,6 +109,8 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
   final _taskNameFocus = FocusNode(debugLabel: 'Magic Todo task name');
   final _optionsFocus = FocusNode(debugLabel: 'Magic Todo decision options');
   final _previewAnchor = GlobalKey();
+  late final bool _nativeModelAvailable =
+      MagicLocalModel.instance.runtimeAvailable;
   late MagicTool _tool = widget.standalone
       ? MagicTool.rewrite
       : widget.allowBreakdown
@@ -388,7 +390,8 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
         _confirming ||
         _importing ||
         _openingChild ||
-        _stale) {
+        _stale ||
+        _modelUnavailable) {
       return;
     }
     final title = widget.breakdownTarget?.name ?? _title.text.trim();
@@ -707,45 +710,20 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
     });
   }
 
-  Widget _setup(TextTheme text, ColorScheme colors) {
+  Widget _setup(TextTheme text) {
     return MagicPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.primaryContainer,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Icon(Icons.auto_awesome_outlined,
-                      color: colors.onPrimaryContainer),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Magic Todo', style: text.labelLarge),
-                    if (widget.title.trim().isNotEmpty)
-                      Semantics(
-                        header: true,
-                        child: Text(
-                            widget.breakdownTarget?.name ?? widget.title,
-                            style: text.headlineSmall),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          if (widget.title.trim().isNotEmpty) ...[
+            Semantics(
+              header: true,
+              child: Text(widget.breakdownTarget?.name ?? widget.title,
+                  style: text.headlineSmall),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (!widget.standalone && widget.title.trim().isEmpty) ...[
-            const SizedBox(height: 14),
             TextField(
               controller: _title,
               focusNode: _taskNameFocus,
@@ -756,8 +734,8 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                 if (_inputError != null) setState(() => _inputError = null);
               },
             ),
+            const SizedBox(height: 12),
           ],
-          const SizedBox(height: 16),
           Wrap(
             spacing: 8,
             runSpacing: 4,
@@ -828,6 +806,14 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
     });
   }
 
+  bool get _canGenerateWithModel =>
+      widget.generate != null ||
+      widget.startModel != null ||
+      _nativeModelAvailable;
+
+  bool get _modelUnavailable =>
+      (!_breakdown || _useModel) && !_canGenerateWithModel;
+
   Widget _settings(TextTheme text) {
     final contextLabel = switch (_tool) {
       MagicTool.rewrite => 'Text to rewrite',
@@ -838,8 +824,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
     };
     final editEnabled = !_loading && !_saving && !_importing;
     final usesModel = !_breakdown || _useModel;
-    final modelUnavailableOnWeb =
-        kIsWeb && usesModel && widget.startModel == null;
+    final modelUnavailable = _modelUnavailable;
     return MagicPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -861,12 +846,12 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
             MagicTool.decide =>
               'Compare options against the constraints you provide.',
           }),
-          if (modelUnavailableOnWeb) ...[
+          if (modelUnavailable) ...[
             const SizedBox(height: 6),
             Text(MagicLocalModel.noRuntime.message),
           ],
           if (_breakdown) ...[
-            if (kIsWeb)
+            if (!_canGenerateWithModel)
               const Text('Use rule-based starting points.')
             else
               SwitchListTile(
@@ -915,7 +900,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                 if (_inputError != null) setState(() => _inputError = null);
               },
             ),
-            if (!kIsWeb)
+            if (OfflineVoiceService.recordingSupported)
               TextButton.icon(
                 onPressed: editEnabled ? _dictate : null,
                 icon: const Icon(Icons.mic_none),
@@ -1004,6 +989,19 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
               ),
             ),
           const SizedBox(height: 14),
+          if (_loading) ...[
+            if (!MediaQuery.disableAnimationsOf(context)) ...[
+              const ExcludeSemantics(child: LinearProgressIndicator()),
+              const SizedBox(height: 8),
+            ],
+            Semantics(
+              liveRegion: true,
+              child: Text(usesModel && widget.generate == null
+                  ? 'Generating your suggestion on this device…'
+                  : 'Creating your suggestion…'),
+            ),
+            const SizedBox(height: 8),
+          ],
           Wrap(
             spacing: 10,
             runSpacing: 8,
@@ -1013,10 +1011,10 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                     onPressed: _cancelRequest,
                     child: const Text('Cancel suggestion'))
               else
-                FilledButton.tonalIcon(
+                FilledButton.icon(
                   onPressed: !editEnabled ||
                           _stale ||
-                          modelUnavailableOnWeb ||
+                          modelUnavailable ||
                           (_breakdown && _nodeLimit == 0)
                       ? null
                       : _generate,
@@ -1028,12 +1026,12 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                           ? 'Compare rewrites'
                           : _tool.action),
                 ),
-              if (usesModel && !modelUnavailableOnWeb)
+              if (usesModel && _nativeModelAvailable)
                 OutlinedButton.icon(
                   onPressed: editEnabled ? _importModel : null,
                   icon: const Icon(Icons.folder_open),
                   label: Text(
-                      _importing ? 'Verifying model?' : 'Import local model'),
+                      _importing ? 'Preparing model…' : 'Import local model'),
                 ),
               if (!widget.standalone &&
                   (widget.onApply == null || widget.onFocus != null) &&
@@ -1051,20 +1049,14 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
     );
   }
 
-  Widget _feedback(String message,
-      {bool error = false, bool progress = false}) {
+  Widget _feedback(String message, {bool error = false}) {
     final colors = Theme.of(context).colorScheme;
     return MagicPanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (progress) ...[
-            const LinearProgressIndicator(
-                semanticsLabel: 'Generating suggestion'),
-            const SizedBox(height: 12),
-          ],
           Semantics(
-            liveRegion: progress || error || _notice != null,
+            liveRegion: error || _notice != null,
             child: Text(message,
                 style:
                     TextStyle(color: error ? colors.error : colors.onSurface)),
@@ -1478,7 +1470,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _setup(text, colors),
+                              _setup(text),
                               const SizedBox(height: 12),
                               if (_estimating)
                                 MagicEstimateEditor(
@@ -1494,9 +1486,6 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                               else
                                 _settings(text),
                               const SizedBox(height: 12),
-                              if (_loading)
-                                _feedback('Creating your suggestion…',
-                                    progress: true),
                               if (_notice case final notice?) _feedback(notice),
                               if (_error case final error?)
                                 _feedback(error, error: true),
@@ -1519,6 +1508,7 @@ class _MagicTodoScreenState extends State<MagicTodoScreen>
                                   ),
                                 ),
                               if (!_estimating &&
+                                  !_modelUnavailable &&
                                   !_loading &&
                                   !_review &&
                                   _error == null &&

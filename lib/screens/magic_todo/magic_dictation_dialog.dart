@@ -7,6 +7,8 @@ import '../../services/local_recovery.dart';
 import '../../services/recovery_diagnostics.dart';
 import '../../widgets/voice_listening_indicator.dart';
 
+enum _DictationOperation { preparing, transcribing }
+
 Future<String?> showMagicDictation(BuildContext context,
         {VoiceCapture? capture}) =>
     showDialog<String>(
@@ -28,7 +30,8 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
   late final VoiceCapture _voice = widget.capture ?? OfflineVoiceService();
   Timer? _limit;
   bool _recording = false;
-  bool _busy = false;
+  _DictationOperation? _operation;
+  bool get _busy => _operation != null;
   bool _needsClose = false;
   bool _cleaningUp = false;
   String? _error;
@@ -76,7 +79,7 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
     _limit?.cancel();
     setState(() {
       _recording = false;
-      _busy = false;
+      _operation = null;
       _cleaningUp = true;
       _error = message;
     });
@@ -111,7 +114,9 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
     if (_busy || _needsClose || _cleaningUp) return;
     final request = ++_request;
     setState(() {
-      _busy = true;
+      _operation = _recording
+          ? _DictationOperation.transcribing
+          : _DictationOperation.preparing;
       _error = null;
     });
     try {
@@ -160,7 +165,7 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
                 'Could not use the microphone. Check access in device settings or type your input.'));
       }
     } finally {
-      if (mounted && request == _request) setState(() => _busy = false);
+      if (mounted && request == _request) setState(() => _operation = null);
     }
   }
 
@@ -177,10 +182,17 @@ class _MagicDictationDialogState extends State<_MagicDictationDialog>
                   maxSeconds: OfflineVoiceService.maxSeconds,
                 )
               else
-                Text(_error ??
-                    (_busy
-                        ? 'Processing on this device…'
-                        : 'Record up to 30 seconds.')),
+                Semantics(
+                  liveRegion: _busy || _error != null,
+                  child: Text(_error ??
+                      switch (_operation) {
+                        _DictationOperation.preparing =>
+                          'Preparing offline voice…',
+                        _DictationOperation.transcribing =>
+                          'Transcribing on this device…',
+                        null => 'Record up to 30 seconds.',
+                      }),
+                ),
             ],
           ),
         ),

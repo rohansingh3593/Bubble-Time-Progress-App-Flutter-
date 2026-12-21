@@ -56,12 +56,14 @@ class _JournalViewState extends State<JournalView> {
   late DateTime _selectedDate;
   String _selectedMood = 'Good';
   final _reflectionController = TextEditingController();
+  final _scrollController = ScrollController();
   Future<void> _draftWrite = Future.value();
   int _draftRevision = 0;
-  bool _loading = false;
   bool _saving = false;
   bool _allowPop = false;
   bool _leaving = false;
+  String? _draftRetryLabel;
+  String? _fieldError;
   String? _error;
   String _draftStatus = '';
 
@@ -73,17 +75,16 @@ class _JournalViewState extends State<JournalView> {
     final date = widget.initialDate ?? DateTime.now();
     _selectedDate = DateUtils.dateOnly(date);
     _loadEntry();
-    _reflectionController.addListener(_queueDraft);
   }
 
   @override
   void dispose() {
     _reflectionController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
   void _loadEntry() {
-    _loading = true;
     final saved = widget.hiveService.getJournalEntryForDate(_selectedDate);
     final draft = widget.hiveService.getJournalDraft(_selectedDate);
     final draftMood = draft?['mood'] as String?;
@@ -105,23 +106,27 @@ class _JournalViewState extends State<JournalView> {
             : 'Entry saved';
     if (draftMatchesSaved) {
       final date = _selectedDate;
+      final revision = _draftRevision;
       _draftWrite = _draftWrite.then((_) async {
         try {
           await widget.hiveService.clearJournalDraft(date);
         } catch (_) {
-          if (mounted && _selectedDate == date) {
-            setState(() => _error =
-                'Your entry is saved, but an older draft copy could not be cleared.');
+          if (mounted && _selectedDate == date && _draftRevision == revision) {
+            setState(() {
+              _error =
+                  'Your entry is saved. An older draft copy could not be cleared.';
+              _draftRetryLabel = 'Retry draft cleanup';
+            });
           }
         }
       });
     }
+    _fieldError = null;
     _error = null;
-    _loading = false;
+    _draftRetryLabel = null;
   }
 
   void _queueDraft() {
-    if (_loading) return;
     final revision = ++_draftRevision;
     final date = _selectedDate;
     final text = _reflectionController.text;
@@ -132,7 +137,9 @@ class _JournalViewState extends State<JournalView> {
         mood == saved.mood;
     setState(() {
       _draftStatus = matchesSaved ? 'Entry saved' : 'Saving draft...';
+      _fieldError = null;
       _error = null;
+      _draftRetryLabel = null;
     });
     // Serialize writes so a slow earlier write cannot replace newer typing.
     _draftWrite = _draftWrite.then((_) async {
@@ -148,35 +155,62 @@ class _JournalViewState extends State<JournalView> {
         }
       } catch (_) {
         if (mounted && date == _selectedDate && revision == _draftRevision) {
-          setState(() => _error = matchesSaved
-              ? 'Your entry is saved, but an older draft copy could not be cleared.'
-              : 'Draft could not be saved. Keep this page open and retry.');
+          setState(() {
+            _draftStatus = matchesSaved ? 'Entry saved' : 'Draft not saved';
+            _error = matchesSaved
+                ? 'Your entry is saved. An older draft copy could not be cleared.'
+                : 'Draft could not be saved. Keep this page open and retry.';
+            _draftRetryLabel =
+                matchesSaved ? 'Retry draft cleanup' : 'Retry saving draft';
+          });
         }
       }
     });
   }
 
   Future<bool> _flushDraft() async {
-    _queueDraft();
+    if (_draftRetryLabel != null) _queueDraft();
     Future<void> write;
     do {
       write = _draftWrite;
       await write;
     } while (write != _draftWrite);
-    return _error == null;
+    return _draftRetryLabel == null;
   }
 
-  Future<void> _changeDate(int days) async {
+  Future<void> _selectDate(DateTime date, {bool scrollToEditor = false}) async {
     if (_saving || _leaving) return;
+    final day = DateUtils.dateOnly(date);
+    if (day == _selectedDate) {
+      if (scrollToEditor && _scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+      return;
+    }
     _leaving = true;
     final safe = await _flushDraft();
     if (mounted && safe) {
       setState(() {
-        _selectedDate = addCalendarDays(_selectedDate, days);
+        _selectedDate = day;
         _loadEntry();
       });
+      if (scrollToEditor && _scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
     }
     _leaving = false;
+  }
+
+  Future<void> _pickDate() async {
+    if (_saving || _leaving) return;
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: clampCalendarDate(_selectedDate),
+      firstDate: firstCalendarDate,
+      lastDate: lastCalendarDate,
+      helpText: 'Choose journal date',
+    );
+    if (mounted && selected != null) await _selectDate(selected);
   }
 
   Future<void> _leave() async {
@@ -188,6 +222,7 @@ class _JournalViewState extends State<JournalView> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) Navigator.of(context).pop();
       });
+      return;
     }
     _leaving = false;
   }
@@ -196,12 +231,14 @@ class _JournalViewState extends State<JournalView> {
     if (_saving || _leaving) return;
     final reflection = _reflectionController.text.trim();
     if (reflection.isEmpty) {
-      setState(() => _error = 'Write a reflection before saving.');
+      setState(() => _fieldError = 'Write a reflection before saving.');
       return;
     }
     setState(() {
       _saving = true;
+      _fieldError = null;
       _error = null;
+      _draftRetryLabel = null;
     });
     final date = _selectedDate;
     final tasks = widget.hiveService
@@ -227,9 +264,20 @@ class _JournalViewState extends State<JournalView> {
         productivityScore:
             tasks.isEmpty ? 0 : (completed / tasks.length * 100).round(),
       ));
-      await widget.hiveService.clearJournalDraft(date);
+      String? draftWarning;
+      try {
+        await widget.hiveService.clearJournalDraft(date);
+      } catch (_) {
+        draftWarning =
+            'Your entry is saved. An older draft copy could not be cleared.';
+      }
       if (mounted) {
-        setState(() => _draftStatus = 'Entry saved');
+        setState(() {
+          _draftStatus = 'Entry saved';
+          _error = draftWarning;
+          _draftRetryLabel =
+              draftWarning == null ? null : 'Retry draft cleanup';
+        });
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Journal entry saved')));
       }
@@ -252,7 +300,7 @@ class _JournalViewState extends State<JournalView> {
       await _draftWrite;
       await widget.hiveService.deleteJournalEntry(date);
       await widget.hiveService.clearJournalDraft(date);
-      if (mounted) setState(_loadEntry);
+      if (mounted && _selectedDate == date) setState(_loadEntry);
     }, restore: () async {
       await widget.hiveService.saveJournalEntry(entry);
       if (mounted && _selectedDate == date) setState(_loadEntry);
@@ -280,70 +328,105 @@ class _JournalViewState extends State<JournalView> {
                     onPressed: _saving ? null : _saveEntry,
                     icon: Icon(Icons.check),
                     label: Text(_saving ? 'Saving...' : 'Save reflection')))),
-        body: ListView(padding: EdgeInsets.all(16), children: [
-          Row(children: [
-            IconButton(
-                tooltip: 'Previous day',
-                onPressed: _saving ? null : () => _changeDate(-1),
-                icon: Icon(Icons.chevron_left)),
-            Expanded(
-                child: Text(
-                    MaterialLocalizations.of(context)
-                        .formatFullDate(_selectedDate),
-                    textAlign: TextAlign.center)),
-            IconButton(
-                tooltip: 'Next day',
-                onPressed: _saving ? null : () => _changeDate(1),
-                icon: Icon(Icons.chevron_right)),
-          ]),
-          Semantics(
-              liveRegion: true,
-              child: Text(_draftStatus,
-                  style: Theme.of(context).textTheme.bodySmall)),
-          SizedBox(height: 12),
-          Wrap(
-              spacing: 8,
-              children: _moods
-                  .map((mood) => ChoiceChip(
-                      label: Text(mood),
-                      selected: _selectedMood == mood,
-                      onSelected: _saving
+        body: ListView(
+            controller: _scrollController,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.all(16),
+            children: [
+              Row(children: [
+                IconButton(
+                    tooltip: 'Previous day',
+                    onPressed: _saving
+                        ? null
+                        : () => _selectDate(addCalendarDays(_selectedDate, -1)),
+                    icon: Icon(Icons.chevron_left)),
+                Expanded(
+                    child: Tooltip(
+                  message: 'Choose journal date',
+                  child: TextButton(
+                    onPressed: _saving ? null : _pickDate,
+                    child: Text(
+                        MaterialLocalizations.of(context)
+                            .formatFullDate(_selectedDate),
+                        textAlign: TextAlign.center),
+                  ),
+                )),
+                IconButton(
+                    tooltip: 'Next day',
+                    onPressed: _saving
+                        ? null
+                        : () => _selectDate(addCalendarDays(_selectedDate, 1)),
+                    icon: Icon(Icons.chevron_right)),
+              ]),
+              Semantics(
+                  liveRegion: true,
+                  child: Text(_draftStatus,
+                      style: Theme.of(context).textTheme.bodySmall)),
+              SizedBox(height: 12),
+              Wrap(
+                  spacing: 8,
+                  children: _moods
+                      .map((mood) => ChoiceChip(
+                          label: Text(mood),
+                          selected: _selectedMood == mood,
+                          onSelected: _saving
+                              ? null
+                              : (_) {
+                                  setState(() => _selectedMood = mood);
+                                  _queueDraft();
+                                }))
+                      .toList()),
+              SizedBox(height: 16),
+              TextField(
+                  controller: _reflectionController,
+                  onChanged: (_) => _queueDraft(),
+                  enabled: !_saving,
+                  minLines: 8,
+                  maxLines: null,
+                  decoration: InputDecoration(
+                      labelText: 'Your reflection',
+                      hintText: 'What mattered today?',
+                      alignLabelWithHint: true,
+                      errorText: _fieldError,
+                      border: OutlineInputBorder())),
+              if (_error case final error?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(error,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  ),
+                ),
+              if (_draftRetryLabel case final label?)
+                TextButton(
+                    onPressed: _saving ? null : _flushDraft,
+                    child: Text(label)),
+              SizedBox(height: 24),
+              ExpansionTile(title: Text('History and insights'), children: [
+                Builder(builder: (context) {
+                  final entries = widget.hiveService.getAllJournalEntries();
+                  return Column(children: [
+                    _JournalAnalyticsPanel(
+                        analytics: _JournalAnalytics.fromEntries(entries)),
+                    _JournalHistory(
+                      entries: entries,
+                      tasksByDate: widget.hiveService.getAllTasksByDate(),
+                      onOpen: _saving
                           ? null
-                          : (_) {
-                              setState(() => _selectedMood = mood);
-                              _queueDraft();
-                            }))
-                  .toList()),
-          SizedBox(height: 16),
-          TextField(
-              controller: _reflectionController,
-              enabled: !_saving,
-              minLines: 8,
-              maxLines: null,
-              decoration: InputDecoration(
-                  labelText: 'Your reflection',
-                  hintText: 'What mattered today?',
-                  alignLabelWithHint: true,
-                  errorText: _error,
-                  border: OutlineInputBorder())),
-          if (_error != null)
-            TextButton(
-                onPressed: _flushDraft, child: Text('Retry saving draft')),
-          SizedBox(height: 24),
-          ExpansionTile(title: Text('History and insights'), children: [
-            _JournalAnalyticsPanel(
-                analytics: _JournalAnalytics.fromEntries(
-                    widget.hiveService.getAllJournalEntries())),
-            _JournalHistory(
-                entries: widget.hiveService.getAllJournalEntries(),
-                tasksByDate: widget.hiveService.getAllTasksByDate()),
-          ]),
-          if (widget.hiveService.getJournalEntryForDate(_selectedDate) != null)
-            TextButton.icon(
-                onPressed: _saving ? null : _deleteEntry,
-                icon: Icon(Icons.delete_outline),
-                label: Text('Delete entry')),
-        ]),
+                          : (date) => _selectDate(date, scrollToEditor: true),
+                    ),
+                  ]);
+                }),
+              ]),
+              if (widget.hiveService.getJournalEntryForDate(_selectedDate) !=
+                  null)
+                TextButton.icon(
+                    onPressed: _saving ? null : _deleteEntry,
+                    icon: Icon(Icons.delete_outline),
+                    label: Text('Delete entry')),
+            ]),
       ),
     );
   }
@@ -399,8 +482,13 @@ class _JournalAnalyticsPanel extends StatelessWidget {
 class _JournalHistory extends StatelessWidget {
   final List<JournalEntry> entries;
   final Map<DateTime, List<Task>> tasksByDate;
+  final ValueChanged<DateTime>? onOpen;
 
-  const _JournalHistory({required this.entries, required this.tasksByDate});
+  const _JournalHistory({
+    required this.entries,
+    required this.tasksByDate,
+    required this.onOpen,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -420,7 +508,8 @@ class _JournalHistory extends StatelessWidget {
           else
             ...entries.take(8).map((entry) => _HistoryTile(
                 entry: entry,
-                tasks: tasksByDate[_dateOnly(entry.date)] ?? <Task>[])),
+                tasks: tasksByDate[_dateOnly(entry.date)] ?? <Task>[],
+                onOpen: onOpen == null ? null : () => onOpen!(entry.date))),
         ],
       ),
     );
@@ -430,8 +519,9 @@ class _JournalHistory extends StatelessWidget {
 class _HistoryTile extends StatelessWidget {
   final JournalEntry entry;
   final List<Task> tasks;
+  final VoidCallback? onOpen;
 
-  const _HistoryTile({required this.entry, required this.tasks});
+  const _HistoryTile({required this.entry, required this.tasks, this.onOpen});
 
   @override
   Widget build(BuildContext context) {
@@ -439,54 +529,71 @@ class _HistoryTile extends StatelessWidget {
         ? 'No reflection text saved.'
         : entry.reflection.trim();
     final accent = _taskAccentForTasks(tasks);
-    return Container(
-      margin: EdgeInsets.only(bottom: 10),
-      padding: EdgeInsets.all(12),
-      decoration: BoxDecoration(
+    final colors = Theme.of(context).colorScheme;
+    final date =
+        MaterialLocalizations.of(context).formatCompactDate(entry.date);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: BorderSide(color: accent.withAlpha(61)),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
         color: accent.withAlpha(20),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: accent.withAlpha(61)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: accent.withAlpha(41),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            alignment: Alignment.center,
-            child:
-                Text(_emojiForMood(entry.mood), style: TextStyle(fontSize: 22)),
-          ),
-          SizedBox(width: 10),
-          Expanded(
-            child: Column(
+        shape: shape,
+        child: InkWell(
+          customBorder: shape,
+          onTap: onOpen,
+          child: Padding(
+            padding: EdgeInsets.all(12),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                    '${entry.date.month}/${entry.date.day}/${entry.date.year} • ${entry.mood}',
-                    style: TextStyle(fontWeight: FontWeight.w800)),
-                SizedBox(height: 4),
-                Text(
-                  preview,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant),
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: accent.withAlpha(41),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
+                  child: ExcludeSemantics(
+                    child: Text(_emojiForMood(entry.mood),
+                        style: const TextStyle(fontSize: 22)),
+                  ),
                 ),
-                SizedBox(height: 4),
-                Text(
-                  'Productivity: ${entry.completedTasks}/${entry.totalTasks} tasks • ${entry.productivityScore}%',
-                  style: TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w700, color: accent),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('$date • ${entry.mood}',
+                          style: TextStyle(fontWeight: FontWeight.w800)),
+                      SizedBox(height: 4),
+                      Text(
+                        preview,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'Productivity: ${entry.completedTasks}/${entry.totalTasks} tasks • ${entry.productivityScore}%',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: colors.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
                 ),
+                if (onOpen != null) const Icon(Icons.chevron_right),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

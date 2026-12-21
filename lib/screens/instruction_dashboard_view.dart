@@ -1523,6 +1523,7 @@ class _InstructionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final entry = hiveService.instructionEntryForDate(instruction, today);
+    final scheme = Theme.of(context).colorScheme;
     final color = Color(instruction.colorValue);
     final statusColor = entry?.followed == true
         ? Colors.green
@@ -1541,7 +1542,7 @@ class _InstructionCard extends StatelessWidget {
         margin: EdgeInsets.only(bottom: 12),
         padding: EdgeInsets.all(14),
         decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface.withAlpha(235),
+            color: scheme.surface.withAlpha(235),
             borderRadius: BorderRadius.circular(22),
             border: Border.all(color: color.withAlpha(46))),
         child: Row(
@@ -1554,10 +1555,29 @@ class _InstructionCard extends StatelessWidget {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(toTitleCase(instruction.name),
-                        style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: Theme.of(context).colorScheme.onSurface)),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(toTitleCase(instruction.name),
+                            style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurface)),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                              color: statusColor.withAlpha(31),
+                              borderRadius: BorderRadius.circular(999)),
+                          child: Text(toTitleCase(status),
+                              style: TextStyle(
+                                  color: scheme.onSurface,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12)),
+                        ),
+                      ],
+                    ),
                     SizedBox(height: 4),
                     Text(
                         (entry?.hasLevel == true || entry?.hasOption == true)
@@ -1565,26 +1585,13 @@ class _InstructionCard extends StatelessWidget {
                             : '${instruction.isStandalone ? 'Standalone' : 'Task-linked'} • ${instruction.repeatType} • ${instruction.options.length} options • ${hiveService.instructionCurrentStreak(instruction, today)} streak',
                         style: TextStyle(
                             fontWeight: FontWeight.w700,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant)),
+                            color: scheme.onSurfaceVariant)),
                     if (instruction.linkedTasks.isNotEmpty)
                       Text(
                           'Linked: ${_linkedTaskSummary(instruction)}${instruction.linkedPhase.isEmpty ? '' : ' • ${instruction.linkedPhase}'}',
-                          style:
-                              TextStyle(fontSize: 12, color: Colors.black45)),
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
                   ]),
-            ),
-            Container(
-              padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                  color: statusColor.withAlpha(31),
-                  borderRadius: BorderRadius.circular(999)),
-              child: Text(toTitleCase(status),
-                  style: TextStyle(
-                      color: statusColor,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12)),
             ),
           ],
         ),
@@ -1717,11 +1724,13 @@ class _PieLegendDot extends StatelessWidget {
             height: 8,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
         SizedBox(width: 4),
-        Text(label,
-            style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w800,
-                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        Flexible(
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ),
       ],
     );
   }

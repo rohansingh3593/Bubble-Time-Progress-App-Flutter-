@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -49,6 +51,25 @@ void main() {
     await tester.tap(find.text('Use in task form'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('unsupported recording opens a typed task command from the form',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    Task? result;
+    await openEditor(tester, null, (task) => result = task);
+    expect(find.text('Add by voice'), findsNothing);
+    await tester.tap(find.text('Type a command'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add task with a command'), findsOneWidget);
+    expect(find.text('Record a command'), findsNothing);
+    await tester.enterText(find.widgetWithText(TextField, 'Task command'),
+        'Add write report tomorrow for 25 minutes');
+    await tester.tap(find.text('Use in task form'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'write report'), findsOneWidget);
+    expect(result, isNull);
+  });
 
   testWidgets('an existing routine can be paused from its editor', (tester) async {
     final routine = Task(task: 'Daily reading', dueDate: day,

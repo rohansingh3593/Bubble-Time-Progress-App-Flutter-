@@ -958,16 +958,16 @@ class _GoalCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Expanded(
-                                child: Text(toTitleCase(goal.name),
-                                    style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w600,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurface))),
+                            Text(toTitleCase(goal.name),
+                                style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600,
+                                    color: theme.colorScheme.onSurface)),
                             _StatusPill(status: goal.effectiveStatus),
                           ],
                         ),
@@ -1020,25 +1020,27 @@ class _GoalCard extends StatelessWidget {
                   children: [
                     Icon(Icons.check_circle_outline, size: 16, color: success),
                     const SizedBox(width: 8),
-                    Text('Goal achieved', style: TextStyle(color: success)),
+                    Flexible(
+                      child: Text('Goal achieved',
+                          style: TextStyle(color: success)),
+                    ),
                   ],
                 ),
               ],
               SizedBox(height: 10),
-              Row(
+              OverflowBar(
+                spacing: 8,
+                overflowSpacing: 8,
                 children: [
-                  Expanded(
-                      child: OutlinedButton.icon(
-                          onPressed: onEdit,
-                          icon: Icon(Icons.edit_outlined),
-                          label: Text('Edit'))),
-                  SizedBox(width: 8),
-                  Expanded(
-                      child: ElevatedButton.icon(
-                          onPressed:
-                              availableBalance > 0 && !achieved ? onFund : null,
-                          icon: Icon(Icons.add_card_outlined),
-                          label: Text('Add money'))),
+                  OutlinedButton.icon(
+                      onPressed: onEdit,
+                      icon: Icon(Icons.edit_outlined),
+                      label: Text('Edit')),
+                  ElevatedButton.icon(
+                      onPressed:
+                          availableBalance > 0 && !achieved ? onFund : null,
+                      icon: Icon(Icons.add_card_outlined),
+                      label: Text('Add money')),
                 ],
               ),
               if (goal.history.isNotEmpty) ...[
@@ -1071,11 +1073,12 @@ class _StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final color = switch (status) {
       RewardGoal.statusAchieved => Colors.green,
       RewardGoal.statusPaused => Colors.orange,
       RewardGoal.statusCancelled => Colors.red,
-      _ => Theme.of(context).colorScheme.primary,
+      _ => scheme.primary,
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1084,7 +1087,9 @@ class _StatusPill extends StatelessWidget {
           borderRadius: BorderRadius.circular(4)),
       child: Text(status,
           style: TextStyle(
-              color: color, fontWeight: FontWeight.w600, fontSize: 12)),
+              color: scheme.onSurface,
+              fontWeight: FontWeight.w600,
+              fontSize: 12)),
     );
   }
 }

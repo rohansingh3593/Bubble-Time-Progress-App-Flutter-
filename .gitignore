@@ -28,10 +28,14 @@ migrate_working_dir/
 /.copilot/
 /.claude/
 /.codex/
+/.archify/
 /.cursor/*
 !/.cursor/rules/
 /graphify-out/
 /graph.ps1
+
+# Local wrapper for the shared launcher in script/.
+/activate.ps1
 
 # Local environment settings and credentials
 .env

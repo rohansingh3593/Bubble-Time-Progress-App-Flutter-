@@ -386,6 +386,11 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
             : _timer.hasProgress
                 ? 'Resume'
                 : 'Start timer';
+    final timerStatus = _timer.isRunning
+        ? 'Timer running'
+        : _timer.hasProgress
+            ? 'Timer paused'
+            : 'Ready to start';
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -503,13 +508,16 @@ class _MagicFocusScreenState extends State<MagicFocusScreen>
                                   semanticsLabel: 'Time remaining',
                                 ),
                                 const SizedBox(height: 8),
-                                Text(
-                                  remaining == 0
-                                      ? 'Time is up. Finish the step when ready.'
-                                      : '${_current.minutes} min planned',
-                                  style: TextStyle(
-                                      color: colors.onPrimaryContainer),
-                                  textAlign: TextAlign.center,
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    remaining == 0
+                                        ? 'Time is up. Finish the step when ready.'
+                                        : '$timerStatus · ${_current.minutes} min planned',
+                                    style: TextStyle(
+                                        color: colors.onPrimaryContainer),
+                                    textAlign: TextAlign.center,
+                                  ),
                                 ),
                               ],
                             ],

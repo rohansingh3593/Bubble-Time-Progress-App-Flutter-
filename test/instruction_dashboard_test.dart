@@ -33,6 +33,44 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('a long instruction status wraps at 200% text', (tester) async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    const name = 'Evening Shutdown Checklist';
+    const level = 'Completed The Extended Evening Routine';
+    await tester.runAsync(() => storage.saveInstruction(InstructionRule(
+          id: 'shutdown-checklist',
+          name: name,
+          createdAt: today,
+          linkedTask: 'Primary Release Review',
+          history: [
+            InstructionHistoryEntry(
+              date: today,
+              status: InstructionHistoryEntry.statusFollowed,
+              levelId: 'extended',
+              levelName: level,
+            ),
+          ],
+        )));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: InstructionDashboardView(hiveService: storage),
+    ));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text(name), 300);
+    expect(find.text(level), findsOneWidget);
+    expect(
+        find.textContaining('Linked: Primary Release Review'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('linking an instruction to a task preserves the selected phase',
       (tester) async {
     tester.view.devicePixelRatio = 1;

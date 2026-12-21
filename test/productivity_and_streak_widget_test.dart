@@ -104,6 +104,16 @@ void main() {
     }
     await tapVisible(tester, find.text('View chart values'));
     expect(find.text('3 recorded days'), findsOneWidget);
+    final details = find.byType(AlertDialog);
+    final chartValues = find.widgetWithText(ExpansionTile, 'View chart values');
+    final dailyValue = find.descendant(
+        of: chartValues, matching: find.byIcon(Icons.chevron_right));
+    await tapBelow(tester, dailyValue.first);
+    expect(
+        find.descendant(
+            of: details, matching: find.textContaining('Earlier milestone')),
+        findsWidgets);
+    await tapVisible(tester, find.text('Close'));
     await tapVisible(tester, find.text('View chart values'));
     await tester.scrollUntilVisible(
         find.text('Daily Productivity Journal'), 360,
@@ -116,7 +126,6 @@ void main() {
               matching: find.byType(ListTile),
             )
             .first);
-    final details = find.byType(AlertDialog);
     expect(find.descendant(of: details, matching: find.text('Points history')),
         findsOneWidget);
     expect(

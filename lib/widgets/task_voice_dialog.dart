@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../fluttertemplates/ai/voice_assistant.dart';
 import '../models/task_model.dart';
 import '../models/voice_task_draft.dart';
+import '../services/offline_voice_service.dart';
 import '../services/voice_task_parser.dart';
 import '../services/voice_task_service.dart';
 
@@ -90,9 +91,12 @@ class _TaskVoiceDialogState extends State<_TaskVoiceDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final recordingSupported = OfflineVoiceService.recordingSupported;
+    final taskAction = widget.editing ? 'Update task' : 'Add task';
     return AlertDialog(
-      title:
-          Text(widget.editing ? 'Update task by voice' : 'Add task by voice'),
+      title: Text(recordingSupported
+          ? '$taskAction by voice'
+          : '$taskAction with a command'),
       scrollable: true,
       content: SizedBox(
         width: 400,
@@ -118,10 +122,12 @@ class _TaskVoiceDialogState extends State<_TaskVoiceDialog> {
               onChanged: (_) {
                 if (_error != null) setState(() => _error = null);
               },
-              decoration: const InputDecoration(
-                labelText: 'Transcript',
-                hintText: 'Speak or type a task command',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: recordingSupported ? 'Transcript' : 'Task command',
+                hintText: recordingSupported
+                    ? 'Speak or type a task command'
+                    : 'Type a task command',
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 8),
@@ -148,7 +154,7 @@ class _TaskVoiceDialogState extends State<_TaskVoiceDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel voice input'),
+          child: Text(recordingSupported ? 'Cancel voice input' : 'Cancel'),
         ),
         FilledButton(
           onPressed: _busy ? null : _useCommand,

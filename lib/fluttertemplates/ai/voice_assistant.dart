@@ -221,6 +221,7 @@ class _VoiceAssistantState extends State<VoiceAssistant>
         widget.enabled &&
         !_captureNeedsReset;
     final listening = _state == _RecordingState.listening;
+    final working = _state != _RecordingState.ready && !listening;
     final label = switch (_state) {
       _RecordingState.ready => 'Record a command',
       _RecordingState.preparing => 'Preparing offline voice…',
@@ -265,13 +266,16 @@ class _VoiceAssistantState extends State<VoiceAssistant>
                   child: Icon(listening ? Icons.stop : Icons.mic, size: 30),
                 ),
                 const SizedBox(height: 8),
-                Text(label, textAlign: TextAlign.center),
+                Semantics(
+                  liveRegion: working,
+                  child: Text(label, textAlign: TextAlign.center),
+                ),
               ],
             ),
           ),
         ),
-        if (_state != _RecordingState.ready && !listening)
-          const LinearProgressIndicator(),
+        if (working && !MediaQuery.disableAnimationsOf(context))
+          const ExcludeSemantics(child: LinearProgressIndicator()),
         if (_state == _RecordingState.preparing ||
             _state == _RecordingState.transcribing)
           TextButton(

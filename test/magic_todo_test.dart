@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -342,14 +344,23 @@ void main() {
     expect(checkpointWrites.last.$1, isNull);
   });
 
-  testWidgets('missing native runtime produces no generated preview',
+  testWidgets('unavailable native actions keep the typed input accessible',
       (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     viewport(tester, const Size(390, 820));
     await openTestRoute(tester);
+    expect(find.text('Use local language model'), findsNothing);
     await tap(tester, find.widgetWithText(ChoiceChip, 'Rewrite'));
-    await tap(tester, find.text('Suggest a rewrite'));
     expect(
         find.textContaining('Local generation is unavailable'), findsOneWidget);
+    expect(find.text('Dictate input'), findsNothing);
+    expect(find.text('Import local model'), findsNothing);
+    await tester.enterText(find.widgetWithText(TextField, 'Text to rewrite'),
+        'Share the task update.');
+    expect(find.text('Share the task update.'), findsOneWidget);
+    final generate = find.widgetWithText(FilledButton, 'Suggest a rewrite');
+    expect(tester.widget<FilledButton>(generate).onPressed, isNull);
     expect(find.text('Suggestion preview'), findsNothing);
   });
 

@@ -429,6 +429,7 @@ class _YearViewState extends State<YearView> {
         const SizedBox(height: 8),
         LinearProgressIndicator(
           value: progress,
+          semanticsLabel: 'Year progress, time elapsed',
           minHeight: 4,
           borderRadius: BorderRadius.circular(4),
           color: theme.primary,
@@ -512,28 +513,41 @@ class _YearViewState extends State<YearView> {
                     final date = addCalendarDays(yearStart, index);
                     final isToday =
                         isCurrentYear && dayOfYear == todayDayOfYear;
+                    final hasPassed = dayOfYear <= passedDays;
                     final isHighlighted = isHighlightedMonthDay(dayOfYear);
                     final fill = isToday
                         ? scheme.surface
                         : isHighlighted
                             ? theme.primary.withValues(alpha: 0.50)
-                            : dayOfYear <= passedDays
+                            : hasPassed
                                 ? passedColor
-                                : remainingColor;
-                    return Tooltip(
-                      message:
-                          '${date.day}/${date.month}/${date.year} • Day $dayOfYear',
-                      child: AnimatedContainer(
-                        duration: duration,
-                        curve: Curves.easeOut,
-                        width: bubbleSize,
-                        height: bubbleSize,
-                        decoration: BoxDecoration(
-                          color: fill,
-                          shape: BoxShape.circle,
-                          border: isToday
-                              ? Border.all(color: theme.primary, width: 2)
-                              : null,
+                                : scheme.surface;
+                    final dateLabel =
+                        '${date.day}/${date.month}/${date.year} • Day $dayOfYear';
+                    final status = isToday
+                        ? 'Today'
+                        : hasPassed
+                            ? 'Passed'
+                            : 'Remaining';
+                    return Semantics(
+                      label: '$dateLabel, $status',
+                      excludeSemantics: true,
+                      child: Tooltip(
+                        message: dateLabel,
+                        child: AnimatedContainer(
+                          duration: duration,
+                          curve: Curves.easeOut,
+                          width: bubbleSize,
+                          height: bubbleSize,
+                          decoration: BoxDecoration(
+                            color: fill,
+                            shape: BoxShape.circle,
+                            border: isToday
+                                ? Border.all(color: theme.primary, width: 2)
+                                : hasPassed
+                                    ? null
+                                    : Border.all(color: scheme.outline),
+                          ),
                         ),
                       ),
                     );
@@ -543,7 +557,6 @@ class _YearViewState extends State<YearView> {
                 ProgressBubbleLegend(
                   passedColor: passedColor,
                   currentOutline: theme.primary,
-                  remainingColor: remainingColor,
                 ),
               ],
             ),

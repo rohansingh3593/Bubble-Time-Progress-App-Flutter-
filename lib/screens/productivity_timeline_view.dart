@@ -60,6 +60,7 @@ class _ProductivityTimelineViewState extends State<ProductivityTimelineView> {
                     snapshots: filtered,
                     selectedRange: _range,
                     onRangeChanged: (value) => setState(() => _range = value),
+                    onTapSnapshot: _showSnapshotDetails,
                   ),
                   SizedBox(height: 16),
                   _PointsTotalsCard(snapshots: snapshots, stats: stats),
@@ -1706,11 +1707,13 @@ class _TrendCard extends StatelessWidget {
   final List<ProductivitySnapshot> snapshots;
   final String selectedRange;
   final ValueChanged<String> onRangeChanged;
+  final ValueChanged<ProductivitySnapshot> onTapSnapshot;
 
   const _TrendCard(
       {required this.snapshots,
       required this.selectedRange,
-      required this.onRangeChanged});
+      required this.onRangeChanged,
+      required this.onTapSnapshot});
 
   @override
   Widget build(BuildContext context) {
@@ -1726,7 +1729,7 @@ class _TrendCard extends StatelessWidget {
                 '${latest.productivityScore.toStringAsFixed(1)}% productivity '
                 'on ${_formatDate(latest.date)}. Highest: '
                 '${high.productivityScore.toStringAsFixed(1)}% on '
-                '${_formatDate(high.date)}. Expand chart values to review each date and points.';
+                '${_formatDate(high.date)}. Expand chart values to open daily details.';
           }();
     const ranges = {
       'Last 7 Days': 'Last 7 days',
@@ -1817,6 +1820,8 @@ class _TrendCard extends StatelessWidget {
                         title: Text(_formatDate(snapshot.date)),
                         subtitle: Text(
                             '${snapshot.productivityScore.toStringAsFixed(1)}% productivity, ${snapshot.totalPoints} points'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => onTapSnapshot(snapshot),
                       ))
                   .toList()),
       ]),

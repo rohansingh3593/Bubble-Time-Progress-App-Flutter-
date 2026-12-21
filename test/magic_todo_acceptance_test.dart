@@ -172,12 +172,14 @@ void main() {
         onFinishStep: (step, actual) async => completion.add((step.id, actual)),
       ),
     ));
+    expect(find.text('Ready to start · 2 min planned'), findsOneWidget);
     final start = find.text('Start timer');
     await tester.ensureVisible(start);
     await tester.pump();
     await tester.tap(start);
     await tester.pump(const Duration(seconds: 6));
     expect(find.text('01:54'), findsOneWidget);
+    expect(find.text('Timer running · 2 min planned'), findsOneWidget);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     await tester.pump();
     expect(checkpoints.map((value) => value.$2), [0]);
@@ -187,6 +189,7 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump(const Duration(seconds: 10));
     expect(find.text('01:54'), findsOneWidget);
+    expect(find.text('Timer paused · 2 min planned'), findsOneWidget);
     expect(find.text('Resume'), findsOneWidget);
     await _tap(tester, find.text('Finish step'));
     expect(completion, [('brief', 1)]);

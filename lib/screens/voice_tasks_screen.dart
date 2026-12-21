@@ -47,6 +47,7 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
   }
 
   void _analyse() {
+    FocusScope.of(context).unfocus();
     try {
       final drafts =
           VoiceTaskParser().parse(_transcript.text, now: DateTime.now());
@@ -185,11 +186,19 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
                 enabled: ready,
                 minLines: 3,
                 maxLines: 7,
-                decoration: const InputDecoration(
-                    labelText: 'Transcript',
-                    hintText: 'Type or edit your command'),
+                decoration: InputDecoration(
+                  labelText: recordingSupported ? 'Transcript' : 'Task command',
+                  hintText: recordingSupported
+                      ? 'Type or edit your command'
+                      : 'Type a task command',
+                ),
                 onChanged: (_) {
-                  if (_drafts.isNotEmpty) setState(() => _drafts = []);
+                  if (_drafts.isNotEmpty || _error != null) {
+                    setState(() {
+                      _drafts = [];
+                      _error = null;
+                    });
+                  }
                 },
               ),
               const SizedBox(height: 8),
@@ -209,17 +218,31 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
+              FilledButton.icon(
                   onPressed: ready ? _analyse : null,
                   icon: const Icon(Icons.playlist_add_check),
                   label: const Text('Analyse command')),
-              if (_error != null)
+              if (_error case final error?)
                 Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(_error!,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(error,
                         key: const ValueKey('voice_error'),
                         style: TextStyle(
-                            color: Theme.of(context).colorScheme.error))),
+                            color: Theme.of(context).colorScheme.error)),
+                  ),
+                ),
+              if (_drafts.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                  child: Semantics(
+                    header: true,
+                    liveRegion: true,
+                    child: Text('Review commands',
+                        style: Theme.of(context).textTheme.titleMedium),
+                  ),
+                ),
               ..._drafts.map((draft) => _draftCard(draft, ready)),
             ]),
           )),

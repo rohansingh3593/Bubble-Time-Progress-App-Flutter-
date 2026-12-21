@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:momentum/constants/dashboard_themes.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/screens/day_view.dart';
@@ -11,6 +12,7 @@ import 'package:momentum/screens/month_view.dart';
 import 'package:momentum/screens/week_view.dart';
 import 'package:momentum/screens/year_view.dart';
 import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/widgets/period_progress_bubble_map.dart';
 import 'package:momentum/widgets/productivity_period_summary.dart';
 
 Task _done(String name, DateTime date, int minutes,
@@ -117,6 +119,35 @@ void main() {
     await tester.tap(summary);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('calendar progress identifies passed, current and remaining',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      await mount(
+          tester,
+          Scaffold(
+            body: PeriodProgressBubbleMap(
+              theme: DashboardThemeStyle.of(storage.getDashboardTheme(),
+                  palette: storage.getDashboardPalette()),
+              title: 'Day progress',
+              subtitle: 'One hour passed',
+              totalItems: 3,
+              passedItems: 1,
+              currentIndex: 1,
+              itemsPerRow: 3,
+              currentLabel: 'Now',
+              tooltipBuilder: (index) => 'Hour ${index + 1}',
+            ),
+          ));
+
+      expect(find.bySemanticsLabel('Hour 1, Passed'), findsOneWidget);
+      expect(find.bySemanticsLabel('Hour 2, Now'), findsOneWidget);
+      expect(find.bySemanticsLabel('Hour 3, Remaining'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+  });
 
   test('A reopened task keeps its date bucket when its timestamp shifts',
       () async {

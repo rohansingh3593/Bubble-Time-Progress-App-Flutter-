@@ -243,7 +243,9 @@ class _DailyJourneyCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_friendlyDate(journey.date),
+                    Text(
+                        MaterialLocalizations.of(context)
+                            .formatFullDate(journey.date),
                         style: TextStyle(
                             fontSize: 17, fontWeight: FontWeight.w600)),
                     SizedBox(height: 2),
@@ -301,6 +303,7 @@ class _MoodReflectionPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = _moodColor(journal.mood);
+    final colors = Theme.of(context).colorScheme;
 
     return Container(
       width: double.infinity,
@@ -313,14 +316,20 @@ class _MoodReflectionPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(_moodEmoji(journal.mood), style: TextStyle(fontSize: 22)),
-              SizedBox(width: 8),
+              ExcludeSemantics(
+                child: Text(_moodEmoji(journal.mood),
+                    style: const TextStyle(fontSize: 22)),
+              ),
               Text(journal.mood, style: TextStyle(fontWeight: FontWeight.w600)),
-              Spacer(),
-              Text('${journal.productivityScore}%',
-                  style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+              Text('${journal.productivityScore}% productivity',
+                  style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600)),
             ],
           ),
           if (journal.reflection.trim().isNotEmpty) ...[
@@ -371,6 +380,8 @@ class _JourneyEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Color(entry.colorValue);
+    final date =
+        MaterialLocalizations.of(context).formatCompactDate(entry.date);
 
     return Container(
       margin: EdgeInsets.only(bottom: 12),
@@ -405,7 +416,7 @@ class _JourneyEntryCard extends StatelessWidget {
                             fontWeight: FontWeight.w600, fontSize: 16)),
                     SizedBox(height: 2),
                     Text(
-                      '${entry.date.month}/${entry.date.day}/${entry.date.year} • ${entry.type}',
+                      '$date • ${entry.type}',
                       style: TextStyle(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w700),
@@ -820,12 +831,6 @@ String _sectionLabelForDate(DateTime date) {
   if (_isSameDate(date, yesterday)) return 'Yesterday';
   if (!date.isBefore(weekStart)) return 'Weekly History';
   return 'Monthly Journey';
-}
-
-String _friendlyDate(DateTime date) {
-  final section = _sectionLabelForDate(date);
-  if (section == "Today's Activity" || section == 'Yesterday') return section;
-  return '${date.month}/${date.day}/${date.year}';
 }
 
 bool _isSameDate(DateTime a, DateTime b) =>

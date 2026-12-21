@@ -9,6 +9,7 @@ import '../utils/calendar_dates.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/task_row.dart';
 import '../widgets/task_completion.dart';
+import '../widgets/task_command_button.dart';
 import '../widgets/dashboard_wallpaper_background.dart';
 import 'day_view.dart';
 import 'week_view.dart';
@@ -206,11 +207,7 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                                   hiveService: widget.service,
                                   initialDate: _day)),
                           icon: const Icon(Icons.edit_note_outlined)),
-                      IconButton(
-                          tooltip: 'Voice tasks: add a task by speaking',
-                          onPressed: () => openPage(context,
-                              VoiceTasksScreen(hiveService: widget.service)),
-                          icon: const Icon(Icons.mic_none_outlined)),
+                      TaskCommandButton(service: widget.service),
                     ]),
                 body: ValueListenableBuilder(
                     valueListenable: widget.service.getBoxListenable(),
@@ -367,45 +364,26 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                                                   child: const Text(
                                                       'View all overdue tasks')),
                                             ]),
-                                      if (tasks.isNotEmpty)
-                                        Card(
-                                            margin: const EdgeInsets.only(
-                                                bottom: 8),
-                                            child: Padding(
-                                                padding:
-                                                    const EdgeInsets.all(12),
-                                                child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Text(
-                                                          '$done of ${tasks.length} tasks completed',
-                                                          style: Theme.of(
-                                                                  context)
-                                                              .textTheme
-                                                              .titleSmall
-                                                              ?.copyWith(
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w500,
-                                                                  fontFeatures: const [
-                                                                FontFeature
-                                                                    .tabularFigures()
-                                                              ])),
-                                                      const SizedBox(height: 8),
-                                                      LinearProgressIndicator(
-                                                          value: done /
-                                                              tasks.length,
-                                                          minHeight: 4,
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(4),
-                                                          semanticsLabel:
-                                                              'Today task completion progress',
-                                                          semanticsValue:
-                                                              '${(done / tasks.length * 100).round()}'),
-                                                    ]))),
+                                      if (tasks.isNotEmpty) ...[
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          '$done of ${tasks.length} tasks completed',
+                                          style: theme.textTheme.titleSmall
+                                              ?.copyWith(fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ]),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        LinearProgressIndicator(
+                                          value: done / tasks.length,
+                                          minHeight: 4,
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                          semanticsLabel:
+                                              'Today task completion',
+                                        ),
+                                        const SizedBox(height: 8),
+                                      ],
                                       const SizedBox(height: 8),
                                       Align(
                                         alignment:
@@ -429,8 +407,8 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                                                 style: Theme.of(context)
                                                     .textTheme
                                                     .bodyLarge)),
-                                      const SizedBox(height: 20),
-                                      if (done > 0)
+                                      if (done > 0) ...[
+                                        const SizedBox(height: 8),
                                         ExpansionTile(
                                             tilePadding: EdgeInsets.zero,
                                             title: Text('Completed ($done)'),
@@ -444,6 +422,7 @@ class _TodayViewState extends State<TodayView> with WidgetsBindingObserver {
                                                     emphasizeSchedule: true,
                                                     onEdit: () => _edit(task)))
                                                 .toList()),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -586,14 +565,7 @@ class _PlanViewState extends State<PlanView> {
                               ),
                             ),
                             if (_scale == 0)
-                              IconButton(
-                                tooltip: 'Add by voice',
-                                icon: const Icon(Icons.mic_none_outlined),
-                                onPressed: () => openPage(
-                                  context,
-                                  VoiceTasksScreen(hiveService: widget.service),
-                                ),
-                              ),
+                              TaskCommandButton(service: widget.service),
                             TextButton(
                               onPressed: () => _selectDate(DateTime.now()),
                               child: const Text('Today'),
@@ -881,9 +853,12 @@ class _MoreViewState extends State<MoreView> {
             children: [
               TextField(
                 controller: _search,
+                textInputAction: TextInputAction.search,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                     labelText: 'Find a feature',
+                    filled: true,
+                    fillColor: Theme.of(context).colorScheme.surface,
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: query.isEmpty
                         ? null
@@ -922,9 +897,27 @@ class _MoreViewState extends State<MoreView> {
                   ),
                 ),
               if (filtered.isEmpty)
-                const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('No matching features')),
+                Card(
+                  margin: const EdgeInsets.only(top: 12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Semantics(
+                          liveRegion: true,
+                          child: const Text('No matching features'),
+                        ),
+                        const Text(
+                            'Try searching for Tasks, Journal, or Settings.'),
+                        TextButton(
+                          onPressed: () => setState(_search.clear),
+                          child: const Text('Show all features'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               for (final group in filtered.entries) ...[
                 Padding(
                     padding: const EdgeInsets.only(top: 16, bottom: 8),
@@ -965,19 +958,38 @@ class SettingsView extends StatelessWidget {
   final HiveService service;
 
   Future<void> _connectSync(BuildContext context) async {
+    final formKey = GlobalKey<FormState>();
     var input = '';
+    void submit(BuildContext dialogContext) {
+      if (formKey.currentState?.validate() != true) return;
+      formKey.currentState!.save();
+      Navigator.pop(dialogContext, input);
+    }
+
     final token = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Connect cloud sync'),
-        content: TextField(
-          autofocus: true,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          decoration: const InputDecoration(labelText: 'Sync token'),
-          onChanged: (value) => input = value.trim(),
-          onSubmitted: (_) => Navigator.pop(dialogContext, input),
+        scrollable: true,
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            autofocus: true,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(
+              labelText: 'Sync token',
+              helperText: 'Paste the token from your sync server.',
+              helperMaxLines: 3,
+              errorMaxLines: 3,
+            ),
+            validator: (value) =>
+                (value?.trim().isEmpty ?? true) ? 'Enter a sync token.' : null,
+            onSaved: (value) => input = value!.trim(),
+            onFieldSubmitted: (_) => submit(dialogContext),
+          ),
         ),
         actions: [
           TextButton(
@@ -985,13 +997,13 @@ class SettingsView extends StatelessWidget {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, input),
+            onPressed: () => submit(dialogContext),
             child: const Text('Connect'),
           ),
         ],
       ),
     );
-    if (token == null || token.isEmpty || !context.mounted) return;
+    if (token == null || !context.mounted) return;
     try {
       await service.connectCloudSync(token);
     } on CloudSyncException catch (error) {
@@ -1035,111 +1047,103 @@ class SettingsView extends StatelessWidget {
                   child: ListView(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text('Appearance',
-                              style: Theme.of(context).textTheme.titleMedium),
-                        ),
-                        const SizedBox(height: 8),
-                        SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Use system appearance'),
-                            value: service.getFollowSystemTheme(),
-                            onChanged: (value) => _save(context,
-                                () => service.setFollowSystemTheme(value))),
-                        if (!service.getFollowSystemTheme())
-                          DropdownButtonFormField<DashboardThemeType>(
+                        _SettingsSection(title: 'Appearance', children: [
+                          SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Use system appearance'),
+                              value: service.getFollowSystemTheme(),
+                              onChanged: (value) => _save(context,
+                                  () => service.setFollowSystemTheme(value))),
+                          if (!service.getFollowSystemTheme())
+                            DropdownButtonFormField<DashboardThemeType>(
+                                isExpanded: true,
+                                initialValue: service.getDashboardTheme(),
+                                decoration:
+                                    const InputDecoration(labelText: 'Theme'),
+                                items: DashboardThemeType.values
+                                    .map((theme) => DropdownMenuItem(
+                                        value: theme, child: Text(theme.label)))
+                                    .toList(),
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    _save(context,
+                                        () => service.setDashboardTheme(value));
+                                  }
+                                }),
+                          const SizedBox(height: 16),
+                          DropdownButtonFormField<DashboardPaletteType>(
                               isExpanded: true,
-                              initialValue: service.getDashboardTheme(),
-                              decoration:
-                                  const InputDecoration(labelText: 'Theme'),
-                              items: DashboardThemeType.values
-                                  .map((theme) => DropdownMenuItem(
-                                      value: theme, child: Text(theme.label)))
+                              initialValue: service.getDashboardPalette(),
+                              decoration: const InputDecoration(
+                                  labelText: 'Accent palette'),
+                              items: DashboardPaletteType.values
+                                  .map((palette) => DropdownMenuItem(
+                                      value: palette,
+                                      child: Text(palette.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis)))
                                   .toList(),
                               onChanged: (value) {
                                 if (value != null) {
                                   _save(context,
-                                      () => service.setDashboardTheme(value));
+                                      () => service.setDashboardPalette(value));
                                 }
                               }),
+                          const SizedBox(height: 16),
+                          DropdownButtonFormField<AppFontScale>(
+                              isExpanded: true,
+                              initialValue: service.getAppFontScale(),
+                              decoration:
+                                  const InputDecoration(labelText: 'Text size'),
+                              items: AppFontScale.values
+                                  .map((scale) => DropdownMenuItem(
+                                      value: scale, child: Text(scale.label)))
+                                  .toList(),
+                              onChanged: (value) {
+                                if (value != null) {
+                                  _save(context,
+                                      () => service.setAppFontScale(value));
+                                }
+                              }),
+                        ]),
                         const SizedBox(height: 16),
-                        DropdownButtonFormField<DashboardPaletteType>(
-                            isExpanded: true,
-                            initialValue: service.getDashboardPalette(),
-                            decoration: const InputDecoration(
-                                labelText: 'Accent palette'),
-                            items: DashboardPaletteType.values
-                                .map((palette) => DropdownMenuItem(
-                                    value: palette,
-                                    child: Text(palette.label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis)))
-                                .toList(),
-                            onChanged: (value) {
-                              if (value != null) {
-                                _save(context,
-                                    () => service.setDashboardPalette(value));
-                              }
-                            }),
-                        const SizedBox(height: 16),
-                        DropdownButtonFormField<AppFontScale>(
-                            isExpanded: true,
-                            initialValue: service.getAppFontScale(),
-                            decoration:
-                                const InputDecoration(labelText: 'Text size'),
-                            items: AppFontScale.values
-                                .map((scale) => DropdownMenuItem(
-                                    value: scale, child: Text(scale.label)))
-                                .toList(),
-                            onChanged: (value) {
-                              if (value != null) {
-                                _save(context,
-                                    () => service.setAppFontScale(value));
-                              }
-                            }),
-                        const SizedBox(height: 24),
-                        const Divider(),
-                        const SizedBox(height: 16),
-                        Semantics(
-                          header: true,
-                          child: Text('Startup and reminders',
-                              style: Theme.of(context).textTheme.titleMedium),
-                        ),
-                        const SizedBox(height: 12),
-                        DropdownButtonFormField<int>(
-                            isExpanded: true,
-                            initialValue: service.getStartScreen(),
-                            decoration: const InputDecoration(
-                                labelText: 'Open the app on'),
-                            items: [
-                              for (var i = 0; i < 4; i++)
-                                DropdownMenuItem(
-                                    value: i,
-                                    child: Text([
-                                      'Today',
-                                      'Plan',
-                                      'Progress',
-                                      'More'
-                                    ][i]))
-                            ],
-                            onChanged: (value) {
-                              if (value != null) {
-                                _save(context,
-                                    () => service.setStartScreen(value));
-                              }
-                            }),
-                        const SizedBox(height: 24),
-                        ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Motivation and reminders'),
-                            subtitle: const Text(
-                                'Optional reminders, frequency and quotes'),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => openPage(
-                                context,
-                                MotivationMottoDashboardView(
-                                    hiveService: service))),
+                        _SettingsSection(
+                            title: 'Startup and reminders',
+                            children: [
+                              DropdownButtonFormField<int>(
+                                  isExpanded: true,
+                                  initialValue: service.getStartScreen(),
+                                  decoration: const InputDecoration(
+                                      labelText: 'Open the app on'),
+                                  items: [
+                                    for (var i = 0; i < 4; i++)
+                                      DropdownMenuItem(
+                                          value: i,
+                                          child: Text([
+                                            'Today',
+                                            'Plan',
+                                            'Progress',
+                                            'More'
+                                          ][i]))
+                                  ],
+                                  onChanged: (value) {
+                                    if (value != null) {
+                                      _save(context,
+                                          () => service.setStartScreen(value));
+                                    }
+                                  }),
+                              const SizedBox(height: 24),
+                              ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('Motivation and reminders'),
+                                  subtitle: const Text(
+                                      'Optional reminders, frequency and quotes'),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => openPage(
+                                      context,
+                                      MotivationMottoDashboardView(
+                                          hiveService: service))),
+                            ]),
                         if (service.unavailableAttachmentCount > 0)
                           const ListTile(
                             contentPadding: EdgeInsets.zero,
@@ -1183,6 +1187,8 @@ class SettingsView extends StatelessWidget {
                               final retry = state == CloudSyncState.failed;
                               final review =
                                   state == CloudSyncState.connectedWithIssues;
+                              final busy = state == CloudSyncState.connecting ||
+                                  state == CloudSyncState.synchronizing;
                               final canConnect =
                                   retry || state == CloudSyncState.disconnected;
                               final showCredentialRetry = (state ==
@@ -1197,21 +1203,33 @@ class SettingsView extends StatelessWidget {
                                 title: Text(retry || review
                                     ? 'Retry cloud sync'
                                     : 'Cloud sync'),
-                                subtitle: Text(status),
-                                trailing: state == CloudSyncState.connected ||
-                                        review ||
-                                        retry
-                                    ? PopupMenuButton<void>(
-                                        tooltip: 'Cloud sync options',
-                                        itemBuilder: (context) => [
-                                          PopupMenuItem<void>(
-                                            onTap: service.disconnectCloudSync,
-                                            child: const Text(
-                                                'Disconnect and forget token'),
-                                          ),
-                                        ],
+                                subtitle: Semantics(
+                                  liveRegion: true,
+                                  child: Text(status),
+                                ),
+                                trailing: busy
+                                    ? const ExcludeSemantics(
+                                        child: SizedBox.square(
+                                          dimension: 20,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2),
+                                        ),
                                       )
-                                    : const Icon(Icons.cloud_outlined),
+                                    : state == CloudSyncState.connected ||
+                                            review ||
+                                            retry
+                                        ? PopupMenuButton<void>(
+                                            tooltip: 'Cloud sync options',
+                                            itemBuilder: (context) => [
+                                              PopupMenuItem<void>(
+                                                onTap:
+                                                    service.disconnectCloudSync,
+                                                child: const Text(
+                                                    'Disconnect and forget token'),
+                                              ),
+                                            ],
+                                          )
+                                        : const Icon(Icons.cloud_outlined),
                                 onTap: review
                                     ? service.pullCloudTasks
                                     : canConnect
@@ -1260,4 +1278,31 @@ class SettingsView extends StatelessWidget {
                             child:
                                 Text('Reward money is for personal tracking.')),
                       ])))));
+}
+
+class _SettingsSection extends StatelessWidget {
+  const _SettingsSection({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                header: true,
+                child:
+                    Text(title, style: Theme.of(context).textTheme.titleMedium),
+              ),
+              const SizedBox(height: 12),
+              ...children,
+            ],
+          ),
+        ),
+      );
 }

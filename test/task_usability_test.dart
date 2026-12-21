@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -8,6 +10,7 @@ import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/screens/home_views.dart';
 import 'package:momentum/screens/day_view.dart';
 import 'package:momentum/screens/task_screen.dart';
+import 'package:momentum/screens/voice_tasks_screen.dart';
 import 'package:momentum/widgets/quick_add_task_dialog.dart';
 import 'package:momentum/widgets/task_row.dart';
 
@@ -48,15 +51,18 @@ void main() {
     });
   });
 
-  Future<void> mount(WidgetTester tester, Widget child) async {
+  Future<void> mount(WidgetTester tester, Widget child,
+      {double width = 390, double textScale = 1}) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = Size(width, 844);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(
         builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(disableAnimations: true, alwaysUse24HourFormat: true),
+            data: MediaQuery.of(context).copyWith(
+                disableAnimations: true,
+                alwaysUse24HourFormat: true,
+                textScaler: TextScaler.linear(textScale)),
             child: child!),
         home: child));
     await tester.pumpAndSettle();
@@ -99,6 +105,54 @@ void main() {
       hourSlot: int.parse(start.split(':').first),
       description:
           'Notes to keep\n⏰ Schedule Start: $start\n⏰ Schedule End: 10:20\n⏰ Schedule Bonus: 0');
+
+  testWidgets('task search recovers at 320 pixels with 200 percent text',
+      (tester) async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final task = Task(
+        task: 'Review delivery plan',
+        dueDate: today,
+        description: 'Check the venue\n⏰ Schedule Start: 09:35',
+        priority: 'High',
+        category: 'Work',
+        estimatedMinutes: 35);
+    await tester.runAsync(() => service.addTask(today, task));
+    await mount(tester, TaskScreen(date: today, hiveService: service),
+        width: 320, textScale: 2);
+    expect(
+        find.textContaining('High priority • Work • 35 min'), findsOneWidget);
+
+    expect(find.text('Check the venue'), findsOneWidget);
+    expect(find.textContaining('Schedule Start:'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), 'unmatched search');
+    await tester.pumpAndSettle();
+    expect(find.text('No tasks match your search'), findsOneWidget);
+    final clear = find.widgetWithText(OutlinedButton, 'Clear search');
+    await tester.ensureVisible(clear);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(find.text('Review delivery plan'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('task commands open the typed path without recording support',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await mount(tester, TaskScreen(date: DateTime.now(), hiveService: service));
+    final command = find.byTooltip('Type a command');
+    expect(command, findsOneWidget);
+    expect(
+        find.descendant(
+            of: command, matching: find.byIcon(Icons.keyboard_outlined)),
+        findsOneWidget);
+
+    await tester.tap(command);
+    await tester.pumpAndSettle();
+    expect(find.byType(VoiceTasksScreen), findsOneWidget);
+    await finish(tester);
+  });
 
   testWidgets(
       'editing keeps precise schedule and duration; removing time clears it',

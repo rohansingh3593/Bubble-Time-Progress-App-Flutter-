@@ -25,7 +25,8 @@ class CalendarPeriodChip extends StatelessWidget {
       child: ChoiceChip(
         label: Text(label),
         selected: selected,
-        showCheckmark: false,
+        showCheckmark: true,
+        checkmarkColor: scheme.onPrimary,
         selectedColor: scheme.primary,
         backgroundColor: scheme.surface,
         labelStyle: TextStyle(
@@ -122,6 +123,7 @@ class PeriodProgressBubbleMap extends StatelessWidget {
         const SizedBox(height: 8),
         LinearProgressIndicator(
           value: progress,
+          semanticsLabel: '$title, time elapsed',
           minHeight: 4,
           borderRadius: BorderRadius.circular(4),
           color: theme.primary,
@@ -167,59 +169,70 @@ class PeriodProgressBubbleMap extends StatelessWidget {
                     final hasPassed = index < passedItems;
                     final label =
                         bubbleLabelBuilder?.call(index) ?? '${index + 1}';
+                    final description = tooltipBuilder?.call(index) ?? label;
+                    final status = isCurrent
+                        ? currentLabel
+                        : hasPassed
+                            ? passedLabel
+                            : remainingLabel;
                     final belowLabel = belowLabelBuilder?.call(index);
-                    return Tooltip(
-                      message: tooltipBuilder?.call(index) ?? '${index + 1}',
-                      child: SizedBox(
-                        width: cellWidth,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: bubbleSize,
-                              height: bubbleSize,
-                              alignment: Alignment.center,
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: isCurrent
-                                    ? scheme.surface
-                                    : hasPassed
-                                        ? passedColor
-                                        : remainingColor,
-                                shape: BoxShape.circle,
-                                border: isCurrent
-                                    ? Border.all(color: theme.primary, width: 2)
-                                    : null,
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  label,
-                                  textAlign: TextAlign.center,
-                                  style: text.bodySmall?.copyWith(
-                                    color: scheme.onSurface,
-                                    height: 1.1,
-                                    fontWeight: isCurrent
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures()
-                                    ],
+                    return Semantics(
+                      label: '$description, $status',
+                      excludeSemantics: true,
+                      child: Tooltip(
+                        message: description,
+                        child: SizedBox(
+                          width: cellWidth,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: bubbleSize,
+                                height: bubbleSize,
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: hasPassed && !isCurrent
+                                      ? passedColor
+                                      : scheme.surface,
+                                  shape: BoxShape.circle,
+                                  border: isCurrent
+                                      ? Border.all(
+                                          color: theme.primary, width: 2)
+                                      : hasPassed
+                                          ? null
+                                          : Border.all(color: scheme.outline),
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    label,
+                                    textAlign: TextAlign.center,
+                                    style: text.bodySmall?.copyWith(
+                                      color: scheme.onSurface,
+                                      height: 1.1,
+                                      fontWeight: isCurrent
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures()
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            if (belowLabel != null) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                belowLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.bodySmall
-                                    ?.copyWith(color: scheme.onSurfaceVariant),
-                              ),
+                              if (belowLabel != null) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  belowLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: text.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     );
@@ -230,7 +243,6 @@ class PeriodProgressBubbleMap extends StatelessWidget {
               ProgressBubbleLegend(
                 passedColor: passedColor,
                 currentOutline: theme.primary,
-                remainingColor: remainingColor,
                 passedLabel: passedLabel,
                 currentLabel: currentLabel,
                 remainingLabel: remainingLabel,
@@ -266,7 +278,6 @@ class ProgressBubbleLegend extends StatelessWidget {
     super.key,
     required this.passedColor,
     required this.currentOutline,
-    required this.remainingColor,
     this.passedLabel = 'Passed',
     this.currentLabel = 'Today',
     this.remainingLabel = 'Remaining',
@@ -274,7 +285,6 @@ class ProgressBubbleLegend extends StatelessWidget {
 
   final Color passedColor;
   final Color currentOutline;
-  final Color remainingColor;
   final String passedLabel;
   final String currentLabel;
   final String remainingLabel;
@@ -286,10 +296,18 @@ class ProgressBubbleLegend extends StatelessWidget {
       spacing: 12,
       runSpacing: 8,
       children: [
-        for (final (label, fill, outline) in [
+        for (final (label, fill, border) in [
           (passedLabel, passedColor, null),
-          (currentLabel, theme.colorScheme.surface, currentOutline),
-          (remainingLabel, remainingColor, null),
+          (
+            currentLabel,
+            theme.colorScheme.surface,
+            Border.all(color: currentOutline, width: 2)
+          ),
+          (
+            remainingLabel,
+            theme.colorScheme.surface,
+            Border.all(color: theme.colorScheme.outline)
+          ),
         ])
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -300,9 +318,7 @@ class ProgressBubbleLegend extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: fill,
                   shape: BoxShape.circle,
-                  border: outline == null
-                      ? null
-                      : Border.all(color: outline, width: 2),
+                  border: border,
                 ),
               ),
               const SizedBox(width: 4),
