@@ -9,13 +9,13 @@ on:
         type: choice
         options: [historical-upgrades, staging, physical-device, minimum-api, recent-api, constrained-memory, performance, recovery, monitoring-alerts, rollback]
       report_archive_commit:
-        description: Full commit of the source report on the protected evidence branch for manual evidence
+        description: Full protected evidence branch commit for a manual gate
         type: string
       source_artifact_id:
-        description: Source artifact ID from an approved automated qualification workflow
+        description: Source artifact ID with original runner records for staging or performance
         type: string
       source_artifact_sha256:
-        description: SHA-256 of the automated source artifact ZIP without the sha256 prefix
+        description: SHA-256 of the hybrid source artifact ZIP without the sha256 prefix
         type: string
 
 permissions:

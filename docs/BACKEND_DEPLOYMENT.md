@@ -49,7 +49,9 @@ Before upgrading an existing deployment, inventory configured owners and provisi
 
 Set `MOMENTUM_SYNC_REVOCATIONS_FILE` to the absolute path of a regular file on local storage. Initialize it to a JSON array, which can be empty. The app needs read access, and the deployment operator needs permission to atomically replace it. Keep the directory writable only by deployment operators and save the complete list of revoked lowercase SHA-256 token digests. To revoke a token without restarting, write the complete updated list to a temporary file in the same directory and atomically replace the configured file. Use `os.replace(incoming, current)` from Python 3.12 on Linux or Windows. Keep the file under 256 KiB and retain a revoked digest until it is no longer configured anywhere, including deployment rollback settings. Keep token values out of the file, filenames, logs and shell history.
 
-The production service refreshes cached revocations at least once per second when checking credentials. Active WebSockets revalidate at least once per additional second while idle, with up to two seconds for the close operation. Allow five seconds for revocation to block new REST writes and terminate WebSocket authorization on the supported single worker with responsive local storage. A REST mutation already submitted to MongoDB may still finish. New mutation attempts and retries recheck authorization before sending a database write. A missing, unreadable or malformed revocation file denies credentials after the one-second cache window and blocks production startup. Verify an owner-scoped read, a write denial and an idle WebSocket close with a staging credential before rolling out.
+The production service refreshes cached revocations at least once per second when checking credentials. Active WebSockets revalidate at least once per additional second while idle, with up to two seconds for the close operation. Allow five seconds for revocation to take effect across REST and WebSocket authorization on the supported single worker with responsive local storage. A missing, unreadable or malformed revocation file denies credentials after the one-second cache window and blocks production startup. Verify an owner-scoped read, a write denial and an idle WebSocket close with a staging credential before rolling out.
+
+A task write already submitted to MongoDB may still finish. The service checks current authorization before each new operation and before returning a task mutation response. The originating session can receive a sanitized HTTP 401 after its write commits. If MongoDB cannot complete the follow-up read and the originating credential is still valid, the service returns a sanitized task-storage error. In either case the write remains committed and currently authorized subscribers can still receive its event. Once the session and storage are available, reconcile against the account snapshot using the same task identity before retrying. Stable task IDs and revision checks preserve committed work and prevent duplicate task creation.
 
 On Android, a user disconnect blocks automatic credential restoration before the app attempts secure deletion. Settings reports whether disconnect persistence or cleanup needs a retry. Reconnection requires an explicit token entry. A saved session can resume automatically only after authorization and successful secure storage of the replacement token. Disconnect preserves the local account binding and tasks, journals, attachments, preferences, rewards and pending offline edits.
 
@@ -69,6 +71,37 @@ The service pages by ascending `task_id` using the existing unique `(user_id, ta
 The service enforces page limits on uncompressed JSON and reserves space for its metadata and cursor. A snapshot with more than 150,000 records, or a single record that exceeds the page budget, returns HTTP 413. Legacy clients keep the existing list and complete-snapshot response shapes under the legacy byte limit and receive HTTP 413 if their full snapshot exceeds it. Deploy the paginated client before enabling sync for accounts over that limit. Upgraded clients use the bounded legacy read against supported servers that do not advertise pagination.
 
 The app validates the complete sequence before applying remote changes. Incoming payloads use a temporary Hive box with a 256 MiB serialized-payload budget. Identity and reconciliation indexes grow with the number of records up to the snapshot limit. The app removes the staging box after each pull and discards incomplete staging on startup. Once a complete snapshot has been validated, per-task move recovery and the saved account mapping allow a fresh pull to reconcile an interrupted local apply. Pending offline work remains in the main database under its original account.
+
+### Recover an oversized historical task
+
+Task creates and updates must fit in a snapshot page. The service checks the full candidate document, including unchanged fields, assigned record ID and revision, using the same UTF-8 JSON serialization as pagination and allowing for the page envelope and continuation cursor. A size rejection returns HTTP 413 before the write. The client keeps the pending edit and can retry after the owner shortens the task. Review historical records before lowering the page byte limit.
+
+If a paginated pull stops with HTTP 413 and `X-Momentum-Task-Recovery`, keep the client’s locally saved tasks and capture the opaque reference. The same account can use it to download one original task from `/sync/v2/task-recovery?record=<reference>` over HTTPS. The export is a single BSON document, limited to 16 MiB, and is served with `Cache-Control: no-store`. A different account receives HTTP 404. [MongoDB BSON size limit](https://www.mongodb.com/docs/manual/reference/limits/#bson-documents)
+
+Set `MOMENTUM_SYNC_URL` to the approved HTTPS backend origin, `MOMENTUM_TASK_RECOVERY_REF` to the reference and `MOMENTUM_SYNC_TOKEN` securely in the current session. Run the export in a new directory accessible only to the owner or approved operator. Keep the BSON archive under your approved data-retention policy. It contains the complete original task. The JSON made by `bsondump` is for review. [MongoDB BSON inspection](https://www.mongodb.com/docs/database-tools/bsondump/)
+
+```powershell
+$record = [Uri]::EscapeDataString($env:MOMENTUM_TASK_RECOVERY_REF)
+$headers = @{ Authorization = "Bearer $env:MOMENTUM_SYNC_TOKEN" }
+Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Headers $headers `
+  -Uri "$env:MOMENTUM_SYNC_URL/sync/v2/task-recovery?record=$record" -OutFile task-backup.bson
+bsondump --pretty --outFile task-review.json task-backup.bson
+```
+
+```bash
+umask 077
+printf 'header = "Authorization: Bearer %s"\n' "$MOMENTUM_SYNC_TOKEN" |
+  curl --fail --silent --show-error --config - --get \
+    --data-urlencode "record=$MOMENTUM_TASK_RECOVERY_REF" \
+    --output task-backup.bson "$MOMENTUM_SYNC_URL/sync/v2/task-recovery" &&
+  bsondump --pretty --outFile task-review.json task-backup.bson
+```
+
+1. Confirm the archive can be read and the task ID and owner match the affected account. Retain the original archive before making changes.
+2. Have the owner review and explicitly approve the field-level correction. Use the same account to submit the approved JSON patch with `PUT /tasks/{task_id}/revision`. URL-encode the task ID and pass the archive’s `updated_at` as `expected_updated_at` and `_id` as `expected_record_id`. For a BSON `ObjectId`, use the hexadecimal value. Pass an explicitly empty `expected_updated_at` only when the historical revision is absent or null. If the API returns HTTP 409, obtain a fresh archive and repeat the review before sending a new correction.
+3. Compare the returned task with the approved correction and check that the task identity and unaffected fields were retained. Restart pagination from the first page and verify `complete: true`. If another record blocks the snapshot, recover it individually.
+
+If HTTP 413 has no record reference, check whether the legacy client needs pagination, the account exceeds the snapshot row limit, or a historical identifier is outside the API’s recovery range. Administrator-assisted recovery is required for an export the API cannot serve, an immutable task ID too long for pagination, a string `_id` that looks like an `ObjectId`, or a stored empty-string revision. Other unsupported identifier or revision types also require administrator-assisted recovery. Keep the incomplete snapshot non-authoritative and record the specific blocker for the approved storage recovery procedure. [Storage upgrade and rollback](STORAGE_UPGRADE_AND_ROLLBACK.md)
 
 ## Staging and promotion
 

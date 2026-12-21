@@ -10,8 +10,10 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import FastAPI, WebSocketDisconnect
 from fastapi.testclient import TestClient
+from pymongo.errors import AutoReconnect
 
 import main
+from request_errors import install_request_errors
 from security import (
     REVOCATION_REFRESH_SECONDS,
     RevokedSyncTokens,
@@ -393,6 +395,238 @@ def test_revocation_during_snapshot_read_blocks_response(production_client, hot_
     monkeypatch.setattr(main.task_snapshots, "legacy", snapshot_with_revocation)
     headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
     assert production_client.get("/tasks", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize(("boundary", "transition"), [
+    ("before_write", "expiry"),
+    ("after_write", "expiry"),
+    ("after_write", "revocation"),
+    ("after_write", "unavailable"),
+    ("after_read", "revocation"),
+    ("after_notification", "revocation"),
+])
+def test_auth_01_task_creation_authorization_lifecycle(
+        production_client, hot_revocations, monkeypatch, boundary, transition):
+    collection = production_client.app.state.tasks_collection
+    find_one = collection.find_one
+    update_one = collection.update_one
+    expiry = datetime(2030, 1, 1, 12, tzinfo=timezone.utc)
+    clock = SimpleNamespace(now=expiry - timedelta(seconds=1))
+    alice = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+    query = {"user_id": "alice", "task_id": "lifecycle-task"}
+    committed = False
+    post_write_reads = 0
+
+    class ControlledDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.now.astimezone(tz)
+
+    def advance_policy():
+        if transition == "expiry":
+            clock.now = expiry
+        elif transition == "revocation":
+            hot_revocations(json.dumps([TEST_DIGESTS["alice"]]))
+        else:
+            hot_revocations("unavailable")
+
+    async def read_task(*args, **kwargs):
+        nonlocal post_write_reads
+        task = await find_one(*args, **kwargs)
+        if committed:
+            post_write_reads += 1
+            if boundary == "after_read":
+                advance_policy()
+        elif boundary == "before_write":
+            advance_policy()
+        return task
+
+    async def commit_task(*args, **kwargs):
+        nonlocal committed
+        result = await update_one(*args, **kwargs)
+        committed = True
+        if boundary == "after_write":
+            advance_policy()
+            # A same-owner peer can commit its own revision after this write.
+            await update_one(query, {"$set": {"title": "Later fixture revision",
+                                             "updated_at": "2030-01-01T12:00:05"}})
+        return result
+
+    authorized = AsyncMock()
+    original_session = AsyncMock()
+    other_owner = AsyncMock()
+    assert main.manager.connect("alice", authorized, allowed=lambda: True)
+    assert main.manager.connect("alice", original_session, allowed=lambda: main.current_sync_credential(
+        "alice", TEST_DIGESTS["alice"],
+    ))
+    assert main.manager.connect("bob", other_owner, allowed=lambda: True)
+    broadcast = main.manager.broadcast
+
+    async def publish(*args):
+        if boundary == "after_notification":
+            advance_policy()
+        await broadcast(*args)
+
+    monkeypatch.setattr(main, "datetime", ControlledDateTime)
+    monkeypatch.setattr(main, "token_expirations", {"alice": expiry})
+    monkeypatch.setattr(collection, "find_one", read_task)
+    monkeypatch.setattr(collection, "update_one", commit_task)
+    monkeypatch.setattr(main.manager, "broadcast", publish)
+
+    response = production_client.post("/tasks", headers=alice, json={
+        "task_id": query["task_id"], "title": "Synthetic private title", "description": "Retained fixture notes",
+    })
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "A valid sync token is required."}
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert post_write_reads == int(boundary in {"after_read", "after_notification"})
+    original_session.send_text.assert_not_awaited()
+    other_owner.send_text.assert_not_awaited()
+    saved = asyncio.run(find_one(query))
+    if boundary == "before_write":
+        assert not committed
+        assert saved is None
+        authorized.send_text.assert_not_awaited()
+        return
+
+    assert committed
+    assert saved["description"] == "Retained fixture notes"
+    authorized.send_text.assert_awaited_once()
+    event = json.loads(authorized.send_text.await_args.args[0])
+    assert event["event"] == "task_created"
+    assert event["data"]["_id"] == str(saved["_id"])
+    assert event["data"]["title"] == "Synthetic private title"
+    if boundary == "after_write" and transition == "revocation":
+        hot_revocations("[]")
+        monkeypatch.setattr(collection, "find_one", find_one)
+        monkeypatch.setattr(collection, "update_one", update_one)
+        retry = production_client.post("/tasks", headers=alice, json={"task_id": query["task_id"]})
+        assert retry.status_code == 200
+        assert retry.json()["created"] is False
+        assert retry.json()["task"]["_id"] == str(saved["_id"])
+        assert sum(row.get("task_id") == query["task_id"] for row in collection.rows) == 1
+
+
+@pytest.mark.parametrize("revoke_during_read", [False, True])
+def test_auth_01_committed_create_publishes_when_canonical_read_fails(
+        production_client, hot_revocations, monkeypatch, caplog, revoke_during_read):
+    install_request_errors(production_client.app)
+    collection = production_client.app.state.tasks_collection
+    find_one = collection.find_one
+    private_diagnostic = "synthetic private driver context"
+    body = {"task_id": "committed-fixture", "title": "Synthetic private title"}
+    query = {"user_id": "alice", "task_id": body["task_id"]}
+    canonical_failures = 0
+
+    async def fail_canonical_read(*args, **kwargs):
+        nonlocal canonical_failures
+        saved = await find_one(*args, **kwargs)
+        if saved is not None:
+            canonical_failures += 1
+            if revoke_during_read:
+                hot_revocations(json.dumps([TEST_DIGESTS["alice"]]))
+            raise AutoReconnect(private_diagnostic)
+        return saved
+
+    monkeypatch.setattr(collection, "find_one", fail_canonical_read)
+    peer = AsyncMock()
+    original_session = AsyncMock()
+    other_owner = AsyncMock()
+    assert main.manager.connect("alice", peer, allowed=lambda: True)
+    assert main.manager.connect("alice", original_session, allowed=lambda: main.current_sync_credential(
+        "alice", TEST_DIGESTS["alice"],
+    ))
+    assert main.manager.connect("bob", other_owner, allowed=lambda: True)
+
+    response = production_client.post(
+        "/tasks", headers={"Authorization": f"Bearer {ALICE_TOKEN}"}, json=body,
+    )
+    assert canonical_failures == 1
+    assert body["title"] not in response.text + caplog.text
+    assert private_diagnostic not in response.text + caplog.text
+    if revoke_during_read:
+        assert response.status_code == 401
+        assert response.json() == {"detail": "A valid sync token is required."}
+        assert response.headers["www-authenticate"] == "Bearer"
+        original_session.send_text.assert_not_awaited()
+    else:
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Task storage is temporarily unavailable."}
+        original_session.send_text.assert_awaited_once()
+
+    other_owner.send_text.assert_not_awaited()
+    peer.send_text.assert_awaited_once()
+    saved = asyncio.run(find_one(query))
+    assert saved["title"] == body["title"]
+    event = json.loads(peer.send_text.await_args.args[0])
+    assert event["event"] == "task_created"
+    assert event["data"] == {**saved, "_id": str(saved["_id"])}
+
+
+def test_task_notification_matches_snapshot_for_a_historical_bson_date(production_client):
+    collection = production_client.app.state.tasks_collection
+    due_date = datetime(2025, 1, 2, 3, 4, 5, 678000)
+    legacy = {"user_id": "alice", "task_id": "legacy-date", "_id": "legacy-record", "due_date": due_date}
+    collection.rows.append(legacy.copy())
+    peer = AsyncMock()
+    assert main.manager.connect("alice", peer, allowed=lambda: True)
+    headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+
+    response = production_client.post(
+        "/tasks", headers=headers, json={"task_id": legacy["task_id"], "title": "Reviewed title"},
+    )
+    snapshot = production_client.get("/tasks?snapshot=true", headers=headers)
+
+    assert response.status_code == snapshot.status_code == 200
+    assert response.json()["created"] is False
+    task = response.json()["task"]
+    assert task["due_date"] == due_date.isoformat()
+    assert snapshot.json()["tasks"] == [task]
+    peer.send_text.assert_awaited_once()
+    event = json.loads(peer.send_text.await_args.args[0])
+    assert event["event"] == "task_updated"
+    assert event["data"] == task
+    saved = asyncio.run(collection.find_one({"_id": legacy["_id"]}))
+    assert saved["due_date"] == due_date
+
+
+@pytest.mark.parametrize(("method", "suffix"), [
+    ("PUT", ""), ("PUT", "/revision"), ("DELETE", ""), ("DELETE", "/revision"),
+])
+def test_auth_01_other_task_mutations_recheck_before_disclosure(
+        production_client, hot_revocations, monkeypatch, method, suffix):
+    collection = production_client.app.state.tasks_collection
+    alice = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+    query = {"user_id": "alice", "task_id": "lifecycle-task"}
+    old = {**query, "_id": "record-id", "updated_at": "2025-01-01T10:00:00",
+           "title": "Synthetic private title"}
+    collection.rows.append(dict(old))
+    operation = "find_one_and_update" if method == "PUT" else "find_one_and_delete"
+    write = getattr(collection, operation)
+
+    async def finish_write(*args, **kwargs):
+        saved = await write(*args, **kwargs)
+        hot_revocations(json.dumps([TEST_DIGESTS["alice"]]))
+        return saved
+
+    monkeypatch.setattr(collection, operation, finish_write)
+    subscriber = AsyncMock()
+    assert main.manager.connect("alice", subscriber, allowed=lambda: True)
+    params = {"expected_updated_at": old["updated_at"], "expected_record_id": old["_id"]} if suffix else None
+    response = production_client.request(
+        method, f"/tasks/{query['task_id']}{suffix}", headers=alice, params=params,
+        json={"title": "Committed update"} if method == "PUT" else None,
+    )
+    saved = asyncio.run(collection.find_one(query))
+    if method == "PUT":
+        assert saved["title"] == "Committed update"
+        assert saved["_id"] == old["_id"]
+    else:
+        assert saved is None
+    subscriber.send_text.assert_awaited_once()
+    assert response.status_code == 401
+    assert response.json() == {"detail": "A valid sync token is required."}
 
 
 def test_established_websocket_closes_on_token_expiry(production_client, monkeypatch):

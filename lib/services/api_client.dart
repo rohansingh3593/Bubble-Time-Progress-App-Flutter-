@@ -497,8 +497,17 @@ class ApiClient {
 
   static void _ensureSuccess(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      final recovery = response.headers['x-momentum-task-recovery'];
+      final hasRecovery = response.statusCode == 413 &&
+          recovery != null &&
+          recovery.length <= 256 &&
+          RegExp(r'^(oid-[a-f0-9]{24}|str-[A-Za-z0-9_-]+={0,2})$')
+                  .firstMatch(recovery)
+                  ?.end ==
+              recovery.length;
       throw ApiException(response.statusCode,
-          retryAfter: _retryAfter(response.headers['retry-after']));
+          retryAfter: _retryAfter(response.headers['retry-after']),
+          recoveryReference: hasRecovery ? recovery : null);
     }
   }
 
@@ -527,16 +536,18 @@ class ApiClient {
 }
 
 class ApiException implements Exception {
-  ApiException(this.statusCode, {this.retryAfter});
+  ApiException(this.statusCode, {this.retryAfter, this.recoveryReference});
 
   final int statusCode;
   final Duration? retryAfter;
+  final String? recoveryReference;
 
   @override
   String toString() => 'ApiException($statusCode)';
 }
 
 enum SyncFailureCategory {
+  payloadTooLarge,
   timeout,
   connectivity,
   certificate,
@@ -570,6 +581,7 @@ SyncFailureCategory syncFailureCategory(Object error) => switch (error) {
       ApiException(statusCode: 403) => SyncFailureCategory.authorization,
       ApiException(statusCode: 404) => SyncFailureCategory.notFound,
       ApiException(statusCode: 409) => SyncFailureCategory.conflict,
+      ApiException(statusCode: 413) => SyncFailureCategory.payloadTooLarge,
       ApiException(statusCode: 429) => SyncFailureCategory.rateLimited,
       ApiException(:final statusCode) when statusCode >= 500 =>
         SyncFailureCategory.server,

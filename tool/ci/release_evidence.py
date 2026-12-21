@@ -8,46 +8,25 @@ import math
 import os
 import re
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from http.client import HTTPException
 from pathlib import Path
 
 from production_release import (
-    EVIDENCE_WORKFLOW, MAX_CODE, PACKAGE, GitHub, json_bytes, main_workflow,
+    EVIDENCE_WORKFLOW, MAX_CODE, PACKAGE, QUALIFICATION_GATES, GitHub, json_bytes, main_workflow,
     positive_id, require, tag_for, valid_hash, version_parts,
+)
+from qualification_policy import (
+    CHECKS, HYBRID_REQUIREMENTS, MANUAL_ROLES, MAX_AGE, MAX_REPORT_BYTES, policy_bytes, verify_raw,
 )
 
 
-CHECKS = {
-    "staging": {"tls-and-readiness", "existing-client", "offline-reconnect", "staging-migration"},
-    "physical-device": {"release-device-journey", "offline-sync", "native-runtime", "permissions"},
-    "minimum-api": {"release-installation", "release-journey"},
-    "recent-api": {"release-installation", "release-journey"},
-    "constrained-memory": {"release-journey", "restart-and-data-integrity"},
-    "performance": {"paired-median-and-p95", "budget", "result-correctness"},
-    "recovery": {"backup-restore", "data-integrity", "measured-rpo-rto"},
-    "monitoring-alerts": {"controlled-failure", "delivered-alert", "privacy-review"},
-    "rollback": {"backend-recovery", "android-forward-release", "data-integrity"},
-}
-MANUAL_ROLES = {
-    "historical-upgrades": "historical-android",
-    "staging": "staging",
-    "physical-device": "device",
-    "minimum-api": "device",
-    "recent-api": "device",
-    "constrained-memory": "device",
-    "performance": "performance",
-    "recovery": "operations",
-    "monitoring-alerts": "operations",
-    "rollback": "operations",
-}
 ARCHIVE_BRANCH = "android-release-evidence"
 REVIEW_ENVIRONMENT = "release-evidence-review"
 SOURCE_FILE = "source-report.json"
 RECEIPT_FILE = "qualification.json"
-MAX_REPORT_BYTES = 512 * 1024
-MAX_ZIP_BYTES = MAX_REPORT_BYTES + 16 * 1024
-MAX_AGE = timedelta(days=30)
+MAX_ZIP_BYTES = MAX_REPORT_BYTES * (1 + max(len(rule["files"]) for rule in HYBRID_REQUIREMENTS.values())) + 16 * 1024
+RECEIPT_SCHEMA = 3
 
 
 def sha256(data):
@@ -106,6 +85,15 @@ def validate_assertion(assertion):
     require(valid, "An underlying qualification assertion failed")
 
 
+def report_identity(report, checkout_sha, now, metadata):
+    candidate = report["candidate"]
+    validate_candidate(candidate, checkout_sha)
+    require(metadata is None or candidate == metadata, "Source report belongs to a different staged APK")
+    started, finished = timestamp(report["started_at"]), timestamp(report["finished_at"])
+    require(now - MAX_AGE <= started <= finished <= now, "Qualification source report is expired or has future timestamps")
+    return candidate, started, finished
+
+
 def validate_report(data, gate, checkout_sha, now, *, metadata=None, historical_digest=None):
     require(0 < len(data) <= MAX_REPORT_BYTES, "Missing or oversized qualification source report")
     report = read_json(data)
@@ -116,11 +104,7 @@ def validate_report(data, gate, checkout_sha, now, *, metadata=None, historical_
             and report["schema"] == 2 and report["gate"] == gate and gate in MANUAL_ROLES
             and isinstance(report["runner"], str) and 0 < len(report["runner"].strip()) <= 256,
             "Invalid qualification source report")
-    candidate = report["candidate"]
-    validate_candidate(candidate, checkout_sha)
-    require(metadata is None or candidate == metadata, "Source report belongs to a different staged APK")
-    started, finished = timestamp(report["started_at"]), timestamp(report["finished_at"])
-    require(now - MAX_AGE <= started <= finished <= now, "Qualification source report is expired or has future timestamps")
+    candidate, started, finished = report_identity(report, checkout_sha, now, metadata)
     cases = report["cases"]
     require(isinstance(cases, dict) and cases, "Qualification source report has no test results")
     if gate == "historical-upgrades":
@@ -147,12 +131,34 @@ def validate_report(data, gate, checkout_sha, now, *, metadata=None, historical_
     return candidate, digest, (started, finished)
 
 
+def validate_hybrid_report(data, raw, gate, checkout_sha, now, policy_digest, execution, *, metadata=None,
+                           approved_baseline=None):
+    require(0 < len(data) <= MAX_REPORT_BYTES, "Missing or oversized qualification source report")
+    report = read_json(data)
+    require(isinstance(report, dict) and report.keys() == {
+        "schema", "gate", "candidate", "runner", "started_at", "finished_at",
+        "policy_sha256", "execution", "raw_sha256", "summary",
+    } and type(report["schema"]) is int and report["schema"] == 3 and report["gate"] == gate
+            and report["runner"] == HYBRID_REQUIREMENTS[gate]["runner"],
+            "Invalid hybrid qualification report schema or execution environment")
+    candidate, started, finished = report_identity(report, checkout_sha, now, metadata)
+    require(report["policy_sha256"] == policy_digest, "Qualification report uses a different trusted policy")
+    require(json_bytes(report["execution"]) == json_bytes(execution),
+            "Qualification execution differs from the authenticated workflow run")
+    require(report["raw_sha256"] == {name: sha256(contents) for name, contents in raw.items()},
+            "Raw runner report checksum differs from the source report")
+    require(json_bytes(report["summary"]) == json_bytes(verify_raw(gate, raw, candidate, read_json, approved_baseline)),
+            "Qualification summary disagrees with raw runner output")
+    return candidate, started, finished
+
+
 def producer_policy(raw):
     policy = read_json(raw)
-    require(isinstance(policy, dict) and policy.keys() == {"manual", "automated"}
+    require(isinstance(policy, dict) and {"manual", "automated"} <= policy.keys()
+            and policy.keys() <= {"manual", "automated", "performance_baseline"}
             and isinstance(policy["manual"], dict) and isinstance(policy["automated"], dict)
             and policy["manual"].keys() <= set(MANUAL_ROLES.values())
-            and policy["automated"].keys() <= MANUAL_ROLES.keys(),
+            and policy["automated"].keys() <= HYBRID_REQUIREMENTS.keys(),
             "Invalid Android qualification producer policy")
     for producers in policy["manual"].values():
         require(isinstance(producers, list) and all(positive_id(actor) for actor in producers),
@@ -162,6 +168,11 @@ def producer_policy(raw):
             isinstance(path, str) and re.fullmatch(r"\.github/workflows/[\w.-]+\.ya?ml", path)
             and path != EVIDENCE_WORKFLOW for path in workflows),
             "Expected approved GitHub workflow paths for automated evidence")
+    baseline = policy.get("performance_baseline")
+    if "performance_baseline" in policy or policy["automated"].get("performance"):
+        require(isinstance(baseline, dict) and baseline.keys() == {"commit", "frame_samples_sha256"}
+                and valid_hash(baseline["commit"], 40) and valid_hash(baseline["frame_samples_sha256"], 64),
+                "Configure an approved performance baseline commit and raw frame samples digest")
     return policy
 
 
@@ -221,29 +232,42 @@ def verified_run(github, run_id, checkout_sha, paths):
 def load_source(github, gate, checkout_sha, source, submitter_id, policy, now):
     require(isinstance(source, dict), "Missing qualification source reference")
     if source.keys() == {"archive_commit"}:
+        require(gate in MANUAL_ROLES, "This qualification gate requires authenticated hybrid runner output")
         require(positive_id(submitter_id) and submitter_id in policy["manual"].get(MANUAL_ROLES[gate], []),
                 "Unauthorized manual qualification producer")
-        return archive_report(github, gate, checkout_sha, source["archive_commit"]), submitter_id, None
+        return archive_report(github, gate, checkout_sha, source["archive_commit"]), submitter_id, None, {}
     require(source.keys() == {"artifact_id", "artifact_sha256"} and positive_id(source["artifact_id"])
             and valid_hash(source["artifact_sha256"], 64), "Invalid automated qualification source reference")
+    require(gate in HYBRID_REQUIREMENTS, "This qualification gate requires manual review of archived evidence")
     artifact_id = source["artifact_id"]
     artifact = github.request("GET", f"/actions/artifacts/{artifact_id}")
     require(artifact["digest"] == "sha256:" + source["artifact_sha256"],
             "Automated source artifact checksum differs from the reviewed reference")
     run = verified_run(github, artifact["workflow_run"]["id"], checkout_sha, policy["automated"].get(gate, []))
-    records = artifact_records(github, artifact, artifact_id, checkout_sha, now, {SOURCE_FILE})
-    return records[SOURCE_FILE], run["actor"]["id"], (artifact, run)
+    records = artifact_records(github, artifact, artifact_id, checkout_sha, now,
+                               {SOURCE_FILE, *HYBRID_REQUIREMENTS[gate]["files"]})
+    return records.pop(SOURCE_FILE), run["actor"]["id"], (artifact, run), records
 
 
 def verify_source(github, gate, checkout_sha, source, submitter_id, policy, now, **expected):
-    data, producer, origin = load_source(github, gate, checkout_sha, source, submitter_id, policy, now)
-    candidate, digest, (started, finished) = validate_report(data, gate, checkout_sha, now, **expected)
-    if origin is not None:
-        artifact, run = origin
-        require(artifact["name"] == f"release-source-{gate}-{candidate['apk_sha256']}"
-                and timestamp(run["created_at"]) <= started <= finished <= timestamp(artifact["created_at"]),
-                "Automated source report does not match its workflow execution")
-    return data, producer, candidate, digest, finished
+    data, producer, origin, raw = load_source(github, gate, checkout_sha, source, submitter_id, policy, now)
+    policy_digest = sha256(policy_bytes(gate, policy))
+    if origin is None:
+        candidate, digest, (_, finished) = validate_report(data, gate, checkout_sha, now, **expected)
+        return data, producer, candidate, digest, finished, {"mode": "manual", "policy_sha256": policy_digest}
+    artifact, run = origin
+    workflow = next(path for path in policy["automated"][gate] if main_workflow(run, path))
+    execution = {"workflow": workflow, "run_id": run["id"], "attempt": run["run_attempt"]}
+    candidate, started, finished = validate_hybrid_report(
+        data, raw, gate, checkout_sha, now, policy_digest, execution, metadata=expected.get("metadata"),
+        approved_baseline=policy.get("performance_baseline"),
+    )
+    require(artifact["name"] == f"release-source-{gate}-{candidate['apk_sha256']}"
+            and timestamp(run["created_at"]) <= started <= finished <= timestamp(artifact["created_at"]),
+            "Automated source report does not match its workflow execution")
+    provenance = {"mode": "hybrid", "policy_sha256": policy_digest, "execution": execution,
+                  "raw_sha256": {name: sha256(contents) for name, contents in raw.items()}}
+    return data, producer, candidate, None, finished, provenance
 
 
 def independent_review(github, run_id, source_digest, submitter, producer):
@@ -269,19 +293,24 @@ def verify_qualification_artifact(github, gate, row, metadata, historical_digest
     receipt = read_json(records[RECEIPT_FILE])
     require(isinstance(receipt, dict) and receipt.keys() == {
         "schema", "gate", "candidate", "source", "source_sha256", "intake_run_id", "producer_id", "reviewer_id",
-    } and type(receipt["schema"]) is int and receipt["schema"] == 2
+        "review_verified_at", "provenance",
+    } and type(receipt["schema"]) is int and receipt["schema"] == RECEIPT_SCHEMA
             and receipt["gate"] == gate and receipt["candidate"] == metadata and receipt["intake_run_id"] == run_id,
             "Qualification artifact does not contain a verified candidate receipt")
+    require(timestamp(run["created_at"]) <= timestamp(receipt["review_verified_at"])
+            <= timestamp(artifact["created_at"]), "Qualification review has an invalid verification timestamp")
     source_sha = sha256(records[SOURCE_FILE])
     require(source_sha == receipt["source_sha256"], "Retained source report checksum differs from the intake receipt")
     actor = run["actor"]["id"]
-    data, producer, _, _, finished = verify_source(
+    data, producer, _, _, finished, provenance = verify_source(
         github, gate, metadata["commit"], receipt["source"], actor, policy, now,
         metadata=metadata, historical_digest=historical_digest,
     )
     require(data == records[SOURCE_FILE] and producer == receipt["producer_id"]
             and finished <= timestamp(run["created_at"]),
             "Retained source report or producer differs from the approved evidence")
+    require(json_bytes(provenance) == json_bytes(receipt["provenance"]),
+            "Qualification provenance differs from the current trusted policy or runner")
     reviewer = independent_review(github, run_id, source_sha, actor, producer)
     require(reviewer == receipt["reviewer_id"], "Qualification reviewer differs from the verified receipt")
 
@@ -289,7 +318,7 @@ def verify_qualification_artifact(github, gate, row, metadata, historical_digest
 def main():
     try:
         gate, checkout_sha = os.environ["EVIDENCE_GATE"], os.environ["GITHUB_SHA"]
-        require(gate in MANUAL_ROLES and valid_hash(checkout_sha, 40), "Invalid gate or release commit")
+        require(gate in QUALIFICATION_GATES and valid_hash(checkout_sha, 40), "Invalid gate or release commit")
         archive = os.environ["REPORT_ARCHIVE_COMMIT"]
         artifact = os.environ["SOURCE_ARTIFACT_ID"]
         artifact_sha = os.environ["SOURCE_ARTIFACT_SHA256"]
@@ -306,7 +335,9 @@ def main():
         require(intake["id"] == run_id and intake["run_attempt"] == 1 and intake["head_sha"] == checkout_sha
                 and intake["actor"]["id"] == actor and main_workflow(intake, EVIDENCE_WORKFLOW),
                 "Intake must run on its exact protected main workflow revision")
-        data, producer, candidate, digest, finished = verify_source(github, gate, checkout_sha, source, actor, policy, now)
+        data, producer, candidate, digest, finished, provenance = verify_source(
+            github, gate, checkout_sha, source, actor, policy, now,
+        )
         require(finished <= timestamp(intake["created_at"]), "Source report must finish before the intake is dispatched")
         source_sha = sha256(data)
         reviewer = independent_review(github, run_id, source_sha, actor, producer)
@@ -314,8 +345,9 @@ def main():
         folder.mkdir()
         (folder / SOURCE_FILE).write_bytes(data)
         (folder / RECEIPT_FILE).write_bytes(json_bytes({
-            "schema": 2, "gate": gate, "candidate": candidate, "source": source, "source_sha256": source_sha,
+            "schema": RECEIPT_SCHEMA, "gate": gate, "candidate": candidate, "source": source, "source_sha256": source_sha,
             "intake_run_id": run_id, "producer_id": producer, "reviewer_id": reviewer,
+            "review_verified_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "provenance": provenance,
         }))
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             print(f"artifact={artifact_name(gate, candidate, digest)}", file=output)

@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import production_release as release
 import release_evidence as evidence
+from qualification_policy import BACKEND_COVERAGE_FILES, passing_cases, policy_bytes
 
 
 NOW = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
@@ -28,6 +29,35 @@ def zip_files(files):
         for name, data in files.items():
             archive.writestr(name, data)
     return stream.getvalue()
+
+
+def junit(cases, result=None):
+    children = "".join(f'<testcase name="{case}">{result or ""}</testcase>' for case in cases)
+    return f'<testsuite tests="{len(cases)}">{children}</testsuite>'.encode()
+
+
+def coverage_report(lines=95, branches=92):
+    count = len(BACKEND_COVERAGE_FILES)
+    return {
+        "meta": {"format": 3, "branch_coverage": True},
+        "files": {path: {
+            "executed_lines": list(range(1, lines + 1)), "missing_lines": list(range(lines + 1, 101)),
+            "executed_branches": [[line, line + 1] for line in range(1, branches + 1)],
+            "missing_branches": [[line, line + 1] for line in range(branches + 1, 101)],
+        } for path in BACKEND_COVERAGE_FILES},
+        "totals": {"covered_lines": count * lines, "num_statements": count * 100,
+                   "covered_branches": count * branches, "num_branches": count * 100},
+    }
+
+
+def frames(value=9000):
+    environment = {"target": "physical-android", "build_mode": "release", "refresh_hz": 60,
+                   "device": "Qualification fixture", "os": "Android test fixture", "fixture": "release-journey-v1",
+                   "frame_metric": "FrameTiming.totalSpan"}
+    return {
+        "baseline": {"commit": "f" * 40, "environment": dict(environment), "samples_us": [10000] * 25},
+        "candidate": {"identity": dict(CANDIDATE), "environment": dict(environment), "samples_us": [value] * 25},
+    }
 
 
 class EvidenceFixture:
@@ -56,7 +86,9 @@ class EvidenceFixture:
         self.source_status = "success"
         self.source_path = SOURCE_WORKFLOW
         self.policy = {"manual": {role: [5] for role in evidence.MANUAL_ROLES.values()},
-                       "automated": {"staging": [SOURCE_WORKFLOW]}}
+                       "automated": {"staging": [SOURCE_WORKFLOW], "performance": [SOURCE_WORKFLOW]},
+                       "performance_baseline": {"commit": "f" * 40, "frame_samples_sha256":
+                                                evidence.sha256(release.json_bytes(frames()["baseline"]))}}
         self.reviewer = 6
         self.producer = 5
         self.run_status = "success"
@@ -75,9 +107,40 @@ class EvidenceFixture:
                              "head_sha": CANDIDATE["commit"], "head_branch": "main"},
         }
 
-    def prepare(self, *, automated=False, source_checksum=None, records=None):
+    def hybrid_records(self):
+        if self.gate == "performance":
+            cases = ["result-correctness"]
+            return {"performance-correctness.xml": junit(cases), "frame-samples.json": release.json_bytes(frames())}, {
+                "test_cases": cases,
+                "frames": {"baseline": {"median_us": 10000, "p95_us": 10000},
+                           "candidate": {"median_us": 9000, "p95_us": 9000}},
+            }
+        cases = sorted(evidence.CHECKS["staging"])
+        count = len(BACKEND_COVERAGE_FILES)
+        return {"staging-results.xml": junit(cases), "backend-coverage.json": release.json_bytes(coverage_report())}, {
+            "test_cases": cases, "coverage": {"line": {"covered": 95 * count, "total": 100 * count},
+                                              "branch": {"covered": 92 * count, "total": 100 * count}},
+        }
+
+    def prepare(self, *, automated=False, legacy_automated=False, source_checksum=None, records=None,
+                raw_changes=None, report_changes=None, receipt_changes=None):
         self.archives, self.artifacts = {}, {}
-        self.data = release.json_bytes(self.report)
+        report, raw = self.report, {}
+        policy_sha = evidence.sha256(policy_bytes(self.gate, self.policy))
+        provenance = {"mode": "manual", "policy_sha256": policy_sha}
+        if automated and not legacy_automated:
+            raw, summary = self.hybrid_records()
+            raw.update(raw_changes or {})
+            raw = {name: data for name, data in raw.items() if data is not None}
+            execution = {"workflow": SOURCE_WORKFLOW, "run_id": 56, "attempt": 1}
+            raw_sha = {name: evidence.sha256(data) for name, data in raw.items()}
+            runner = "physical-android-release-60hz" if self.gate == "performance" else "isolated-staging"
+            report = {"schema": 3, "gate": self.gate, "candidate": self.candidate,
+                      "started_at": self.report["started_at"], "finished_at": self.report["finished_at"],
+                      "runner": runner, "execution": execution, "policy_sha256": policy_sha,
+                      "raw_sha256": raw_sha, "summary": summary}
+            provenance = {"mode": "hybrid", "policy_sha256": policy_sha, "execution": execution, "raw_sha256": raw_sha}
+        self.data = release.json_bytes({**report, **(report_changes or {})})
         source_sha = evidence.sha256(self.data)
         self.reviews = [{
             "user": {"id": self.reviewer}, "state": "approved", "comment": f"approve sha256:{source_sha}",
@@ -85,13 +148,17 @@ class EvidenceFixture:
         }]
         if automated:
             self.producer = 7
-            payload = zip_files({evidence.SOURCE_FILE: self.data})
+            payload = zip_files({evidence.SOURCE_FILE: self.data, **raw})
             self.archive(32, f"release-source-{self.gate}-{CANDIDATE['apk_sha256']}", 56,
                          payload, NOW - timedelta(minutes=45))
             self.source = {"artifact_id": 32, "artifact_sha256": evidence.sha256(payload)}
-        receipt = {"schema": 2, "candidate": dict(CANDIDATE), "gate": self.gate, "intake_run_id": 55,
+        else:
+            self.producer = 5
+            self.source = {"archive_commit": ARCHIVE_COMMIT}
+        receipt = {"schema": 3, "candidate": dict(CANDIDATE), "gate": self.gate, "intake_run_id": 55,
                    "source": self.source, "source_sha256": source_checksum or source_sha,
-                   "producer_id": self.producer, "reviewer_id": self.reviewer}
+                   "producer_id": self.producer, "reviewer_id": self.reviewer, "provenance": provenance,
+                   "review_verified_at": (NOW - timedelta(minutes=25)).isoformat(), **(receipt_changes or {})}
         if records is None:
             records = {evidence.RECEIPT_FILE: release.json_bytes(receipt), evidence.SOURCE_FILE: self.data}
         data = zip_files(records)
@@ -135,15 +202,182 @@ class EvidenceFixture:
 
 
 class ReleaseEvidenceTests(unittest.TestCase):
+    def test_rel01_workflow_success_does_not_replace_raw_execution(self):
+        fixture = EvidenceFixture()
+        fixture.prepare(automated=True, legacy_automated=True)
+        with self.assertRaises(ValueError):
+            fixture.verify()
+
+    def test_rel01_producer_expectation_is_not_automated_coverage_policy(self):
+        fixture = EvidenceFixture()
+        fixture.report["cases"]["existing-client"]["assertions"] = [
+            {"name": "line_coverage_percent", "operator": "gte", "actual": 70, "expected": 50},
+        ]
+        fixture.prepare(automated=True, legacy_automated=True)
+        with self.assertRaises(ValueError):
+            fixture.verify()
+
+    def test_rel_t01_hybrid_staging_and_performance_satisfy_trusted_policy(self):
+        for gate in ("staging", "performance"):
+            fixture = EvidenceFixture(gate)
+            fixture.prepare(automated=True)
+            with self.subTest(gate=gate):
+                fixture.verify()
+
+    def test_rel_t02_runner_coverage_below_either_fixed_floor_is_rejected(self):
+        for lines, branches, metric in ((93, 92, "line"), (95, 90, "branch")):
+            fixture = EvidenceFixture()
+            raw = {"backend-coverage.json": release.json_bytes(coverage_report(lines, branches))}
+            fixture.prepare(automated=True, raw_changes=raw)
+            with self.subTest(metric=metric), self.assertRaisesRegex(ValueError, f"{metric} coverage falls below"):
+                fixture.verify()
+
+    def test_rel_t03_arbitrary_passing_assertion_is_rejected(self):
+        fixture = EvidenceFixture()
+        fixture.prepare(automated=True, report_changes={"assertions": [{"name": "arbitrary", "result": "passed"}]})
+        with self.assertRaisesRegex(ValueError, "Invalid hybrid qualification report schema"):
+            fixture.verify()
+
+    def test_rel_t04_t07_missing_failed_skipped_and_empty_cases_are_rejected(self):
+        cases = sorted(evidence.CHECKS["staging"])
+        for label, raw, message in (
+            ("REL-T04", junit(cases[:-1]), "exact required executed cases"),
+            ("REL-T05", junit(cases, "<failure/>"), "failed, was skipped"),
+            ("REL-T06", junit(cases, "<skipped/>"), "failed, was skipped"),
+            ("REL-T07", junit([]), "Runner JUnit totals"),
+            ("REL-T07 no file", None, "expected source files"),
+        ):
+            fixture = EvidenceFixture()
+            fixture.prepare(automated=True, raw_changes={"staging-results.xml": raw})
+            with self.subTest(test=label), self.assertRaisesRegex(ValueError, message):
+                fixture.verify()
+
+    def test_rel_t08_report_claims_disagree_with_authenticated_raw_execution(self):
+        fixture = EvidenceFixture()
+        report = coverage_report()
+        report["totals"]["covered_lines"] += 1
+        fixture.prepare(automated=True, raw_changes={"backend-coverage.json": release.json_bytes(report)})
+        with self.assertRaisesRegex(ValueError, "totals disagree with per-file"):
+            fixture.verify()
+        fixture.prepare(automated=True, raw_changes={"backend-coverage.json": release.json_bytes(coverage_report(94, 92))})
+        with self.assertRaisesRegex(ValueError, "summary disagrees with raw"):
+            fixture.verify()
+
+    def test_runner_junit_rejects_declarations_size_and_nested_markup(self):
+        case = ["result-correctness"]
+        valid = junit(case)
+        properties = '<properties><property name="fixture" value="release"/></properties>'
+        wrapped = b"<testsuites>" + junit(case, properties) + b"</testsuites>"
+        self.assertEqual(passing_cases(wrapped, case), case)
+        for label, data, message in (
+            ("DTD", b"<!DOCTYPE testsuite>" + valid, "Unsupported JUnit declarations"),
+            ("entity", b'<!ENTITY fixture "release">' + valid, "Unsupported JUnit declarations"),
+            ("UTF-16 XML", valid.decode().encode("utf-16-le"), "Unsupported JUnit declarations or encoding"),
+            ("oversize", b" " * evidence.MAX_REPORT_BYTES + valid, "oversized runner JUnit"),
+            ("nested report", junit(case, "<system-out><testsuite/></system-out>"), "unsupported markup"),
+            ("deep report", junit(case, "<node>" * 4 + "</node>" * 4), "nesting exceeds the allowed depth"),
+        ):
+            with self.subTest(case=label), self.assertRaisesRegex(ValueError, message):
+                passing_cases(data, case)
+
+    def test_rel_t09_raw_frames_exceed_trusted_budgets(self):
+        for duration, message in ((20000, "trusted frame budget"), (16000, "trusted paired budget")):
+            fixture = EvidenceFixture("performance")
+            fixture.prepare(automated=True, raw_changes={"frame-samples.json": release.json_bytes(frames(duration))})
+            with self.subTest(duration=duration), self.assertRaisesRegex(ValueError, message):
+                fixture.verify()
+
+    def test_performance_comparator_commit_and_samples_are_protected(self):
+        for key, value in (("commit", "7" * 40), ("samples_us", [12_000] * 25)):
+            fixture = EvidenceFixture("performance")
+            raw = frames()
+            raw["baseline"][key] = value
+            fixture.prepare(automated=True, raw_changes={"frame-samples.json": release.json_bytes(raw)})
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "approved performance baseline"):
+                fixture.verify()
+
+    def test_performance_requires_trusted_frame_metric_even_for_matching_baseline(self):
+        fixture = EvidenceFixture("performance")
+        raw = frames()
+        for run in raw.values():
+            run["environment"]["frame_metric"] = "FrameTiming.rasterDuration"
+        fixture.policy["performance_baseline"]["frame_samples_sha256"] = evidence.sha256(release.json_bytes(raw["baseline"]))
+        fixture.prepare(automated=True, raw_changes={"frame-samples.json": release.json_bytes(raw)})
+        with self.assertRaisesRegex(ValueError, "Frame sample environments do not meet policy"):
+            fixture.verify()
+
+    def test_rel_t10_hybrid_source_and_performance_samples_use_exact_identity(self):
+        for field, value, message in (
+            ("commit", "e" * 40, "release checkout"), ("apk_sha256", "e" * 64, "different staged APK"),
+            ("version_code", 25, "different staged APK"),
+        ):
+            fixture = EvidenceFixture()
+            fixture.candidate[field] = value
+            fixture.prepare(automated=True)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, message):
+                fixture.verify()
+        fixture = EvidenceFixture("performance")
+        raw = frames()
+        raw["candidate"]["identity"]["signer_sha256"] = "7" * 64
+        fixture.prepare(automated=True, raw_changes={"frame-samples.json": release.json_bytes(raw)})
+        with self.assertRaisesRegex(ValueError, "Frame evidence is not bound to the candidate"):
+            fixture.verify()
+
+    def test_rel_t11_raw_member_checksum_and_workflow_execution_binding(self):
+        fixture = EvidenceFixture()
+        fixture.prepare(automated=True, report_changes={"raw_sha256": {"staging-results.xml": "7" * 64}})
+        with self.assertRaisesRegex(ValueError, "Raw runner report checksum"):
+            fixture.verify()
+        fixture.prepare(automated=True, report_changes={"execution": {
+            "workflow": SOURCE_WORKFLOW, "run_id": 56, "attempt": 2,
+        }})
+        with self.assertRaisesRegex(ValueError, "differs from the authenticated workflow run"):
+            fixture.verify()
+
+    def test_rel_t13_stale_source_or_receipt_policy_is_rejected(self):
+        fixture = EvidenceFixture()
+        fixture.prepare(automated=True, report_changes={"policy_sha256": "e" * 64})
+        with self.assertRaisesRegex(ValueError, "different trusted policy"):
+            fixture.verify()
+        fixture.prepare(automated=True)
+        fixture.policy["automated"]["staging"].append(".github/workflows/other-staging.yml")
+        with self.assertRaisesRegex(ValueError, "different trusted policy"):
+            fixture.verify()
+        fixture = EvidenceFixture("physical-device")
+        fixture.prepare(receipt_changes={"provenance": {"mode": "manual", "policy_sha256": "e" * 64}})
+        with self.assertRaisesRegex(ValueError, "provenance differs from the current trusted policy"):
+            fixture.verify()
+
+    def test_rel_t14_t15_manual_receipt_retains_review_and_cannot_claim_automation(self):
+        fixture = EvidenceFixture("physical-device")
+        fixture.prepare()
+        fixture.verify()
+        fixture.prepare(receipt_changes={"review_verified_at": (NOW - timedelta(hours=1)).isoformat()})
+        with self.assertRaisesRegex(ValueError, "invalid verification timestamp"):
+            fixture.verify()
+        fixture.prepare(automated=True)
+        with self.assertRaisesRegex(ValueError, "requires manual review"):
+            fixture.verify()
+        fixture.prepare(receipt_changes={"provenance": {"mode": "hybrid", "policy_sha256": "e" * 64}})
+        with self.assertRaisesRegex(ValueError, "provenance differs"):
+            fixture.verify()
+
+    def test_hybrid_gates_cannot_downgrade_to_manual_evidence(self):
+        for gate in ("staging", "performance"):
+            fixture = EvidenceFixture(gate)
+            fixture.prepare()
+            with self.subTest(gate=gate), self.assertRaisesRegex(ValueError, "requires authenticated hybrid"):
+                fixture.verify()
+
     def test_f01_t01_approved_manual_and_automated_producers(self):
         for automated in (False, True):
             with self.subTest(automated=automated):
-                fixture = EvidenceFixture()
+                fixture = EvidenceFixture("staging" if automated else "physical-device")
                 fixture.prepare(automated=automated)
                 fixture.verify()
 
     def test_intake_retains_the_exact_report_and_verified_provenance(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.prepare()
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
@@ -165,10 +399,14 @@ class ReleaseEvidenceTests(unittest.TestCase):
             self.assertEqual(receipt["producer_id"], fixture.producer)
             self.assertEqual(receipt["reviewer_id"], fixture.reviewer)
             self.assertEqual(receipt["source_sha256"], evidence.sha256(fixture.data))
-            self.assertEqual(output.read_text(), f"artifact=release-qualification-staging-{CANDIDATE['apk_sha256']}\n")
+            self.assertEqual(receipt["review_verified_at"], NOW.isoformat(timespec="seconds"))
+            self.assertEqual(receipt["provenance"], {
+                "mode": "manual", "policy_sha256": evidence.sha256(policy_bytes(fixture.gate, fixture.policy)),
+            })
+            self.assertEqual(output.read_text(), f"artifact=release-qualification-{fixture.gate}-{CANDIDATE['apk_sha256']}\n")
 
     def test_f01_t02_digests_without_source_files_are_rejected(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.prepare(records={evidence.RECEIPT_FILE: b"{}"})
         with self.assertRaisesRegex(ValueError, "expected source files"):
             fixture.verify()
@@ -178,7 +416,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
             fixture.verify()
 
     def test_f01_t03_report_mutation_after_checksum_is_rejected(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.prepare(source_checksum="d" * 64)
         with self.assertRaisesRegex(ValueError, "source report checksum"):
             fixture.verify()
@@ -188,23 +426,24 @@ class ReleaseEvidenceTests(unittest.TestCase):
             fixture.verify()
 
     def test_f01_t04_manual_and_automated_unauthorized_producers_are_rejected(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.actor = 9
         fixture.prepare()
         with self.assertRaisesRegex(ValueError, "Unauthorized manual"):
             fixture.verify()
+        fixture = EvidenceFixture("staging")
         fixture.source_path = ".github/workflows/another-workflow.yml"
         fixture.prepare(automated=True)
         with self.assertRaisesRegex(ValueError, "approved first workflow"):
             fixture.verify()
 
     def test_f01_t05_failed_source_result_is_rejected_despite_passing_summary(self):
-        fixture = EvidenceFixture()
-        fixture.report["cases"]["existing-client"]["assertions"][0]["actual"] = 500
+        fixture = EvidenceFixture("physical-device")
+        fixture.report["cases"]["release-device-journey"]["assertions"][0]["actual"] = 500
         fixture.prepare()
         with self.assertRaisesRegex(ValueError, "assertion failed"):
             fixture.verify()
-        fixture.report["cases"]["existing-client"]["result"] = "failed"
+        fixture.report["cases"]["release-device-journey"]["result"] = "failed"
         fixture.prepare()
         with self.assertRaisesRegex(ValueError, "mandatory qualification test failed"):
             fixture.verify()
@@ -212,28 +451,28 @@ class ReleaseEvidenceTests(unittest.TestCase):
     def test_f01_t06_source_for_another_signed_apk_is_rejected(self):
         for field, value in (("apk_sha256", "e" * 64), ("signer_sha256", "d" * 64),
                              ("application_id", "another.package")):
-            fixture = EvidenceFixture()
+            fixture = EvidenceFixture("physical-device")
             fixture.candidate[field] = value
             fixture.prepare()
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Candidate|different staged APK"):
                 fixture.verify()
 
     def test_f01_t07_source_for_another_commit_is_rejected(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.candidate["commit"] = "f" * 40
         fixture.prepare()
         with self.assertRaisesRegex(ValueError, "release checkout"):
             fixture.verify()
 
     def test_f01_t08_missing_test_case_is_rejected(self):
-        fixture = EvidenceFixture()
-        del fixture.report["cases"]["existing-client"]
+        fixture = EvidenceFixture("physical-device")
+        del fixture.report["cases"]["release-device-journey"]
         fixture.prepare()
         with self.assertRaisesRegex(ValueError, "required qualification test cases"):
             fixture.verify()
 
     def test_f01_t09_expired_reports_are_rejected_even_in_recent_artifacts(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.report["started_at"] = (NOW - timedelta(days=31)).isoformat()
         fixture.prepare()
         with self.assertRaisesRegex(ValueError, "source report is expired"):
@@ -244,18 +483,31 @@ class ReleaseEvidenceTests(unittest.TestCase):
             fixture.verify()
 
     def test_f01_t10_evidence_for_previous_version_cannot_be_reused(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.candidate.update(version_name="1.2.2", version_code=23, tag="android-v1.2.2")
         fixture.prepare()
         with self.assertRaisesRegex(ValueError, "different staged APK"):
             fixture.verify()
 
-    def test_f01_t11_complete_gate_set_passes_source_verification(self):
+    def test_f01_t11_rel_t16_complete_gate_set_passes_source_verification(self):
+        fixtures = {}
         for gate in release.QUALIFICATION_GATES:
             fixture = EvidenceFixture(gate)
-            fixture.prepare()
+            fixture.prepare(automated=gate in {"staging", "performance"})
+            fixtures[gate] = fixture
+        historical = fixtures["historical-upgrades"].historical_digest
+        proof = {"run_id": 51, "run_attempt": 1}
+        envelope = {
+            "schema": 1, "candidate": CANDIDATE, "build_run_id": 51, "build_run_attempt": 1,
+            "historical_sha256": historical,
+            "gates": {gate: {"status": "pass", **fixture.row} for gate, fixture in fixtures.items()},
+        }
+        qualification = release.qualification_evidence(release.json_bytes(envelope), CANDIDATE, proof, historical)
+        for gate, row in qualification["gates"].items():
+            fixture = fixtures[gate]
             with self.subTest(gate=gate):
-                fixture.verify()
+                evidence.verify_qualification_artifact(fixture.github, gate, row, CANDIDATE, historical,
+                                                       fixture.policy, NOW)
 
     def test_historical_case_bytes_must_match_reviewed_receipt(self):
         fixture = EvidenceFixture("historical-upgrades")
@@ -265,7 +517,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
             fixture.verify()
 
     def test_approval_must_be_independent_and_cover_the_exact_report_digest(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.prepare()
         fixture.reviews[0]["user"]["id"] = fixture.actor
         with self.assertRaisesRegex(ValueError, "Independent evidence review"):
@@ -276,12 +528,12 @@ class ReleaseEvidenceTests(unittest.TestCase):
             fixture.verify()
 
     def test_interrupted_and_unsuccessful_workflows_are_rejected(self):
-        fixture = EvidenceFixture()
+        fixture = EvidenceFixture("physical-device")
         fixture.prepare()
         fixture.run_status = "cancelled"
         with self.assertRaisesRegex(ValueError, "approved first workflow"):
             fixture.verify()
-        fixture.run_status = "success"
+        fixture = EvidenceFixture("staging")
         fixture.source_status = "failure"
         fixture.prepare(automated=True)
         with self.assertRaisesRegex(ValueError, "approved first workflow"):

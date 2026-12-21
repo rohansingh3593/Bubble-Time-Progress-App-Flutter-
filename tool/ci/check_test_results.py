@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 
 
+BACKEND_COVERAGE_FLOORS = {"line": 94, "branch": 91}
+
+
 def flutter_cases(report):
     events = []
     for line in report.read_text(encoding="utf-8-sig").splitlines():
@@ -69,10 +72,11 @@ def junit_cases(report):
 
 def check_backend_coverage(report):
     totals = json.loads(report.read_text(encoding="utf-8"))["totals"]
-    for metric, hit_key, total_key, floor in (
-        ("line", "covered_lines", "num_statements", 94),
-        ("branch", "covered_branches", "num_branches", 91),
+    for metric, hit_key, total_key in (
+        ("line", "covered_lines", "num_statements"),
+        ("branch", "covered_branches", "num_branches"),
     ):
+        floor = BACKEND_COVERAGE_FLOORS[metric]
         hit, total = totals[hit_key], totals[total_key]
         if not 0 <= hit <= total or total == 0:
             raise ValueError(f"Invalid backend {metric} coverage counts: {hit}/{total}")

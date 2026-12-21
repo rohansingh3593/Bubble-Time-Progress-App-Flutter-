@@ -41,7 +41,17 @@ from security import (
 )
 from task_owner_migration import migrate_legacy_task_owner
 from task_schedule import SCHEDULE_FIELDS, normalize_schedule, validate_schedule
-from task_snapshot import MAX_CURSOR_CHARS, MAX_PAGE_ROWS, SNAPSHOT_PATH, TaskSnapshots, public_task
+from task_snapshot import (
+    MAX_CURSOR_CHARS,
+    MAX_PAGE_ROWS,
+    MAX_RECOVERY_REFERENCE_CHARS,
+    RECOVERY_PATH,
+    SNAPSHOT_PATH,
+    TaskSnapshots,
+    public_task,
+    recovery_export,
+    recovery_record_id,
+)
 from websocket_manager import SOCKET_SEND_TIMEOUT_SECONDS, WebSocketManager
 
 logger = logging.getLogger(__name__)
@@ -212,6 +222,23 @@ def require_current_sync_credential(request: Request, owner: str) -> None:
         raise invalid_sync_credential()
 
 
+async def read_authorized_task(
+    request: Request,
+    owner: str,
+    collection: AsyncIOMotorCollection,
+    query: dict,
+    projection: dict | None = None,
+) -> dict | None:
+    require_current_sync_credential(request, owner)
+    try:
+        task = await collection.find_one(query, projection)
+    except PyMongoError:
+        require_current_sync_credential(request, owner)
+        raise
+    require_current_sync_credential(request, owner)
+    return task
+
+
 SyncOwner = Annotated[str, Depends(resolve_user_id)]
 
 
@@ -234,6 +261,17 @@ def task_identity_conflict() -> HTTPException:
     return HTTPException(status_code=409, detail="Task ID belongs to another entity.")
 
 
+def task_write_fields(task: TaskUpdatePayload, user_id: str, *, exclude_none: bool = False) -> dict:
+    fields = task.model_dump(exclude_unset=True, exclude_none=exclude_none)
+    fields.pop("user_id", None)
+    fields.pop("_id", None)
+    if any("." in key or key.startswith("$") or "\0" in key for key in fields):
+        raise HTTPException(status_code=422, detail="Task field names must be plain names.")
+    validate_schedule(fields)
+    fields["user_id"] = user_id
+    return fields
+
+
 def task_event_name(task_data: dict, default: str) -> str:
     if task_data.get("done") is True or str(task_data.get("status", "")).lower() == "completed":
         return "task_completed"
@@ -243,7 +281,7 @@ def task_event_name(task_data: dict, default: str) -> str:
 
 
 async def broadcast_task_event(user_id: str, event: str, task_data: dict) -> None:
-    message = BroadcastEvent(event=event, user_id=user_id, data=task_data).model_dump()
+    message = BroadcastEvent(event=event, user_id=user_id, data=task_data).model_dump(mode="json")
     await manager.broadcast(user_id, message)
 
 
@@ -278,9 +316,26 @@ async def get_task_snapshot_page(
     page_size: Annotated[int | None, Query(ge=1, le=MAX_PAGE_ROWS)] = None,
     cursor: Annotated[str | None, Query(min_length=1, max_length=MAX_CURSOR_CHARS)] = None,
 ) -> Response:
-    response = await task_snapshots.page(tasks_collection, user_id, page_size, cursor)
+    try:
+        return await task_snapshots.page(tasks_collection, user_id, page_size, cursor)
+    finally:
+        # A rejected page may also carry an owner-scoped recovery reference.
+        require_current_sync_credential(request, user_id)
+
+
+@app.get(RECOVERY_PATH)
+async def export_task_for_recovery(
+    request: Request, user_id: SyncOwner, tasks_collection: TasksCollection,
+    record: Annotated[str, Query(min_length=1, max_length=MAX_RECOVERY_REFERENCE_CHARS)],
+) -> Response:
+    task = await tasks_collection.find_one({"user_id": user_id, "_id": recovery_record_id(record)})
     require_current_sync_credential(request, user_id)
-    return response
+    if task is None or task.get("user_id") != user_id:
+        raise HTTPException(404, "Task not found.")
+    try:
+        return recovery_export(task)
+    finally:
+        require_current_sync_credential(request, user_id)
 
 
 @app.post("/tasks", dependencies=[Depends(track_task_mutation)])
@@ -290,43 +345,52 @@ async def create_task(
     user_id: SyncOwner,
     tasks_collection: TasksCollection,
 ):
-    task_data = task.model_dump(exclude_unset=True, exclude_none=True)
-    task_data.pop("user_id", None)
-    task_data.pop("_id", None)
-    validate_schedule(task_data)
-    task_data["user_id"] = user_id
-
+    task_data = task_write_fields(task, user_id, exclude_none=True)
     task_id = task_data["task_id"]
     query = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
     schedule_changed = not SCHEDULE_FIELDS.isdisjoint(task_data)
     for _ in range(3):
-        current = await tasks_collection.find_one(query)
+        current = await read_authorized_task(request, user_id, tasks_collection, query)
         previous = current.get("updated_at") if current is not None else None
         changes = normalize_schedule(task_data, current) if schedule_changed else task_data
         revision = utc_now_iso(previous)
+        changes = {**changes, "updated_at": revision}
+        # An exact _id predicate pins the checked record, including on upsert.
+        before = current if current is not None else {"_id": ObjectId()}
+        committed = {**before, **changes}
+        task_snapshots.validate_record(committed)
         require_current_sync_credential(request, user_id)
         try:
             result = await tasks_collection.update_one(
-                {**query, "updated_at": previous},
-                {"$set": {**changes, "updated_at": revision}},
+                {**query, "_id": before["_id"], "updated_at": previous},
+                {"$set": changes},
                 upsert=current is None,
             )
         except DuplicateKeyError:
-            if await tasks_collection.find_one(query) is None:
+            if await read_authorized_task(request, user_id, tasks_collection, query) is None:
                 raise task_identity_conflict() from None
             continue
         if result.matched_count or result.upserted_id is not None:
             break
     else:
+        require_current_sync_credential(request, user_id)
         raise HTTPException(status_code=409, detail="The task changed during the update. Retry.")
 
-    persisted = await tasks_collection.find_one(query)
+    # The committed image is known from the exact CAS filter and literal $set fields.
+    # Keep the legacy canonical read for an authorized caller.
+    event = "task_created" if result.upserted_id is not None else task_event_name(task_data, "task_updated")
+    try:
+        persisted = await read_authorized_task(request, user_id, tasks_collection, query)
+    except (HTTPException, PyMongoError):
+        await broadcast_task_event(user_id, event, public_task(committed))
+        require_current_sync_credential(request, user_id)
+        raise
     if persisted is None:
         raise HTTPException(status_code=409, detail="Task changed before it could be read.")
 
-    event = "task_created" if result.upserted_id is not None else task_event_name(task_data, "task_updated")
     canonical = public_task(persisted)
     await broadcast_task_event(user_id, event, canonical)
+    require_current_sync_credential(request, user_id)
 
     # A subsequent read can observe another client's edit or replacement.
     created = (
@@ -356,7 +420,9 @@ async def update_task_revision(
     request: Request,
     user_id: SyncOwner,
     tasks_collection: TasksCollection,
-    expected_updated_at: Annotated[str, Query(min_length=1)],
+    # An explicitly empty expectation matches historical records without a
+    # revision. The record ID remains a mandatory compare-and-set condition.
+    expected_updated_at: Annotated[str, Query()],
     expected_record_id: Annotated[str, Query(min_length=1)],
 ):
     return await apply_task_update(
@@ -373,12 +439,8 @@ async def apply_task_update(
     expected_updated_at: str | None,
     expected_record_id: str | None = None,
 ):
-    task_data = task.model_dump(exclude_unset=True)
-    task_data.pop("user_id", None)
-    task_data.pop("_id", None)
-    validate_schedule(task_data)
+    task_data = task_write_fields(task, user_id)
     task_data["task_id"] = task_id
-    task_data["user_id"] = user_id
 
     identity = task_identity_filter(user_id, task_id, task_data.get("entity_id"))
     query = identity
@@ -395,26 +457,31 @@ async def apply_task_update(
     schedule_changed = not SCHEDULE_FIELDS.isdisjoint(task_data)
     persisted = None
     for _ in range(3):
-        current = await tasks_collection.find_one(query)
+        current = await read_authorized_task(request, user_id, tasks_collection, query)
         if current is None:
             break
         previous = current.get("updated_at")
         changes = normalize_schedule(task_data, current) if schedule_changed else task_data
+        changes = {**changes, "updated_at": utc_now_iso(previous)}
+        task_snapshots.validate_record({**current, **changes})
         require_current_sync_credential(request, user_id)
         persisted = await tasks_collection.find_one_and_update(
             {**query, "_id": current["_id"], "updated_at": previous},
-            {"$set": {**changes, "updated_at": utc_now_iso(previous)}},
+            {"$set": changes},
             return_document=ReturnDocument.AFTER,
         )
         if persisted is not None:
             break
     else:
+        require_current_sync_credential(request, user_id)
         raise HTTPException(status_code=409, detail="The task changed during the update. Retry.")
     if persisted is None:
-        if expected_updated_at is not None and await tasks_collection.find_one(identity, {"_id": 1}):
+        if expected_updated_at is not None and await read_authorized_task(
+            request, user_id, tasks_collection, identity, {"_id": 1},
+        ):
             raise HTTPException(status_code=409, detail="The task has changed since it was read.")
-        if "entity_id" in task_data and await tasks_collection.find_one(
-            {"user_id": user_id, "task_id": task_id}, {"_id": 1}
+        if "entity_id" in task_data and await read_authorized_task(
+            request, user_id, tasks_collection, {"user_id": user_id, "task_id": task_id}, {"_id": 1},
         ):
             raise task_identity_conflict()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
@@ -422,6 +489,7 @@ async def apply_task_update(
     event = task_event_name(task_data, "task_updated")
     canonical = public_task(persisted)
     await broadcast_task_event(user_id, event, canonical)
+    require_current_sync_credential(request, user_id)
     return {"message": "Task updated", "task": canonical}
 
 
@@ -436,14 +504,16 @@ async def delete_task(
     require_current_sync_credential(request, user_id)
     result = await tasks_collection.delete_one(task_identity_filter(user_id, task_id, entity_id))
     if result.deleted_count == 0:
-        if entity_id is not None and await tasks_collection.find_one(
-            {"user_id": user_id, "task_id": task_id}, {"_id": 1}
+        require_current_sync_credential(request, user_id)
+        if entity_id is not None and await read_authorized_task(
+            request, user_id, tasks_collection, {"user_id": user_id, "task_id": task_id}, {"_id": 1},
         ):
             raise task_identity_conflict()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found.")
 
     data = {"task_id": task_id, "user_id": user_id, "updated_at": utc_now_iso()}
     await broadcast_task_event(user_id, "task_deleted", data)
+    require_current_sync_credential(request, user_id)
     return {"message": "Task deleted", "task_id": task_id}
 
 
@@ -464,7 +534,9 @@ async def delete_task_revision(
         **identity, "_id": record_id, "updated_at": expected_updated_at,
     })
     if deleted is None:
-        if await tasks_collection.find_one({"user_id": user_id, "task_id": task_id}, {"_id": 1}):
+        if await read_authorized_task(
+            request, user_id, tasks_collection, {"user_id": user_id, "task_id": task_id}, {"_id": 1},
+        ):
             raise HTTPException(status_code=409, detail="The task changed since the deletion was queued.")
     else:
         data = {
@@ -476,6 +548,7 @@ async def delete_task_revision(
             "updated_at": utc_now_iso(deleted["updated_at"]),
         }
         await broadcast_task_event(user_id, "task_deleted", data)
+    require_current_sync_credential(request, user_id)
     return {"message": "Task deleted", "task_id": task_id}
 
 

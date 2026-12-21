@@ -6,18 +6,23 @@ import hmac
 import json
 import os
 import secrets
+import sys
 import time
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from bson import BSON, ObjectId
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
 
 SNAPSHOT_PATH = "/sync/v2/task-snapshot"
+RECOVERY_PATH = "/sync/v2/task-recovery"
 MAX_CURSOR_CHARS = 4096
 SNAPSHOT_TTL_SECONDS = 300
+MAX_RECOVERY_REFERENCE_CHARS = 256
+MAX_RECOVERY_BYTES = 16 * 1024 * 1024
 
 
 def _limit(name, default, minimum, maximum):
@@ -59,6 +64,50 @@ def _too_large():
     return HTTPException(413, "The task snapshot exceeds the supported size. Update the sync client or contact the administrator.")
 
 
+def _recovery_reference(record_id):
+    if isinstance(record_id, ObjectId):
+        return f"oid-{record_id}"
+    if isinstance(record_id, str):
+        encoded = base64.urlsafe_b64encode(record_id.encode("utf-8")).decode("ascii")
+        reference = f"str-{encoded}"
+        if encoded and len(reference) <= MAX_RECOVERY_REFERENCE_CHARS:
+            return reference
+    return None
+
+
+def recovery_record_id(reference):
+    try:
+        if reference.startswith("oid-") and ObjectId.is_valid(reference[4:]):
+            return ObjectId(reference[4:])
+        if reference.startswith("str-"):
+            record_id = base64.b64decode(reference[4:], altchars=b"-_", validate=True).decode("utf-8")
+            if _recovery_reference(record_id) == reference:
+                return record_id
+    except ValueError:
+        pass
+    raise HTTPException(400, "Invalid task recovery reference.")
+
+
+def recovery_export(task):
+    # Export the stored document losslessly, including legacy BSON types.
+    data = BSON.encode(task)
+    if len(data) > MAX_RECOVERY_BYTES:
+        raise HTTPException(413, "This task needs an administrator-managed recovery export.")
+    return Response(data, media_type="application/bson", headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="task-backup.bson"',
+    })
+
+
+def _record_too_large(record_id):
+    reference = _recovery_reference(record_id)
+    return HTTPException(
+        413,
+        "A stored task exceeds the supported snapshot size. Save its original content before correcting it.",
+        headers={"X-Momentum-Task-Recovery": reference} if reference is not None else None,
+    )
+
+
 def _changed():
     return HTTPException(409, "The task snapshot changed or expired. Restart the snapshot.")
 
@@ -70,6 +119,27 @@ def _body(metadata, rows, limit):
     if len(payload) > limit:
         raise _too_large()
     return Response(payload, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+def _page_metadata(state):
+    return {
+        "user_id": state["o"], "snapshot_id": state["s"], "revision": state["r"],
+        "page": state["p"], "offset": state["i"], "total": state["n"],
+        "complete": False, "next_cursor": None,
+    }
+
+
+def _page_row_budget(metadata):
+    # Leave room for an encoded continuation cursor in place of null.
+    return MAX_PAGE_BYTES - MAX_CURSOR_CHARS - len(_body(metadata, [], MAX_PAGE_BYTES).body)
+
+
+def _cursor_data(state):
+    data = _json(state)
+    signed_size = 32 + len(data)
+    if ((signed_size + 2) // 3) * 4 > MAX_CURSOR_CHARS:
+        raise _too_large()
+    return data
 
 
 @dataclass
@@ -102,12 +172,28 @@ class TaskSnapshots:
         return state.revision
 
     def _encode_cursor(self, state):
-        data = _json(state)
+        data = _cursor_data(state)
         signature = hmac.digest(self._key, data, hashlib.sha256)
-        cursor = base64.urlsafe_b64encode(signature + data).decode("ascii")
-        if len(cursor) > MAX_CURSOR_CHARS:
-            raise _too_large()
-        return cursor
+        return base64.urlsafe_b64encode(signature + data).decode("ascii")
+
+    def validate_record(self, task):
+        # Account for the widest page counters, process revision, and cursor
+        # timestamp when validating the prospective stored post-image.
+        state = {
+            "o": task["user_id"], "r": 2**63 - 1, "s": "0" * 32,
+            "t": sys.float_info.max, "n": MAX_SNAPSHOT_ROWS,
+            "p": MAX_SNAPSHOT_ROWS, "i": MAX_SNAPSHOT_ROWS,
+            "k": task["task_id"], "l": MAX_PAGE_ROWS,
+        }
+        try:
+            _cursor_data(state)
+            serialized = _task_bytes(task)
+            if len(serialized) > _page_row_budget(_page_metadata(state)):
+                raise _too_large()
+        except HTTPException:
+            raise HTTPException(413, "The task would exceed the sync size limit. Reduce its content and try again.") from None
+        except (TypeError, ValueError, RecursionError):
+            raise HTTPException(422, "The task contains values the sync protocol cannot serialize.") from None
 
     def _decode_cursor(self, cursor, owner):
         try:
@@ -166,15 +252,11 @@ class TaskSnapshots:
                 raise HTTPException(400, "Page size cannot change during a snapshot.")
             query["task_id"] = {"$gt": state["k"]}
 
-        metadata = {
-            "user_id": owner, "snapshot_id": state["s"], "revision": revision,
-            "page": state["p"], "offset": state["i"], "total": state["n"],
-            "complete": False, "next_cursor": None,
-        }
-        # The remaining budget includes the largest allowed continuation token.
-        remaining = MAX_PAGE_BYTES - MAX_CURSOR_CHARS - len(_body(metadata, [], MAX_PAGE_BYTES).body)
+        metadata = _page_metadata(state)
+        remaining = _page_row_budget(metadata)
         rows = []
         last = state["k"]
+        last_record_id = None
         query_cursor = collection.find(query).sort("task_id", 1).limit(state["l"]).batch_size(16)
         try:
             async for task in query_cursor:
@@ -185,10 +267,11 @@ class TaskSnapshots:
                 remaining -= len(row) + bool(rows)
                 if remaining < 0:
                     if not rows:
-                        raise _too_large()
+                        raise _record_too_large(task["_id"])
                     break
                 rows.append(row)
                 last = key
+                last_record_id = task["_id"]
         finally:
             await query_cursor.close()
         read = state["i"] + len(rows)
@@ -198,7 +281,10 @@ class TaskSnapshots:
         complete = read == state["n"]
         metadata["complete"] = complete
         if not complete:
-            metadata["next_cursor"] = self._encode_cursor({
-                **state, "i": read, "p": state["p"] + 1, "k": last,
-            })
+            try:
+                metadata["next_cursor"] = self._encode_cursor({
+                    **state, "i": read, "p": state["p"] + 1, "k": last,
+                })
+            except HTTPException:
+                raise _record_too_large(last_record_id) from None
         return _body(metadata, rows, MAX_PAGE_BYTES)

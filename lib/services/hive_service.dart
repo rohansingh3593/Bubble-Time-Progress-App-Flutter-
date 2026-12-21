@@ -650,6 +650,7 @@ class HiveService {
   Future<CloudSyncException> _cloudFailed(ApiClient client, Object error,
       [StackTrace? stackTrace]) async {
     final category = syncFailureCategory(error);
+    final recovery = error is ApiException ? error.recoveryReference : null;
     if (error
         case ApiException(
           statusCode: 429 || 503,
@@ -682,6 +683,9 @@ class HiveService {
                   'The sync server is temporarily unavailable. Your pending edits are saved on this device. Reconnect when it is available.',
                 SyncFailureCategory.request =>
                   'The server rejected a sync request. Check the configuration and review the pending edits before reconnecting.',
+                SyncFailureCategory.payloadTooLarge => recovery == null
+                    ? 'Sync reached the server’s size limit. Your local edits are saved. Shorten a rejected task before reconnecting, or ask your sync administrator about a blocked snapshot.'
+                    : 'A stored task exceeds the sync size limit. Your local edits are saved. Use the task recovery procedure with reference $recovery before reconnecting.',
                 SyncFailureCategory.notFound =>
                   'A sync endpoint could not be found. Check the server URL and version before reconnecting.',
                 SyncFailureCategory.unexpected =>

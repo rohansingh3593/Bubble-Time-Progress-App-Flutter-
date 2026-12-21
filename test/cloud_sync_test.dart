@@ -17,6 +17,7 @@ import 'package:momentum/services/api_client.dart';
 import 'package:momentum/services/cloud_snapshot_staging.dart';
 import 'package:momentum/services/cloud_sync_credentials.dart';
 import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/services/recovery_import_service.dart';
 import 'package:momentum/services/sync_service.dart';
 
 import 'support/hive_widget_interaction.dart';
@@ -77,6 +78,40 @@ void main() {
 
   Task pagedTask(String id) => Task(id: id, task: 'Task $id', dueDate: _day);
 
+  test('DATA-01 rejected oversized edits stay queued until corrected',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = pagedTask('size-limited');
+    cloud.seed(task);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync(forgetStoredCredential: false);
+    final original = _saved(first).single;
+    final pendingKey = '__cloud_pending__${task.id}';
+    const unsent = 'Notes preserved when the service rejects the task size.';
+    await first.saveTaskChanges(
+        original, original.copyWith(description: unsent));
+
+    cloud.oversizedWrites.add(task.id);
+    await expectLater(
+        first.connectCloudSync(_token), throwsA(isA<CloudSyncException>()));
+    expect(first.cloudSyncError, contains('Shorten a rejected task'));
+    expect(_saved(first).single.description, unsent);
+    expect((Hive.box<List>('client_a').get(pendingKey)![1] as Task).description,
+        unsent);
+    expect(cloud.successfulWrites, isEmpty);
+    expect(cloud.rows[task.id]!['description'], original.description);
+
+    final rejected = _saved(first).single;
+    await first.saveTaskChanges(
+        rejected, rejected.copyWith(description: 'Shortened notes'));
+    cloud.oversizedWrites.clear();
+    await first.connectCloudSync(_token);
+    expect(cloud.rows[task.id]!['description'], 'Shortened notes');
+    expect(Hive.box<List>('client_a').containsKey(pendingKey), isFalse);
+    expect(cloud.successfulWrites, [task.id]);
+  });
+
   test('F04 empty, single and multiple pages reconcile the same account',
       () async {
     await initialize();
@@ -100,7 +135,8 @@ void main() {
     'duplicate',
     'missing',
     'wrong-owner',
-    'bad-record'
+    'bad-record',
+    'task-too-large'
   ]) {
     test('F04 $fault final page cannot overwrite or delete local data',
         () async {
@@ -117,6 +153,9 @@ void main() {
       cloud.pageFault = fault;
       await first.pullCloudTasks();
       expect(first.cloudSyncState.value, CloudSyncState.failed);
+      if (fault == 'task-too-large') {
+        expect(first.cloudSyncError, contains('oid-000000000000000000000001'));
+      }
       expect(_saved(first).map((task) => task.task),
           unorderedEquals(['Task deleted-remotely', 'Task edited']));
       expect(Hive.isBoxOpen('client_a_cloud_snapshot_v2'), isFalse);
@@ -849,6 +888,69 @@ void main() {
     expect(credentials.credential, isNull);
   });
 
+  test('VALIDATION-01 reviewed recovery keeps sync disconnected after restart',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final credentials = _TestCredentialStore();
+    addTearDown(() => credentials.rejectClears = false);
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.connectCloudSync(_token);
+    final savedCredential = credentials.credential;
+    expect(savedCredential, isNotNull);
+
+    // Reviewed recovery archives older settings instead of applying them.
+    final backup = jsonEncode({
+      'schema': 1,
+      'source': 'com.example.momentum',
+      'sections': {
+        for (final section in RecoveryImportService.sections) section: [],
+        'settings': [
+          {
+            'id': 'connected-settings',
+            'reviewed': true,
+            'evidence': ['synthetic connected-session capture'],
+            'cloudSyncEnabled': true,
+          },
+        ],
+        'journals': [
+          {
+            'id': 'old-journal',
+            'reviewed': true,
+            'evidence': ['synthetic journal capture'],
+            'date': '2026-12-09',
+            'mood': 'Good',
+            'reflection': 'Reviewed backup journal',
+            'completedTasks': 1,
+            'totalTasks': 1,
+            'productivityScore': 100,
+          },
+        ],
+      },
+    });
+
+    credentials.rejectClears = true;
+    await first.disconnectCloudSync();
+    expect(first.cloudDisconnectRetryNeeded, isTrue);
+    expect(identical(credentials.credential, savedCredential), isTrue);
+    final requests = cloud.sessionRequests;
+    final box = Hive.box<List>('client_a');
+    final importer = RecoveryImportService(box);
+    await importer.importReviewed(backup);
+    expect(importer.archivedSections()['settings'], hasLength(1));
+    await box.close();
+
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(cloud.sessionRequests, requests);
+    expect(first.cloudDisconnectRetryNeeded, isTrue);
+    expect(identical(credentials.credential, savedCredential), isTrue);
+    expect(first.getAllJournalEntries().single.reflection,
+        'Reviewed backup journal');
+  });
+
   test('malformed secure credential data cannot leak into exceptions',
       () async {
     const channel = MethodChannel('momentum/cloud_sync_credentials');
@@ -1249,6 +1351,35 @@ void main() {
     expect(
         Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
         isFalse);
+  });
+
+  test('AUTH-01 a committed create with rejected credentials reconciles once',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    cloud.rejectCommittedCreateOnce = true;
+    final task =
+        Task(id: 'committed-create', task: 'Local draft', dueDate: _day);
+    final pendingKey = '__cloud_pending__${task.id}';
+    await first.addTask(_day, task);
+    await _until(() => first.cloudSyncState.value == CloudSyncState.failed);
+    final recordId = cloud.rows[task.id]!['_id'];
+    expect(recordId, isA<String>());
+    expect(cloud.successfulWrites, [task.id]);
+    expect(_saved(first).single.id, task.id);
+    expect(_saved(first).single.task, task.task);
+    expect(Hive.box<List>('client_a').containsKey(pendingKey), isTrue);
+
+    cloud.tokenRevoked = false;
+    await first.connectCloudSync(_token);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(cloud.rows.keys, [task.id]);
+    expect(cloud.rows[task.id]!['_id'], recordId);
+    expect(cloud.successfulWrites, [task.id]);
+    expect(_saved(first).single.id, task.id);
+    expect(_saved(first).single.task, task.task);
+    expect(Hive.box<List>('client_a').containsKey(pendingKey), isFalse);
   });
 
   test('invalid optional cloud configuration leaves local storage available',
@@ -2208,6 +2339,7 @@ class _ControlledCloud {
   final rows = <String, Map<String, dynamic>>{};
   bool unavailable = false;
   bool invalidWriteAcknowledgement = false;
+  bool rejectCommittedCreateOnce = false;
   bool legacyCreateAcknowledgement = false;
   bool completeSnapshot = true;
   bool pagedSnapshots = false;
@@ -2223,6 +2355,7 @@ class _ControlledCloud {
   String sessionOwner = 'fixture-owner';
   String snapshotOwner = 'fixture-owner';
   final unavailableWrites = <String>{};
+  final oversizedWrites = <String>{};
   final deleteBeforePut = <String>{};
   final successfulWrites = <String>[];
   bool withholdAuthentication = false;
@@ -2343,6 +2476,14 @@ class _ControlledCloud {
           case 'invalidate-once':
             pageFault = null;
             response.statusCode = 409;
+          case 'task-too-large':
+            response.statusCode = 413;
+            response.headers.set(
+                'X-Momentum-Task-Recovery', 'oid-000000000000000000000001');
+            response
+                .write(jsonEncode({'detail': 'Task exceeds the size limit.'}));
+            await response.close();
+            return;
         }
       }
       data = {
@@ -2429,6 +2570,8 @@ class _ControlledCloud {
       final existing = rows[id];
       if (unavailableWrites.contains(id)) {
         response.statusCode = 503;
+      } else if (oversizedWrites.contains(id)) {
+        response.statusCode = 413;
       } else if (request.method == 'PUT' && existing == null) {
         response.statusCode = 404;
       } else if (guarded &&
@@ -2458,6 +2601,14 @@ class _ControlledCloud {
         }
         rows[id] = merged;
         successfulWrites.add(id);
+        if (request.method == 'POST' && rejectCommittedCreateOnce) {
+          rejectCommittedCreateOnce = false;
+          tokenRevoked = true;
+          response.statusCode = HttpStatus.unauthorized;
+          response.write(jsonEncode({'detail': 'Invalid sync credentials'}));
+          await response.close();
+          return;
+        }
         // Older servers can send only changed fields. The client refreshes
         // canonical data through GET instead of decoding this patch as a Task.
         notify(request.method == 'PUT' ? 'task_completed' : 'task_updated',
