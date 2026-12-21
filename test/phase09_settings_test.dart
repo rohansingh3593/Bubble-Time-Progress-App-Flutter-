@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:material_ui/material_ui.dart';
@@ -99,6 +100,52 @@ void main() {
         expect(sync, findsOneWidget, reason: '$width px at $scale×');
         expect(tester.takeException(), isNull, reason: '$width px at $scale×');
       }
+    }
+  });
+
+  testWidgets(
+      'More search can be reached and cleared by keyboard at large text',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 600);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final semantics = tester.ensureSemantics();
+    try {
+      await show(tester, MoreView(service: service), 2);
+
+      final search = tester.widget<EditableText>(find.byType(EditableText));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(search.focusNode.hasPrimaryFocus, isFalse,
+          reason: 'The Settings toolbar action precedes the feature search.');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(search.focusNode.hasPrimaryFocus, isTrue);
+      tester.testTextInput.enterText('missing feature');
+      await tester.pumpAndSettle();
+      final empty = find.text('No matching features');
+      expect(
+        find.ancestor(
+            of: empty,
+            matching: find.byWidgetPredicate((widget) =>
+                widget is Semantics && widget.properties.liveRegion == true)),
+        findsOneWidget,
+      );
+      expect(
+          find.byTooltip('Clear feature search').hitTestable(), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(search.focusNode.hasPrimaryFocus, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(search.controller.text, isEmpty);
+      expect(empty, findsNothing);
+      expect(find.text('Quick access').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
     }
   });
 

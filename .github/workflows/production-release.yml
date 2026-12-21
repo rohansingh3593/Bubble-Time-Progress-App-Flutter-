@@ -70,6 +70,13 @@ jobs:
           fi
           python tool/ci/check_android_release_eligibility.py
 
+  candidate-checks:
+    needs: validate-selection
+    if: ${{ !inputs.verify_only }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+
   upgrade-qa:
     needs: validate-selection
     if: ${{ !inputs.verify_only }}
@@ -79,8 +86,8 @@ jobs:
 
   release:
     name: Verify signing, stage a candidate, or promote a tested Android APK
-    needs: [validate-selection, upgrade-qa]
-    if: ${{ !cancelled() && needs.validate-selection.result == 'success' && (inputs.verify_only || needs.upgrade-qa.result == 'success') }}
+    needs: [validate-selection, candidate-checks, upgrade-qa]
+    if: ${{ !cancelled() && needs.validate-selection.result == 'success' && (inputs.verify_only || (needs.candidate-checks.result == 'success' && needs.upgrade-qa.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     environment: production
@@ -146,7 +153,14 @@ jobs:
           dart run build_runner build --delete-conflicting-outputs
           git diff --exit-code
           test -z "$(git ls-files --others --exclude-standard -- 'lib/**/*.g.dart')"
-          flutter test --no-pub --concurrency=2
+          mkdir -p ci-results
+          flutter test --no-pub --concurrency=2 --coverage --branch-coverage --machine \
+            | tee ci-results/flutter.jsonl
+          python tool/ci/check_test_results.py flutter ci-results/flutter.jsonl \
+            --allow-skip test/offline_voice_native_test.dart \
+              'bundled native model decodes a local sample without a speech API'
+          python tool/check_magic_todo_coverage.py coverage/lcov.info --minimum-app-line 85 \
+            --minimum-app-branch 72 --json ci-results/flutter-coverage.json
       - name: Start MongoDB transaction test replica set
         if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
         run: bash tool/ci/start_mongo_replica.sh
@@ -160,13 +174,32 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: \
             -r backend/requirements.txt -r backend/requirements-ci.txt
           python -m pip check
-          python -m pytest -q backend/test_sync.py backend/test_security.py \
+          python -m coverage run --rcfile=backend/.coveragerc -m pytest -q backend/test_sync.py backend/test_security.py \
             backend/test_deployment_dependencies.py backend/test_error_recovery.py \
             tools/data_recovery/test_recover.py \
             tool/ci/test_coverage.py \
             tool/ci/test_production_release.py tool/ci/test_android_signing.py \
-            tool/ci/test_android_backup_policy.py tool/ci/test_android_upgrade_receipt.py
+            tool/ci/test_android_backup_policy.py tool/ci/test_android_upgrade_receipt.py \
+            tool/ci/test_test_results.py --junitxml=ci-results/backend.xml
           python tool/ci/check_workflow_paths.py
+      - name: Export candidate backend coverage
+        if: ${{ always() && inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
+        run: |
+          python -m coverage json --rcfile=backend/.coveragerc -o ci-results/backend-coverage.json
+          python -m coverage xml --rcfile=backend/.coveragerc -o ci-results/backend-coverage.xml
+      - name: Enforce candidate backend results and coverage floors
+        if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
+        run: |
+          python tool/ci/check_test_results.py junit ci-results/backend.xml \
+            --backend-coverage ci-results/backend-coverage.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
+        with:
+          name: candidate-regression-results
+          path: |
+            ci-results/
+            coverage/lcov.info
+          retention-days: 14
       - name: Scan reachable history for secrets
         if: ${{ inputs.stage_only && steps.version.outputs.complete != 'true' && steps.version.outputs.staged != 'true' }}
         run: |

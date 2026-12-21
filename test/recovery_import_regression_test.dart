@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,9 +7,11 @@ import 'package:hive/hive.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/services/hive_migration_backup.dart';
 import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/services/recovery_import_journal.dart';
 import 'package:momentum/services/recovery_import_service.dart';
 
 const _date = '2024-02-29';
+const _intentKey = '__recovery_import_intent_v1__';
 final _day = DateTime(2024, 2, 29);
 
 void main() {
@@ -176,6 +179,115 @@ void main() {
     expect(box.get(RecoveryImportService.archiveKey), isNotNull);
   });
 
+  test('a concurrent reviewed import is rejected and its retry is idempotent',
+      () async {
+    final reachedFlush = Completer<void>();
+    final resumeFlush = Completer<void>();
+    final box = _ImportBox({
+      '__retained_settings__': [
+        {'theme': 'dark', 'scenicWallpaper': true},
+      ],
+    })
+      ..beforeFirstFlush = () {
+        reachedFlush.complete();
+        return resumeFlush.future;
+      };
+    final input = _bundle(tasks: [_task()], journals: [_journal()]);
+    final firstImport = RecoveryImportService(box).importReviewed(input);
+    try {
+      await reachedFlush.future;
+      expect(box.containsKey(_intentKey), isTrue);
+      expect(box.containsKey(_date), isFalse);
+      await expectLater(
+        RecoveryImportService(box).importReviewed(input),
+        throwsStateError,
+      );
+      expect(box.writes, 0);
+    } finally {
+      resumeFlush.complete();
+      await firstImport;
+    }
+
+    final committed = Map.of(box.records);
+    expect(
+        committed.keys,
+        unorderedEquals([
+          _date,
+          '__journal__$_date',
+          '__retained_settings__',
+          RecoveryImportService.archiveKey,
+          HiveService.dirtyProductivityKey(_date),
+        ]));
+    expect(box.get(_date)!.cast<Task>().single.id, 'recovery:task');
+    expect(box.writes, 1);
+    await RecoveryImportService(box).importReviewed(input);
+    expect(box.records, committed);
+    expect(box.writes, 1);
+  });
+
+  for (final (description, invalidEntry) in <(String, Object?)>[
+    ('malformed entry', ['broken', null]),
+    (
+      'duplicate destination',
+      [
+        'restorable',
+        null,
+        ['different']
+      ]
+    ),
+    (
+      'intent key as destination',
+      [
+        _intentKey,
+        null,
+        ['different']
+      ]
+    ),
+    (
+      'non-list before image',
+      [
+        'unrelated',
+        12,
+        ['different']
+      ]
+    ),
+    (
+      'conflicting current row',
+      [
+        'unrelated',
+        ['older'],
+        ['different']
+      ]
+    ),
+  ]) {
+    test('interrupted import refuses rollback after $description', () async {
+      final before = <String, List>{
+        'restorable': ['landed'],
+        'unrelated': [
+          {
+            'nested': [true, null]
+          },
+        ],
+        _intentKey: [
+          [
+            'restorable',
+            ['before'],
+            ['landed'],
+          ],
+          invalidEntry,
+        ],
+      };
+      final box = _ImportBox(before);
+
+      await expectLater(
+        recoverInterruptedImport(box),
+        throwsA(isA<HiveMigrationException>()),
+      );
+      expect(box.records, before);
+      expect(box.checkpoints, isEmpty);
+    });
+  }
+
   test('startup recovers an interruption at every import write boundary',
       () async {
     final directory = await Directory.systemTemp.createTemp('momentum-import-');
@@ -242,7 +354,6 @@ void main() {
       await directory.delete(recursive: true);
     });
     const name = 'interrupted_with_edits';
-    const intentKey = '__recovery_import_intent_v1__';
     final store =
         HiveService.forTesting(boxName: name, apiBaseUrl: '', webSocketUrl: '');
     await store.init();
@@ -250,7 +361,7 @@ void main() {
     final original = Task(id: 'existing', task: 'Original', dueDate: _day);
     final recovered =
         Task(id: 'recovery:new', task: 'Recovered', dueDate: _day);
-    await box.put(intentKey, [
+    await box.put(_intentKey, [
       [
         _date,
         [original],
@@ -264,7 +375,7 @@ void main() {
     final saved = await Hive.openBox<List>(name);
     expect(saved.get(_date)!.cast<Task>().map((task) => task.task),
         ['Later edit', 'Recovered']);
-    expect(saved.containsKey(intentKey), isTrue);
+    expect(saved.containsKey(_intentKey), isTrue);
   });
 }
 
@@ -331,6 +442,7 @@ class _ImportBox implements Box<List> {
   _ImportBox([Map<dynamic, List> initial = const {}]) : records = {...initial};
 
   final Map<dynamic, List> records;
+  Future<void> Function()? beforeFirstFlush;
   int? failOnFlush;
   int writes = 0;
   int flushes = 0;
@@ -372,6 +484,7 @@ class _ImportBox implements Box<List> {
   Future<void> flush() async {
     flushes++;
     checkpoint();
+    if (flushes == 1) await beforeFirstFlush?.call();
     if (flushes == failOnFlush) {
       throw const FileSystemException('Write could not be flushed');
     }

@@ -16,6 +16,8 @@ import 'package:momentum/services/cloud_sync_credentials.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/services/sync_service.dart';
 
+import 'support/hive_widget_interaction.dart';
+
 final _day = DateTime(2026, 12, 10, 9);
 const _token = 'local-fixture-token';
 
@@ -45,12 +47,13 @@ void main() {
     await directory.delete(recursive: true);
   }
 
-  Future<Task> makeConflict() async {
+  Future<Task> makeConflict({List<TaskStep>? steps}) async {
     final task = Task(
         id: 'phase-06-conflict',
         task: 'Original title',
         description: 'Original notes',
-        dueDate: _day);
+        dueDate: _day,
+        steps: steps);
     cloud.seed(task);
     await first.connectCloudSync(_token);
     await second.connectCloudSync(_token);
@@ -285,6 +288,129 @@ void main() {
     expect(_saved(first).single.task, 'Local title');
     expect(first.cloudTaskConflicts, hasLength(1));
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('conflict review refreshes a stale merge and persists the retry',
+      (tester) async {
+    await tester.runAsync(initialize);
+    addTearDown(cleanUp);
+    final task = (await tester.runAsync(() => makeConflict(steps: [
+          TaskStep(id: 'review', name: 'Review notes'),
+          TaskStep(id: 'check', parentId: 'review', name: 'Check sources'),
+        ])))!;
+    final originalCloudRow = Map<String, dynamic>.of(cloud.rows[task.id]!);
+    final previousWrites = List<String>.of(cloud.successfulWrites);
+    final pendingKey = '__cloud_pending__${task.id}';
+    await tester.runAsync(first.disconnectCloudSync);
+
+    await tester.pumpWidget(MaterialApp(home: SettingsView(service: first)));
+    final reviewEntry = find.text('Review sync conflicts');
+    await tester.scrollUntilVisible(reviewEntry, 350);
+    await tapVisible(tester, reviewEntry);
+    await tapVisible(tester, find.text('Local title'));
+
+    Finder button(String label) => find.widgetWithText(FilledButton, label);
+    final merge = button('Merge fields');
+    expect(find.text('Reconnect cloud sync in Settings to apply a resolution.'),
+        findsOneWidget);
+    expect(tester.widget<FilledButton>(merge).onPressed, isNull);
+    expect(cloud.rows[task.id], originalCloudRow);
+    expect(Hive.box<List>('client_a').containsKey(pendingKey), isTrue);
+
+    await tester.runAsync(() => first.connectCloudSync(_token));
+    await tester.pumpAndSettle();
+    await tapVisible(tester, merge);
+    final localNotes = find.widgetWithText(CheckboxListTile, 'Use local notes');
+    expect(tester.widget<CheckboxListTile>(localNotes).value, isFalse);
+    await tapVisible(tester, localNotes);
+    expect(tester.widget<CheckboxListTile>(localNotes).value, isTrue);
+    await tapVisible(tester, button('Review merge'));
+    expect(find.text('Confirm resolution'), findsOneWidget);
+
+    final arrived = cloud.nextWriteArrived = Completer<void>();
+    final release = cloud.releaseNextWrite = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    final apply = button('Apply resolution');
+    await tester.runAsync(() => tester.tap(apply));
+    await waitForHive(tester, () => arrived.isCompleted,
+        expected: 'Confirming sends a revision-guarded merge request');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(
+        tester.widget<FilledButton>(button('Review merge')).onPressed, isNull);
+
+    final newestCloudRow = {
+      ...originalCloudRow,
+      'title': 'Newest cloud title',
+      'updated_at': '2026-12-11T00:01:00.000Z',
+    };
+    cloud.rows[task.id] = newestCloudRow;
+    release.complete();
+    final rejected = find.text(
+        'The server could not apply this resolution. Review the latest version and try again.');
+    await waitForHive(tester, () => tester.any(rejected),
+        expected: 'A superseded revision refreshes the conflict review');
+    await tester.pumpAndSettle();
+    expect(find.text('Newest cloud title'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(cloud.rows[task.id], newestCloudRow);
+    expect(cloud.successfulWrites, previousWrites);
+    expect(_saved(first).single.description, 'Local notes');
+
+    await tapVisible(tester, merge);
+    expect(tester.widget<CheckboxListTile>(localNotes).value, isFalse);
+    await tapVisible(tester, localNotes);
+    await tapVisible(tester, button('Review merge'));
+    await tapAndWaitForHive(
+      tester,
+      apply,
+      () =>
+          tester.any(find.text('No task conflicts to review.')) &&
+          first.cloudTaskConflicts.isEmpty,
+      expected: 'The reviewed merge clears the pending conflict',
+    );
+    expect(Hive.box<List>('client_a').containsKey(pendingKey), isFalse);
+    expect(cloud.successfulWrites, [...previousWrites, task.id]);
+    expect(cloud.rows.keys, [task.id]);
+    expect(cloud.rows[task.id]!['_id'], newestCloudRow['_id']);
+    expect(cloud.rows[task.id]!['updated_at'],
+        isNot(newestCloudRow['updated_at']));
+
+    final merged =
+        task.copyWith(task: 'Newest cloud title', description: 'Local notes');
+    final expectedPayload = ApiClient.taskToPayload(merged);
+    expect(ApiClient.taskToPayload(_saved(first).single), expectedPayload);
+    expect(
+        ApiClient.taskToPayload(
+            ApiClient.taskFromPayload(cloud.rows[task.id]!)),
+        expectedPayload);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    late Future<void> reopen;
+    var reopened = false;
+    await tester.runAsync(() async {
+      reopen = (() async {
+        try {
+          await second.pullCloudTasks();
+          await first.disconnectCloudSync();
+          await Hive.box<List>('client_a').close();
+          first = cloud.client('client_a');
+          await first.init();
+        } finally {
+          reopened = true;
+        }
+      })();
+      reopen.ignore();
+    });
+    await waitForHive(tester, () => reopened,
+        expected: 'The second client syncs and the first can reopen Hive');
+    await tester.runAsync(() => reopen);
+    expect(first.cloudTaskConflicts, isEmpty);
+    expect(ApiClient.taskToPayload(_saved(first).single), expectedPayload);
+    expect(ApiClient.taskToPayload(_saved(second).single), expectedPayload);
+    expect(tester.takeException(), isNull);
   });
 
   test('native sync stops at a WebSocket redirect before authentication',

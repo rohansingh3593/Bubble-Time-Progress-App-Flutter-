@@ -1,4 +1,5 @@
 -r requirements.txt
+coverage==7.13.1
 defusedxml==0.7.1
 pytest
 httpx2==2.18.1

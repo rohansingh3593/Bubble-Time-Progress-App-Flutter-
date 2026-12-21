@@ -2,11 +2,12 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
-from fastapi.testclient import TestClient
-from pymongo.errors import AutoReconnect, NetworkTimeout, OperationFailure
 import pytest
+from fastapi.testclient import TestClient
+from pymongo.errors import AutoReconnect, ConfigurationError, NetworkTimeout, OperationFailure
 
 import main
+from check_mongo import check_connection
 from sync_test_support import ALICE_TOKEN, TEST_DIGESTS, TaskCollection, use_tasks
 
 
@@ -51,6 +52,80 @@ def test_database_startup_error_redacts_driver_context(caplog):
     assert failure.value.__suppress_context__
     assert private not in str(failure.value) + caplog.text
     assert json.loads(caplog.records[-1].message)["operation"] == "startup.database.index"
+
+
+def test_database_migration_probe_failure_blocks_startup_and_closes_client(caplog):
+    private = "synthetic-private-migration-diagnostic"
+    collection = TaskCollection()
+    collection.find_one = AsyncMock(side_effect=AutoReconnect(private))
+    mongo = mock_mongo_client(collection)
+    with (
+        patch("database.AsyncIOMotorClient", return_value=mongo),
+        patch.dict("os.environ", {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
+        pytest.raises(RuntimeError, match="Could not verify or migrate task storage") as failure,
+        TestClient(main.app),
+    ):
+        pytest.fail("Startup accepted requests against unverified task storage")
+    collection.create_index.assert_awaited_once()
+    mongo.close.assert_called_once_with()
+    assert not hasattr(main.app.state, "tasks_collection")
+    assert private not in str(failure.value) + caplog.text
+    assert json.loads(caplog.records[-1].message)["operation"] == "startup.database.migrate"
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_message"),
+    [
+        (None, None),
+        (ConfigurationError("private URI"), "MongoDB configuration is invalid"),
+        (OperationFailure("private login"), "MongoDB rejected the connection"),
+        (AutoReconnect("private endpoint"), "MongoDB did not respond"),
+    ],
+)
+def test_mongo_preflight_reports_safe_actionable_connection_outcome(monkeypatch, failure, expected_message):
+    uri = "mongodb://127.0.0.1:37201"
+    monkeypatch.setenv("MONGO_URL", uri)
+    client = MagicMock()
+    client.admin.command.side_effect = failure
+    with patch("pymongo.MongoClient") as connect:
+        connect.return_value.__enter__.return_value = client
+        message = check_connection()
+    assert connect.call_args.args == (uri,)
+    client.admin.command.assert_called_once_with("ping")
+    connect.return_value.__exit__.assert_called_once()
+    if expected_message is None:
+        assert message is None
+    else:
+        assert message.startswith(expected_message)
+        assert "private" not in message
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "expected_detail"),
+    [
+        ("POST", "/tasks", "{", "Malformed JSON."),
+        ("POST", "/tasks", '{"title":"Task without identity"}', "Request contains invalid fields."),
+        ("POST", "/tasks", '{"task_id":"existing","done":"false"}', "Request contains invalid fields."),
+        ("PUT", "/tasks/existing/revision?expected_record_id=2", '{"title":"No revision"}',
+         "Request contains invalid fields."),
+        ("DELETE", "/tasks/existing/revision?expected_updated_at=sample", "",
+         "Request contains invalid fields."),
+    ],
+)
+def test_invalid_mutation_contract_keeps_stored_records_and_emits_no_event(method, path, body, expected_detail):
+    collection = TaskCollection()
+    before = [row.copy() for row in collection.rows]
+    headers = {"Authorization": f"Bearer {ALICE_TOKEN}", "Content-Type": "application/json"}
+    with (
+        use_tasks(main.app, collection),
+        patch.object(main, "token_digests", TEST_DIGESTS),
+        patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+    ):
+        response = TestClient(main.app).request(method, path, headers=headers, content=body)
+        assert response.status_code == 422
+        assert response.json() == {"detail": expected_detail}
+        assert collection.rows == before
+        broadcast.assert_not_awaited()
 
 
 def test_validation_error_does_not_echo_rejected_input():

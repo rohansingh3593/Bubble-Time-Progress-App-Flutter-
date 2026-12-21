@@ -224,6 +224,64 @@ def test_token_expiration_configuration_requires_known_owner_and_utc(configured)
         load_token_expirations(configured, TEST_DIGESTS)
 
 
+def test_token_owner_configuration_rejects_ambiguous_identity():
+    fixture_digest = TEST_DIGESTS["alice"]
+    for invalid in (["alice"], {" alice": fixture_digest}, {"alice": 7}):
+        with pytest.raises(ValueError, match="must map owner IDs"):
+            main.load_token_digests(json.dumps(invalid))
+    with pytest.raises(ValueError, match="different token digest"):
+        main.load_token_digests(json.dumps({"alice": fixture_digest, "bob": fixture_digest}))
+    assert main.load_token_digests(json.dumps(TEST_DIGESTS)) == TEST_DIGESTS
+
+
+def test_socket_registry_rejects_global_overflow_and_does_not_duplicate_a_peer(monkeypatch):
+    monkeypatch.setattr("websocket_manager.MAX_CONNECTIONS", 2)
+    registry = WebSocketManager()
+    alice = AsyncMock()
+    bob = AsyncMock()
+    other = AsyncMock()
+    assert registry.connect("alice", alice)
+    assert registry.connect("alice", alice)
+    assert registry.connect("bob", bob)
+    assert not registry.connect("other", other)
+    assert registry.active_connections == {"alice": [alice], "bob": [bob]}
+
+    registry.disconnect("alice", alice)
+    registry.disconnect("alice", alice)
+    assert registry.connect("other", other)
+    asyncio.run(registry.broadcast("bob", {"event": "task_updated", "user_id": "bob"}))
+    assert json.loads(bob.send_text.await_args.args[0]) == {"event": "task_updated", "user_id": "bob"}
+    bob.send_text.assert_awaited_once()
+    alice.send_text.assert_not_awaited()
+    other.send_text.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("accept_failure", "close_code"),
+    [(TimeoutError(), 1013), (WebSocketDisconnect(), None), (None, 1008)],
+)
+def test_failed_socket_handshake_releases_capacity_even_when_close_fails(
+    monkeypatch, caplog, accept_failure, close_code,
+):
+    registry = WebSocketManager()
+    monkeypatch.setattr(main, "manager", registry)
+    socket = AsyncMock()
+    socket.accept.side_effect = accept_failure
+    socket.receive.side_effect = TimeoutError()
+    socket.close.side_effect = OSError("synthetic-private-socket-context")
+    with caplog.at_level(logging.DEBUG, logger="main"):
+        asyncio.run(main.websocket_endpoint(socket))
+    assert registry.active_connections == {}
+    assert registry.pending_handshakes == 0
+    socket.send_json.assert_not_awaited()
+    if close_code is None:
+        socket.close.assert_not_awaited()
+    else:
+        socket.close.assert_awaited_once_with(code=close_code)
+        assert "sync.socket.close_failed type=OSError" in caplog.messages
+    assert "synthetic-private-socket-context" not in caplog.text
+
+
 def test_request_body_limit_applies_to_fixed_and_streaming_lengths(production_client, monkeypatch):
     monkeypatch.setattr("security.MAX_REQUEST_BYTES", 128)
     headers = {"Authorization": f"Bearer {ALICE_TOKEN}", "Content-Type": "application/json"}

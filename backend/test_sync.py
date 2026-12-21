@@ -2,8 +2,10 @@ import asyncio
 import json
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
@@ -12,6 +14,7 @@ from uuid import uuid4
 from bson import ObjectId
 from fastapi.testclient import TestClient
 from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
 import database as task_database
@@ -36,6 +39,95 @@ async def request(headers, method="GET", path="/tasks", body=None, query=b""):
 
 
 class SyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_create_recovers_from_a_competing_insert_without_duplicating_task(self):
+        collection = TaskCollection()
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        original_write = collection.update_one
+        task = {"task_id": "raced-create", "entity_id": "stable", "title": "Offline edit"}
+        competing_revision = "2099-01-01T00:00:00+00:00"
+        competing = {
+            **task, "user_id": "alice", "description": "Peer notes",
+            "updated_at": competing_revision,
+        }
+        attempted_revisions = []
+
+        async def insert_before_first_write(query, changes, upsert=False):
+            attempted_revisions.append(query["updated_at"])
+            if len(attempted_revisions) == 1:
+                await original_write(query, {"$set": competing}, upsert=True)
+            return await original_write(query, changes, upsert=upsert)
+
+        with (
+            use_tasks(main.app, collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(collection, "update_one", side_effect=insert_before_first_write),
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+            patch.object(main, "datetime", wraps=datetime) as clock,
+        ):
+            clock.now.return_value = datetime(2026, 12, 17, tzinfo=timezone.utc)
+            code, response = await request(headers, "POST", body=task)
+            self.assertEqual(code, 200)
+            self.assertIs(response["created"], False)
+            self.assertEqual(attempted_revisions, [None, competing_revision])
+            saved = response["task"]
+            expected_revision = "2099-01-01T00:00:00.000001"
+            self.assertEqual(saved, {
+                **competing, "_id": str(collection.rows[-1]["_id"]), "updated_at": expected_revision,
+            })
+            self.assertEqual(await request(headers), (200, [saved]))
+            broadcast.assert_awaited_once_with("alice", {
+                "event": "task_updated", "user_id": "alice", "data": saved,
+            })
+
+    async def test_create_limits_concurrent_retries_and_never_broadcasts_uncommitted_data(self):
+        collection = TaskCollection()
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        before = {
+            "_id": ObjectId(), "user_id": "alice", "task_id": "busy",
+            "title": "Last committed", "updated_at": "2026-12-17T12:00:00",
+        }
+        collection.rows.append(before.copy())
+        with (
+            use_tasks(main.app, collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(collection, "update_one", new_callable=AsyncMock) as write,
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            write.return_value = SimpleNamespace(matched_count=0, upserted_id=None)
+            self.assertEqual(
+                await request(headers, "POST", body={"task_id": "busy", "title": "Uncommitted"}),
+                (409, {"detail": "The task changed during the update. Retry."}),
+            )
+            self.assertEqual(write.await_count, 3)
+            self.assertEqual(await request(headers), (200, [{**before, "_id": str(before["_id"])}]))
+            broadcast.assert_not_awaited()
+
+    async def test_create_does_not_acknowledge_a_record_deleted_before_readback(self):
+        collection = TaskCollection()
+        headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        before = [row.copy() for row in collection.rows]
+        original_write = collection.update_one
+
+        async def insert_then_delete(query, changes, upsert=False):
+            result = await original_write(query, changes, upsert=upsert)
+            self.assertIsNotNone(result.upserted_id)
+            await collection.delete_one({"_id": result.upserted_id})
+            return result
+
+        with (
+            use_tasks(main.app, collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            patch.object(collection, "update_one", side_effect=insert_then_delete) as write,
+            patch.object(main.manager, "broadcast", new_callable=AsyncMock) as broadcast,
+        ):
+            self.assertEqual(
+                await request(headers, "POST", body={"task_id": "peer-deleted", "title": "Synthetic task"}),
+                (409, {"detail": "Task changed before it could be read."}),
+            )
+            write.assert_awaited_once()
+            self.assertEqual(collection.rows, before)
+            broadcast.assert_not_awaited()
+
     async def test_create_acknowledges_only_its_own_inserted_revision(self):
         collection = TaskCollection()
         alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
@@ -737,6 +829,87 @@ class MongoSyncTests(unittest.TestCase):
                 finally:
                     client.portal.call(mongo.drop_database, database.name)
 
+    def test_two_guarded_writes_publish_one_winner_and_reconnect_reads_committed_snapshot(self):
+        port = int(os.getenv("MOMENTUM_TEST_MONGO_PORT", "27017"))
+        mongo = self.enterContext(MongoClient("127.0.0.1", port, serverSelectionTimeoutMS=3000))
+        database = mongo[f"momentum_ci_{uuid4().hex}"]
+        self.addCleanup(mongo.drop_database, database.name)
+        self.enterContext(patch.object(task_database, "MONGO_URL", f"mongodb://127.0.0.1:{port}"))
+        self.enterContext(patch.object(task_database, "MONGO_DATABASE", database.name))
+        self.enterContext(patch.object(main, "token_digests", TEST_DIGESTS))
+        manager = self.enterContext(patch.object(main, "manager", main.WebSocketManager()))
+        self.enterContext(patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}))
+        client = self.enterContext(TestClient(main.app))
+        headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+        task = {
+            "task_id": "two-writers", "entity_id": "stable", "title": "Original",
+            "steps": [
+                {"id": "parent", "name": "Design", "minutes": 15},
+                {"id": "child", "name": "Review", "minutes": 5, "parentId": "parent"},
+            ],
+        }
+        created = client.post("/tasks", headers=headers, json=task)
+        self.assertEqual(created.status_code, 200)
+        original = created.json()["task"]
+        self.assertTrue(database.tasks.index_information()["user_id_1_task_id_1"]["unique"])
+        with self.assertRaises(DuplicateKeyError):
+            database.tasks.insert_one({**task, "user_id": "alice"})
+
+        alice_event = {"event": "authenticate", "token": ALICE_TOKEN}
+        authenticated = {"event": "authenticated", "data": {}}
+        pong = {"event": "pong", "data": {}}
+        params = {"expected_record_id": original["_id"], "expected_updated_at": original["updated_at"]}
+        start = Barrier(2, timeout=10)
+
+        def commit(title):
+            start.wait()
+            return client.put("/tasks/two-writers/revision", headers=headers, params=params, json={"title": title})
+
+        with (
+            client.websocket_connect("/ws") as first,
+            client.websocket_connect("/ws") as second,
+            client.websocket_connect("/ws") as outsider,
+        ):
+            for socket in (first, second):
+                socket.send_json(alice_event)
+                self.assertEqual(socket.receive_json(), authenticated)
+                for _ in range(2):
+                    socket.send_json({"event": "subscribe"})
+                socket.send_json({"event": "ping"})
+                self.assertEqual(socket.receive_json(), pong)
+            outsider.send_json({"event": "authenticate", "token": BOB_TOKEN})
+            self.assertEqual(outsider.receive_json(), authenticated)
+
+            with ThreadPoolExecutor(max_workers=2) as writers:
+                responses = list(writers.map(commit, ("First edit", "Second edit")))
+            accepted, rejected = sorted(responses, key=lambda response: response.status_code)
+            self.assertEqual((accepted.status_code, rejected.status_code), (200, 409))
+            self.assertEqual(rejected.json(), {"detail": "The task has changed since it was read."})
+            saved = accepted.json()["task"]
+            self.assertEqual(saved, {
+                **original, "title": "First edit" if accepted is responses[0] else "Second edit",
+                "updated_at": saved["updated_at"],
+            })
+            self.assertGreater(datetime.fromisoformat(saved["updated_at"]), datetime.fromisoformat(original["updated_at"]))
+            notification = {"event": "task_updated", "user_id": "alice", "data": saved}
+            for socket in (first, second):
+                socket.send_json({"event": "ping"})
+                self.assertEqual(socket.receive_json(), notification)
+                self.assertEqual(socket.receive_json(), pong)
+            outsider.send_json({"event": "ping"})
+            self.assertEqual(outsider.receive_json(), pong)
+
+        with client.websocket_connect("/ws") as reconnected:
+            reconnected.send_json(alice_event)
+            self.assertEqual(reconnected.receive_json(), authenticated)
+            reconnected.send_json({"event": "ping"})
+            self.assertEqual(reconnected.receive_json(), pong)
+            snapshot = client.get("/tasks", headers=headers, params={"snapshot": True})
+            self.assertEqual(snapshot.status_code, 200)
+            self.assertEqual(snapshot.json(), {"user_id": "alice", "complete": True, "tasks": [saved]})
+        self.assertEqual(list(database.tasks.find({})), [{**saved, "_id": ObjectId(original["_id"])}])
+        self.assertEqual(manager.active_connections, {})
+
 
 @unittest.skipUnless(
     os.getenv("MOMENTUM_TEST_MONGO") == "1" and os.getenv("MOMENTUM_TEST_MONGO_REPLICA_PORT"),
@@ -765,6 +938,44 @@ class MongoOwnerMigrationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "Reconcile the records"):
                 await main.configure_database_indexes(self.tasks)
             self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), before)
+
+    async def test_invalid_legacy_identity_aborts_migration_without_changing_records_or_binding(self):
+        before = [
+            {"_id": "01", "task_id": "valid", "details": {"steps": ["parent", "child"]}},
+            {"_id": "02", "user_id": None, "details": {"notes": "Missing historical ID"}},
+        ]
+        await self.tasks.insert_many([row.copy() for row in before])
+        await self.tasks.create_index([("user_id", 1), ("task_id", 1)], unique=True)
+        with self.assertRaisesRegex(RuntimeError, "legacy task has an invalid task ID"):
+            await main.migrate_legacy_task_owner(self.tasks, "alice")
+        self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), before)
+        self.assertEqual(await self.database.task_owner_migrations.find({}).to_list(None), [])
+
+    async def test_large_migration_checks_later_batches_and_can_retry_after_reconciliation(self):
+        legacy = [
+            {"_id": f"{index:04d}", "task_id": f"task-{index:04d}",
+             "details": {"step": index, "parent": index // 2}}
+            for index in range(258)
+        ]
+        unrelated = {"_id": "unrelated", "task_id": "old-owner", "user_id": [None, "bob"]}
+        competing = {"_id": "competing", "task_id": legacy[-1]["task_id"], "user_id": "alice"}
+        before = [*legacy, competing, unrelated]
+        await self.tasks.insert_many([row.copy() for row in before])
+        await self.tasks.create_index([("user_id", 1), ("task_id", 1)], unique=True)
+        with self.assertRaisesRegex(RuntimeError, "conflicts with an existing task ID"):
+            await main.migrate_legacy_task_owner(self.tasks, "alice")
+        self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), before)
+        self.assertEqual(await self.database.task_owner_migrations.find({}).to_list(None), [])
+
+        await self.tasks.update_one({"_id": "competing"}, {"$set": {"user_id": "bob"}})
+        self.assertEqual(await main.migrate_legacy_task_owner(self.tasks, "alice"), len(legacy))
+        self.assertEqual(await self.tasks.find({}).sort("_id").to_list(None), [
+            *[{**row, "user_id": "alice"} for row in legacy], {**competing, "user_id": "bob"}, unrelated,
+        ])
+        self.assertEqual(await self.database.task_owner_migrations.find({}).to_list(None), [
+            {"_id": "legacy-task-owner", "owner": "alice"},
+        ])
+        self.assertEqual(await main.migrate_legacy_task_owner(self.tasks, "alice"), 0)
 
     async def test_interruption_rolls_back_and_retry_preserves_existing_owners(self):
         before = [

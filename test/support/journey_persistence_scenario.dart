@@ -8,6 +8,7 @@ import 'package:momentum/models/task_model.dart';
 import 'package:momentum/screens/home_views.dart';
 import 'package:momentum/screens/journey_timeline_view.dart';
 import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/widgets/task_row.dart';
 
 import 'hive_widget_interaction.dart';
 
@@ -17,7 +18,7 @@ void registerJourneyPersistenceScenario(
 }) {
   final storage = HiveService.instance;
   testWidgets(
-      'capture work, link a milestone, undo deletion and reopen storage',
+      'edit, complete, reopen and reschedule captured work with a linked milestone',
       (tester) async {
     if (viewportSize != null) {
       tester.view.devicePixelRatio = 1;
@@ -44,12 +45,15 @@ void registerJourneyPersistenceScenario(
       await tester.pumpAndSettle();
     }
 
-    final more = find.descendant(
-      of: find.byType(NavigationBar),
-      matching: find.text('More'),
+    final navigation = find.byWidgetPredicate(
+      (widget) => widget is NavigationBar || widget is NavigationRail,
+      description: 'main navigation bar or rail',
     );
+    Finder destination(String label) =>
+        find.descendant(of: navigation, matching: find.text(label));
+
     Future<void> openJourney() async {
-      await tapVisible(tester, more);
+      await tapVisible(tester, destination('More'));
       final search = find.descendant(
         of: find.byType(MoreView),
         matching: find.byType(TextField),
@@ -63,15 +67,30 @@ void registerJourneyPersistenceScenario(
       expect(find.byType(JourneyTimelineView), findsOneWidget);
     }
 
+    Future<void> enterPickerDate(Finder opener, DateTime date) async {
+      final formatted = MaterialLocalizations.of(tester.element(opener))
+          .formatCompactDate(date);
+      await tapVisible(tester, opener);
+      await tapVisible(tester, find.byTooltip('Switch to input'));
+      final picker = find.byType(DatePickerDialog);
+      await tester.enterText(
+          find.descendant(of: picker, matching: find.byType(TextFormField)),
+          formatted);
+      await tapVisible(
+          tester, find.descendant(of: picker, matching: find.text('OK')));
+      expect(picker, findsNothing);
+    }
+
     await mount();
+    const draftTitle = 'Draft Release Notes';
     const taskTitle = 'Ship Release Notes';
     final day = DateUtils.dateOnly(DateTime.now());
     await tapVisible(tester, find.widgetWithText(FilledButton, 'Add task'));
     final taskName = find.widgetWithText(TextField, 'Task Name *');
-    await tester.enterText(taskName, taskTitle);
+    await tester.enterText(taskName, draftTitle);
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(taskName).controller?.text, taskTitle);
+    expect(tester.widget<TextField>(taskName).controller?.text, draftTitle);
     final addTask = find.widgetWithText(ElevatedButton, 'Add Task');
     await tapAndWaitForHive(
         tester,
@@ -79,13 +98,13 @@ void registerJourneyPersistenceScenario(
         () =>
             storage
                 .getTasksForDate(day)
-                .any((task) => task.task == taskTitle) &&
+                .any((task) => task.task == draftTitle) &&
             !tester.any(taskName),
         expected: 'The capture dialog saves the task to Today and closes',
         describeFailure: () {
       final matches = storage
           .getTasksForDate(day)
-          .where((task) => task.task == taskTitle)
+          .where((task) => task.task == draftTitle)
           .length;
       return 'Matching tasks on Today: $matches. '
           'Editor still visible: ${tester.any(taskName)}. '
@@ -93,7 +112,48 @@ void registerJourneyPersistenceScenario(
     });
     final task = storage
         .getTasksForDate(day)
-        .singleWhere((task) => task.task == taskTitle);
+        .singleWhere((task) => task.task == draftTitle);
+
+    final saveTask = find.widgetWithText(ElevatedButton, 'Save task');
+    await tapVisible(tester, find.text(draftTitle));
+    expect(tester.widget<TextField>(taskName).controller?.text, draftTitle);
+    await tester.enterText(taskName, taskTitle);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tapAndWaitForHive(
+      tester,
+      saveTask,
+      () =>
+          storage.findStoredTask(task.id)?.task == taskTitle &&
+          !tester.any(taskName),
+      expected: 'Saving the edit keeps the original task ID',
+    );
+
+    Finder checkBox(String label) => find.byWidgetPredicate(
+          (widget) => widget is Checkbox && widget.semanticLabel == label,
+          description: label,
+        );
+    final complete = checkBox('Complete $taskTitle');
+    await tapAndWaitForHive(
+      tester,
+      complete,
+      () =>
+          storage.findStoredTask(task.id)?.isCompleted == true &&
+          tester.any(find.text('Completed (1)')),
+      expected: 'Completion moves the captured task into the completed section',
+    );
+    await tapVisible(tester, find.text('Completed (1)'));
+    final reopen = checkBox('Reopen $taskTitle');
+    expect(tester.widget<Checkbox>(reopen).value, isTrue);
+    await tapAndWaitForHive(
+      tester,
+      reopen,
+      () =>
+          storage.findStoredTask(task.id)?.isCompleted == false &&
+          tester.any(complete),
+      expected: 'Reopening returns the same task to the pending section',
+    );
+    expect(tester.widget<Checkbox>(complete).value, isFalse);
 
     await openJourney();
     await tapVisible(tester, find.text('Log journey'));
@@ -168,17 +228,56 @@ void registerJourneyPersistenceScenario(
 
     ScaffoldMessenger.of(tester.element(find.byType(JourneyTimelineView)))
         .removeCurrentSnackBar();
+    await tapVisible(tester, destination('Today'));
+    await tapVisible(tester, find.text(taskTitle));
+    final nextMonth = DateTime(day.year, day.month + 1);
+    await enterPickerDate(find.widgetWithText(TextButton, 'Select'), nextMonth);
+    await tapAndWaitForHive(
+      tester,
+      saveTask,
+      () =>
+          DateUtils.isSameDay(
+              storage.findStoredTask(task.id)?.dueDate, nextMonth) &&
+          !tester.any(taskName),
+      expected: 'Editing the due date moves the same task into the next month',
+    );
+    expect(find.text(taskTitle), findsNothing);
+    expect(storage.getTasksForDate(day).where((item) => item.id == task.id),
+        isEmpty);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     await tester.runAsync(Hive.close);
     await mount();
     await openJourney();
+    await tester.scrollUntilVisible(
+      find.text(title),
+      180,
+      scrollable: find.descendant(
+          of: find.byType(JourneyTimelineView),
+          matching: find.byType(Scrollable)),
+    );
     expect(find.text(title), findsOneWidget);
     expect(find.text(reflection), findsOneWidget);
     final entries =
         storage.getAllJourneyEntries().where((entry) => entry.title == title);
     expect(entries.single.toStorageList(), stored.toStorageList());
-    expect(storage.findStoredTask(task.id)?.task, taskTitle);
+    final reopenedTask = storage
+        .getTasksForDate(nextMonth)
+        .singleWhere((item) => item.id == task.id);
+    expect(reopenedTask.task, taskTitle);
+    expect(reopenedTask.isCompleted, isFalse);
+    expect(storage.getTasksForDate(day).where((item) => item.id == task.id),
+        isEmpty);
+
+    await tapVisible(tester, destination('Plan'));
+    await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Day'));
+    await enterPickerDate(find.byTooltip('Choose a date'), nextMonth);
+    final plannedTask = find.widgetWithText(TaskRow, taskTitle);
+    expect(plannedTask, findsOneWidget);
+    final futureCheckbox =
+        find.descendant(of: plannedTask, matching: find.byType(Checkbox));
+    expect(tester.widget<Checkbox>(futureCheckbox).onChanged, isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
