@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 from historical_android_upgrade import scenario_sources
-from verify_apk import PRODUCTION_PACKAGE, verify, verify_signer
+from verify_apk import PRODUCTION_PACKAGE, verify, verify_signer, verify_unsigned
 
 
 PACKAGE = PRODUCTION_PACKAGE
@@ -229,6 +229,49 @@ def build_provenance(metadata, env):
             "build_defines_sha256": hashlib.sha256(json_bytes(defines)).hexdigest()}
 
 
+def unsigned_build_provenance(apk_hash, env, *, attempt=None):
+    commit = env["RELEASE_COMMIT"]
+    version = env["MOMENTUM_RELEASE_VERSION_NAME"]
+    code = int(env["MOMENTUM_RELEASE_VERSION_CODE"])
+    require(valid_hash(commit, 40) and valid_hash(apk_hash, 64) and 1 <= code <= MAX_CODE,
+            "Invalid unsigned APK reservation or digest")
+    version_parts(version)
+    return build_provenance({"application_id": PACKAGE, "commit": commit, "version_name": version,
+                             "version_code": code, "apk_sha256": apk_hash},
+                            dict(env, GITHUB_RUN_ATTEMPT=attempt or env["GITHUB_RUN_ATTEMPT"]))
+
+
+def record_unsigned_build(apk, aapt, report, env):
+    verified = verify_unsigned(apk, aapt, env["MOMENTUM_RELEASE_VERSION_NAME"],
+                               int(env["MOMENTUM_RELEASE_VERSION_CODE"]), env["RELEASE_COMMIT"])
+    data = json_bytes(unsigned_build_provenance(verified["sha256"], env))
+    report.write_bytes(data)
+    with Path(env["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        output.write(f"apk_sha256={verified['sha256']}\nreport_sha256={hashlib.sha256(data).hexdigest()}\n"
+                     f"run_attempt={env['GITHUB_RUN_ATTEMPT']}\n")
+
+
+def read_unsigned_provenance(report, env):
+    require(report.stat().st_size <= 16_384, "Unsigned build provenance exceeds its size limit")
+    data = report.read_bytes()
+    provenance_digest = hashlib.sha256(data).hexdigest()
+    build_attempt = env["UNSIGNED_BUILD_ATTEMPT"]
+    artifact_id = int(env["UNSIGNED_ARTIFACT_ID"])
+    require(positive_id(artifact_id) and 1 <= int(build_attempt) <= int(env["GITHUB_RUN_ATTEMPT"])
+            and provenance_digest == env["UNSIGNED_PROVENANCE_SHA256"],
+            "Unsigned build provenance differs from the approved workflow output")
+    approved = unsigned_build_provenance(env["UNSIGNED_APK_SHA256"], env, attempt=build_attempt)
+    require(data == json_bytes(approved), "Unsigned build provenance does not match the signing inputs")
+    return approved, artifact_id, provenance_digest
+
+
+def verify_unsigned_build(apk, aapt, report, env):
+    approved, _, _ = read_unsigned_provenance(report, env)
+    candidate = approved["candidate"]
+    verify_unsigned(apk, aapt, candidate["version_name"], candidate["version_code"], candidate["commit"],
+                    candidate["apk_sha256"])
+
+
 def qualification_evidence(raw, metadata, proof, historical_digest):
     require(raw, "Missing protected ANDROID_RELEASE_QUALIFICATION")
     evidence = json.loads(raw)
@@ -256,7 +299,7 @@ class GitHub:
         self.repo_path = f"/repos/{repo}"
         self.token = os.environ["GH_TOKEN"] if token is None else token
 
-    def request(self, method, path, *, payload=None, upload=None, missing=False):
+    def request(self, method, path, *, payload=None, upload=None, missing=False, artifact_redirect=False):
         headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
                    "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Momentum-Android-Release"}
         data = json_bytes(payload) if payload is not None else None
@@ -284,8 +327,33 @@ class GitHub:
             with connection.getresponse() as response:
                 if response.status == 204 or (missing and response.status == 404):
                     return None
+                if artifact_redirect:
+                    require(response.status == 302, f"GitHub artifact download failed with HTTP {response.status}")
+                    return response.getheader("Location")
                 require(200 <= response.status < 300, f"GitHub {method} request failed with HTTP {response.status}")
                 return json.load(response)
+        finally:
+            connection.close()
+
+    def download_artifact(self, artifact_id, byte_limit):
+        require(positive_id(artifact_id), "Invalid GitHub Actions artifact identity")
+        location = self.request("GET", f"/actions/artifacts/{artifact_id}/zip", artifact_redirect=True)
+        require(isinstance(location, str), "GitHub artifact download URL is unavailable")
+        destination = urlsplit(location)
+        host = destination.hostname or ""
+        require(destination.scheme == "https" and destination.netloc == host and not destination.fragment
+                and host.endswith((".blob.core.windows.net", ".actions.githubusercontent.com")),
+                "GitHub artifact download redirected to an unexpected host")
+        target = destination.path + ("?" + destination.query if destination.query else "")
+        # The signed download URL carries its own short-lived authorization.
+        connection = HTTPSConnection(host, timeout=30)
+        try:
+            connection.request("GET", target)
+            with connection.getresponse() as response:
+                require(response.status == 200, f"GitHub artifact storage returned HTTP {response.status}")
+                data = response.read(byte_limit + 1)
+                require(0 < len(data) <= byte_limit, "GitHub artifact download exceeds the archive size limit")
+                return data
         finally:
             connection.close()
 
@@ -319,21 +387,11 @@ class GitHub:
                 "The production candidate's exact build and regression run must have completed successfully")
 
     def verify_qualification_artifact(self, name, row, metadata, historical_digest):
-        artifact = self.request("GET", f"/actions/artifacts/{row['artifact_id']}")
-        run = artifact["workflow_run"]
-        expected_name = f"release-qualification-{name}-{metadata['apk_sha256']}"
-        if name == "historical-upgrades":
-            expected_name += f"-{historical_digest}"
-        require(artifact["id"] == row["artifact_id"] and artifact["expired"] is False and artifact["size_in_bytes"] > 0
-                and artifact["digest"] == "sha256:" + row["artifact_sha256"]
-                and artifact["name"] == expected_name
-                and run["repository_id"] == run["head_repository_id"] and run["head_sha"] == metadata["commit"]
-                and run["head_branch"] == "main" and positive_id(run["id"]),
-                f"Release qualification artifact for {name} is missing, expired, or belongs to a different candidate")
-        evidence_run = self.request("GET", f"/actions/runs/{run['id']}")
-        require(main_workflow(evidence_run, EVIDENCE_WORKFLOW) and evidence_run["head_sha"] == metadata["commit"]
-                and evidence_run["status"] == "completed" and evidence_run["conclusion"] == "success",
-                f"Release qualification artifact for {name} did not come from a successful evidence intake run")
+        from datetime import datetime, timezone
+        from release_evidence import producer_policy, verify_qualification_artifact
+
+        policy = producer_policy(os.environ["ANDROID_QUALIFICATION_PRODUCERS"])
+        verify_qualification_artifact(self, name, row, metadata, historical_digest, policy, datetime.now(timezone.utc))
 
     def require_production_approval(self, run_id):
         require(positive_id(run_id), "Invalid approval workflow run identity")
@@ -468,7 +526,7 @@ def require_newest_candidate(ledger, entry):
             "Only the newest authorized reservation can stage or publish")
 
 
-def stage(github, ledger, file_sha, entry, apk, aapt, apksigner):
+def stage(github, ledger, file_sha, entry, apk, aapt, apksigner, unsigned_provenance=None):
     require_newest_candidate(ledger, entry)
     baseline = ledger["baseline"]
     release = github.release_for(entry["tag"])
@@ -483,10 +541,19 @@ def stage(github, ledger, file_sha, entry, apk, aapt, apksigner):
         print(f"Verified existing draft candidate {entry['tag']} SHA-256 {entry['candidate_sha256']}")
         return
 
+    require(unsigned_provenance is not None, "New candidates require independently verified unsigned build provenance")
+    approved, artifact_id, provenance_digest = read_unsigned_provenance(unsigned_provenance, os.environ)
     verified = verify(apk, aapt, True, entry["version"], entry["code"], commit=entry["commit"])
     verify_signer(apk, apksigner, baseline["signer_sha256"])
     metadata = receipt(entry, baseline, verified["sha256"])
+    require(metadata["apk_sha256"] == os.environ["SIGNED_APK_SHA256"]
+            and all(metadata[field] == approved["candidate"][field]
+                    for field in ("commit", "application_id", "version_name", "version_code")),
+            "Signed APK differs from the verified signing output or reservation")
     provenance = build_provenance(metadata, os.environ)
+    provenance.update(schema=2, unsigned_apk_sha256=approved["candidate"]["apk_sha256"],
+                      unsigned_build_run_attempt=approved["run_attempt"], unsigned_artifact_id=artifact_id,
+                      unsigned_provenance_sha256=provenance_digest)
     proof = {"run_id": provenance["run_id"], "run_attempt": provenance["run_attempt"],
              "sha256": hashlib.sha256(json_bytes(provenance)).hexdigest()}
     note_request = {"tag_name": entry["tag"], "target_commitish": entry["commit"]}
@@ -578,6 +645,12 @@ def main():
     candidate.add_argument("apk", type=Path)
     candidate.add_argument("aapt", type=Path)
     candidate.add_argument("apksigner", type=Path)
+    candidate.add_argument("--unsigned-provenance", type=Path)
+    for action in ("record-unsigned", "verify-unsigned"):
+        unsigned = modes.add_parser(action)
+        unsigned.add_argument("apk", type=Path)
+        unsigned.add_argument("aapt", type=Path)
+        unsigned.add_argument("provenance", type=Path)
     modes.add_parser("publish")
     modes.add_parser("check-baseline")
     modes.add_parser("check-approval")
@@ -588,9 +661,9 @@ def main():
             GitHub().require_production_approval(run_id)
             print(f"Verified production environment approval for workflow run {run_id}")
             return
-        baseline = baseline_from_env()
-        baseline_digest = baseline_apk_hash_from_env()
         if args.mode == "check-baseline":
+            baseline_from_env()
+            baseline_apk_hash_from_env()
             return
         workflow_sha = os.environ["GITHUB_SHA"]
         commit = os.environ["RELEASE_COMMIT"]
@@ -605,6 +678,14 @@ def main():
                     "Promotion candidate must be an ancestor of the approved workflow revision")
         else:
             require(commit == workflow_sha, "Candidate build commit must match the exact approved workflow commit")
+        if args.mode == "record-unsigned":
+            record_unsigned_build(args.apk, args.aapt, args.provenance, os.environ)
+            return
+        if args.mode == "verify-unsigned":
+            verify_unsigned_build(args.apk, args.aapt, args.provenance, os.environ)
+            return
+        baseline = baseline_from_env()
+        baseline_digest = baseline_apk_hash_from_env()
         github = GitHub()
         ledger, file_sha = github.load_ledger(baseline)
         validate_ledger(ledger, baseline, baseline_digest)
@@ -620,7 +701,7 @@ def main():
             entry = next((row for row in ledger["releases"] if row["commit"] == commit), None)
             require(entry, "No production reservation exists for the exact checked-out commit")
             if args.mode == "stage":
-                stage(github, ledger, file_sha, entry, args.apk, args.aapt, args.apksigner)
+                stage(github, ledger, file_sha, entry, args.apk, args.aapt, args.apksigner, args.unsigned_provenance)
             else:
                 release = github.release_for(entry["tag"])
                 if release and not release["draft"]:

@@ -117,7 +117,7 @@ def flutter_command(sdk):
     return ["flutter", *arguments]
 
 
-async def run_flutter(port, token, results, command, sdk):
+async def run_flutter(port, token, results, command, sdk, timeout=180):
     with (
         (results / "flutter.jsonl").open("w", encoding="utf-8") as stdout,
         (results / "flutter.stderr.log").open("w", encoding="utf-8") as stderr,
@@ -137,7 +137,7 @@ async def run_flutter(port, token, results, command, sdk):
             **({} if sys.platform == "win32" else {"start_new_session": True}),
         )
         try:
-            status = await asyncio.wait_for(test.wait(), timeout=180)
+            status = await asyncio.wait_for(test.wait(), timeout=timeout)
         except TimeoutError:
             await stop_flutter(test)
             raise RuntimeError("Flutter sync fixture timed out.") from None
@@ -167,7 +167,7 @@ async def stop_flutter(test):
     await asyncio.wait_for(test.wait(), timeout=10)
 
 
-async def run_backend(uri, database, results, command, sdk):
+async def run_backend(uri, database, results, command, sdk, flutter_timeout=180):
     token = secrets.token_urlsafe(40)
     os.environ.update({
         "MONGO_URL": uri,
@@ -196,7 +196,7 @@ async def run_backend(uri, database, results, command, sdk):
                         await running
                         raise RuntimeError("FastAPI stopped during fixture startup.")
                     await asyncio.sleep(0.05)
-            await run_flutter(port, token, results, command, sdk)
+            await run_flutter(port, token, results, command, sdk, timeout=flutter_timeout)
         finally:
             server.should_exit = True
             await asyncio.wait_for(running, timeout=10)

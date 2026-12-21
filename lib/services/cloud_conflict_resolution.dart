@@ -159,7 +159,8 @@ extension CloudConflictResolution on HiveService {
         }
         final known = knownTasks[id];
         if (known != null && known.localId != task.id) continue;
-        final remote = snapshot.tasks[id];
+        final remote = await snapshot.taskFor(id);
+        _requireCloudSession(client);
         if (remote != null &&
             remote.hasEntityId &&
             remote.entityId != task.id) {
@@ -219,15 +220,16 @@ extension CloudConflictResolution on HiveService {
     try {
       await _queueCloudOperation(() async {
         _requireCloudSession(client);
-        final snapshot = await _refreshCloudSnapshot(client, owner);
-        await _recordCloudConflicts(client, snapshot);
         try {
-          await _serializeTaskWrites(() => _commitCloudDecision(
-              client, snapshot, review, decision, localFields));
+          await _withCloudSnapshot(client, owner, (snapshot) async {
+            await _recordCloudConflicts(client, snapshot);
+            await _serializeTaskWrites(() => _commitCloudDecision(
+                client, snapshot, review, decision, localFields));
+          });
         } on ApiException catch (error) {
           if (error.statusCode != 409 && error.statusCode != 404) rethrow;
-          await _recordCloudConflicts(
-              client, await _refreshCloudSnapshot(client, owner));
+          await _withCloudSnapshot(client, owner,
+              (snapshot) => _recordCloudConflicts(client, snapshot));
           throw const CloudSyncException(
               'The server could not apply this resolution. Review the latest version and try again.');
         }
@@ -253,7 +255,8 @@ extension CloudConflictResolution on HiveService {
     _requireCloudSession(client);
     final key = '${HiveService._pendingCloudPrefix}${review.id}';
     final pending = _box.get(key);
-    final remote = snapshot.tasks[review.id];
+    final remote = await snapshot.taskFor(review.id);
+    _requireCloudSession(client);
     final known = _knownCloudTasks[review.id];
     final account = _box.get(HiveService._cloudAccountKey);
     if (!snapshot.canReconcile ||

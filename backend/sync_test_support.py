@@ -54,7 +54,9 @@ class TaskCollection:
             return SimpleNamespace(matched_count=0, upserted_id=None)
         if await self.find_one({key: changes[key] for key in ("task_id", "user_id")}):
             raise DuplicateKeyError("simulated unique task key")
-        row = {"_id": ObjectId(), **changes}
+        # MongoDB seeds an upsert document from the filter's equality clauses.
+        record_id = query["_id"] if "_id" in query else ObjectId()
+        row = {"_id": record_id, **changes}
         self.rows.append(row)
         return SimpleNamespace(matched_count=0, upserted_id=row["_id"])
 

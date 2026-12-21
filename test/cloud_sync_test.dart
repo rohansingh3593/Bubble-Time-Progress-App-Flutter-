@@ -7,13 +7,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:momentum/models/journal_entry.dart';
+import 'package:momentum/models/reward_money.dart';
 import 'package:momentum/models/task_estimate.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/screens/home_views.dart';
 import 'package:momentum/services/api_client.dart';
+import 'package:momentum/services/cloud_snapshot_staging.dart';
 import 'package:momentum/services/cloud_sync_credentials.dart';
 import 'package:momentum/services/hive_service.dart';
+import 'package:momentum/services/recovery_import_service.dart';
 import 'package:momentum/services/sync_service.dart';
 
 import 'support/hive_widget_interaction.dart';
@@ -29,12 +33,15 @@ void main() {
   late HiveService first;
   late HiveService second;
 
-  Future<void> initialize() async {
+  Future<void> initialize({
+    String firstBox = 'client_a',
+    String secondBox = 'client_b',
+  }) async {
     directory = await Directory.systemTemp.createTemp('momentum_sync_');
     Hive.init(directory.path);
     cloud = await _ControlledCloud.start();
-    first = cloud.client('client_a');
-    second = cloud.client('client_b');
+    first = cloud.client(firstBox);
+    second = cloud.client(secondBox);
     await first.init();
     await second.init();
   }
@@ -68,6 +75,185 @@ void main() {
     await first.connectCloudSync(_token);
     return task;
   }
+
+  Task pagedTask(String id) => Task(id: id, task: 'Task $id', dueDate: _day);
+
+  test('DATA-01 rejected oversized edits stay queued until corrected',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final task = pagedTask('size-limited');
+    cloud.seed(task);
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync(forgetStoredCredential: false);
+    final original = _saved(first).single;
+    final pendingKey = '__cloud_pending__${task.id}';
+    const unsent = 'Notes preserved when the service rejects the task size.';
+    await first.saveTaskChanges(
+        original, original.copyWith(description: unsent));
+
+    cloud.oversizedWrites.add(task.id);
+    await expectLater(
+        first.connectCloudSync(_token), throwsA(isA<CloudSyncException>()));
+    expect(first.cloudSyncError, contains('Shorten a rejected task'));
+    expect(_saved(first).single.description, unsent);
+    expect((Hive.box<List>('client_a').get(pendingKey)![1] as Task).description,
+        unsent);
+    expect(cloud.successfulWrites, isEmpty);
+    expect(cloud.rows[task.id]!['description'], original.description);
+
+    final rejected = _saved(first).single;
+    await first.saveTaskChanges(
+        rejected, rejected.copyWith(description: 'Shortened notes'));
+    cloud.oversizedWrites.clear();
+    await first.connectCloudSync(_token);
+    expect(cloud.rows[task.id]!['description'], 'Shortened notes');
+    expect(Hive.box<List>('client_a').containsKey(pendingKey), isFalse);
+    expect(cloud.successfulWrites, [task.id]);
+  });
+
+  test('F04 empty, single and multiple pages reconcile the same account',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    cloud.pagedSnapshots = true;
+    await first.connectCloudSync(_token);
+    expect(_saved(first), isEmpty);
+    cloud.seed(pagedTask('one'));
+    await first.pullCloudTasks();
+    expect(_saved(first).map((task) => task.id), ['one']);
+    cloud.seed(pagedTask('two'));
+    cloud.seed(pagedTask('three'));
+    await first.pullCloudTasks();
+    expect(_saved(first).map((task) => task.id),
+        unorderedEquals(['one', 'two', 'three']));
+    expect(Hive.isBoxOpen('client_a_cloud_snapshot_v2'), isFalse);
+  });
+
+  for (final fault in [
+    'network',
+    'duplicate',
+    'missing',
+    'wrong-owner',
+    'bad-record',
+    'task-too-large'
+  ]) {
+    test('F04 $fault final page cannot overwrite or delete local data',
+        () async {
+      await initialize();
+      addTearDown(cleanUp);
+      cloud.pagedSnapshots = true;
+      cloud.seed(pagedTask('deleted-remotely'));
+      cloud.seed(pagedTask('edited'));
+      await first.connectCloudSync(_token);
+      cloud.rows.remove('deleted-remotely');
+      cloud.rows['edited']!['title'] = 'Remote edit';
+      cloud.seed(pagedTask('incoming'));
+      cloud.seed(pagedTask('last'));
+      cloud.pageFault = fault;
+      await first.pullCloudTasks();
+      expect(first.cloudSyncState.value, CloudSyncState.failed);
+      if (fault == 'task-too-large') {
+        expect(first.cloudSyncError, contains('oid-000000000000000000000001'));
+      }
+      expect(_saved(first).map((task) => task.task),
+          unorderedEquals(['Task deleted-remotely', 'Task edited']));
+      expect(Hive.isBoxOpen('client_a_cloud_snapshot_v2'), isFalse);
+      cloud.pageFault = null;
+      await first.connectCloudSync(_token);
+      expect(_saved(first).map((task) => task.task),
+          unorderedEquals(['Remote edit', 'Task incoming', 'Task last']));
+    });
+  }
+
+  test('F04 pages restart after a revision change and retain offline edits',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    cloud.pagedSnapshots = true;
+    for (final id in ['a', 'b', 'c']) {
+      cloud.seed(pagedTask(id));
+    }
+    await first.connectCloudSync(_token);
+    await first.disconnectCloudSync();
+    final local = _saved(first).firstWhere((task) => task.id == 'b');
+    await first.saveTaskChanges(
+        local, local.copyWith(description: 'Offline edit'));
+    cloud.pageFault = 'invalidate-once';
+    final requests = cloud.pagedRequests;
+    await first.connectCloudSync(_token);
+    expect(cloud.pagedRequests - requests, greaterThanOrEqualTo(4));
+    expect(cloud.rows['b']!['description'], 'Offline edit');
+    expect(
+        _saved(first).map((task) => task.id), unorderedEquals(['a', 'b', 'c']));
+  });
+
+  test('F04 local changes made between pages merge against the completed pull',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    cloud.pagedSnapshots = true;
+    for (final id in ['a', 'b', 'c']) {
+      cloud.seed(pagedTask(id));
+    }
+    await first.connectCloudSync(_token);
+    cloud.rows['c']!['title'] = 'Remote title';
+    final arrived = cloud.continuationArrived = Completer<void>();
+    final release = cloud.releaseContinuation = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    final pull = first.pullCloudTasks();
+    await arrived.future.timeout(const Duration(seconds: 8));
+    final local = _saved(first).firstWhere((task) => task.id == 'c');
+    await first.saveTaskChanges(
+        local, local.copyWith(description: 'Local notes'));
+    release.complete();
+    await pull;
+    final merged = _saved(first).firstWhere((task) => task.id == 'c');
+    expect(merged.task, 'Remote title');
+    expect(merged.description, 'Local notes');
+    expect(cloud.rows['c']!['description'], 'Local notes');
+  });
+
+  test('F04 startup discards interrupted staging without changing active tasks',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.addTask(_day, pagedTask('local'));
+    final staging =
+        await Hive.openLazyBox<dynamic>('client_a_cloud_snapshot_v2');
+    await staging.put(0, '{"user_id":"alice","task_id":"partial"}');
+    await staging.close();
+    await Hive.box<List>('client_a').close();
+    first = cloud.client('client_a');
+    await first.init();
+    expect(_saved(first).map((task) => task.id), ['local']);
+    expect(await Hive.boxExists('client_a_cloud_snapshot_v2'), isFalse);
+  });
+
+  test('F04 a staged page changed on disk cannot become authoritative',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final box = await Hive.openLazyBox<dynamic>('staged_integrity');
+    final stage = CloudSnapshotStaging(box);
+    await stage.download(
+        'alice',
+        (_) async => {
+              'user_id': 'alice',
+              'snapshot_id': 'fixture-snapshot',
+              'revision': 1,
+              'page': 0,
+              'offset': 0,
+              'total': 0,
+              'complete': true,
+              'next_cursor': null,
+              'tasks': [],
+            });
+    await box.put(0, '[{"user_id":"alice","task_id":"different"}]');
+    await expectLater(stage.records.toList(), throwsFormatException);
+  });
 
   test('FT04 confirms a field merge and converges across clients after restart',
       () async {
@@ -292,125 +478,177 @@ void main() {
 
   testWidgets('conflict review refreshes a stale merge and persists the retry',
       (tester) async {
-    await tester.runAsync(initialize);
-    addTearDown(cleanUp);
-    final task = (await tester.runAsync(() => makeConflict(steps: [
-          TaskStep(id: 'review', name: 'Review notes'),
-          TaskStep(id: 'check', parentId: 'review', name: 'Check sources'),
-        ])))!;
-    final originalCloudRow = Map<String, dynamic>.of(cloud.rows[task.id]!);
-    final previousWrites = List<String>.of(cloud.successfulWrites);
-    final pendingKey = '__cloud_pending__${task.id}';
-    await tester.runAsync(first.disconnectCloudSync);
-
-    await tester.pumpWidget(MaterialApp(home: SettingsView(service: first)));
-    final reviewEntry = find.text('Review sync conflicts');
-    await tester.scrollUntilVisible(reviewEntry, 350);
-    await tapVisible(tester, reviewEntry);
-    await tapVisible(tester, find.text('Local title'));
-
-    Finder button(String label) => find.widgetWithText(FilledButton, label);
-    final merge = button('Merge fields');
-    expect(find.text('Reconnect cloud sync in Settings to apply a resolution.'),
-        findsOneWidget);
-    expect(tester.widget<FilledButton>(merge).onPressed, isNull);
-    expect(cloud.rows[task.id], originalCloudRow);
-    expect(Hive.box<List>('client_a').containsKey(pendingKey), isTrue);
-
-    await tester.runAsync(() => first.connectCloudSync(_token));
-    await tester.pumpAndSettle();
-    await tapVisible(tester, merge);
-    final localNotes = find.widgetWithText(CheckboxListTile, 'Use local notes');
-    expect(tester.widget<CheckboxListTile>(localNotes).value, isFalse);
-    await tapVisible(tester, localNotes);
-    expect(tester.widget<CheckboxListTile>(localNotes).value, isTrue);
-    await tapVisible(tester, button('Review merge'));
-    expect(find.text('Confirm resolution'), findsOneWidget);
-
-    final arrived = cloud.nextWriteArrived = Completer<void>();
-    final release = cloud.releaseNextWrite = Completer<void>();
-    addTearDown(() {
-      if (!release.isCompleted) release.complete();
-    });
-    final apply = button('Apply resolution');
-    await tester.runAsync(() => tester.tap(apply));
-    await waitForHive(tester, () => arrived.isCompleted,
-        expected: 'Confirming sends a revision-guarded merge request');
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
-    expect(
-        tester.widget<FilledButton>(button('Review merge')).onPressed, isNull);
-
-    final newestCloudRow = {
-      ...originalCloudRow,
-      'title': 'Newest cloud title',
-      'updated_at': '2026-12-11T00:01:00.000Z',
-    };
-    cloud.rows[task.id] = newestCloudRow;
-    release.complete();
-    final rejected = find.text(
-        'The server could not apply this resolution. Review the latest version and try again.');
-    await waitForHive(tester, () => tester.any(rejected),
-        expected: 'A superseded revision refreshes the conflict review');
-    await tester.pumpAndSettle();
-    expect(find.text('Newest cloud title'), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsNothing);
-    expect(cloud.rows[task.id], newestCloudRow);
-    expect(cloud.successfulWrites, previousWrites);
-    expect(_saved(first).single.description, 'Local notes');
-
-    await tapVisible(tester, merge);
-    expect(tester.widget<CheckboxListTile>(localNotes).value, isFalse);
-    await tapVisible(tester, localNotes);
-    await tapVisible(tester, button('Review merge'));
-    await tapAndWaitForHive(
-      tester,
-      apply,
-      () =>
-          tester.any(find.text('No task conflicts to review.')) &&
-          first.cloudTaskConflicts.isEmpty,
-      expected: 'The reviewed merge clears the pending conflict',
+    const firstBox = 'stale_merge_a';
+    const secondBox = 'stale_merge_b';
+    await tester.runAsync(
+      () => initialize(firstBox: firstBox, secondBox: secondBox),
     );
-    expect(Hive.box<List>('client_a').containsKey(pendingKey), isFalse);
-    expect(cloud.successfulWrites, [...previousWrites, task.id]);
-    expect(cloud.rows.keys, [task.id]);
-    expect(cloud.rows[task.id]!['_id'], newestCloudRow['_id']);
-    expect(cloud.rows[task.id]!['updated_at'],
-        isNot(newestCloudRow['updated_at']));
+    Completer<void>? heldWrite;
 
-    final merged =
-        task.copyWith(task: 'Newest cloud title', description: 'Local notes');
-    final expectedPayload = ApiClient.taskToPayload(merged);
-    expect(ApiClient.taskToPayload(_saved(first).single), expectedPayload);
-    expect(
-        ApiClient.taskToPayload(
-            ApiClient.taskFromPayload(cloud.rows[task.id]!)),
-        expectedPayload);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-    late Future<void> reopen;
-    var reopened = false;
-    await tester.runAsync(() async {
-      reopen = (() async {
-        try {
-          await second.pullCloudTasks();
-          await first.disconnectCloudSync();
-          await Hive.box<List>('client_a').close();
-          first = cloud.client('client_a');
-          await first.init();
-        } finally {
-          reopened = true;
-        }
-      })();
-      reopen.ignore();
-    });
-    await waitForHive(tester, () => reopened,
-        expected: 'The second client syncs and the first can reopen Hive');
-    await tester.runAsync(() => reopen);
-    expect(first.cloudTaskConflicts, isEmpty);
-    expect(ApiClient.taskToPayload(_saved(first).single), expectedPayload);
-    expect(ApiClient.taskToPayload(_saved(second).single), expectedPayload);
-    expect(tester.takeException(), isNull);
+    try {
+      final task = (await tester.runAsync(() => makeConflict(steps: [
+            TaskStep(id: 'review', name: 'Review notes'),
+            TaskStep(id: 'check', parentId: 'review', name: 'Check sources'),
+          ])))!;
+      final originalCloudRow = Map<String, dynamic>.of(cloud.rows[task.id]!);
+      final previousWrites = List<String>.of(cloud.successfulWrites);
+      final pendingKey = '__cloud_pending__${task.id}';
+      await tester.runAsync(first.disconnectCloudSync);
+
+      await tester.pumpWidget(MaterialApp(home: SettingsView(service: first)));
+      final reviewEntry = find.text('Review sync conflicts');
+      await tester.scrollUntilVisible(reviewEntry, 350);
+      await tapVisible(tester, reviewEntry);
+      await tapVisible(tester, find.text('Local title'));
+
+      Finder button(String label) => find.widgetWithText(FilledButton, label);
+
+      Future<void> openMergeConfirmation() async {
+        final review = button('Review merge');
+        await Scrollable.ensureVisible(tester.element(review), alignment: 0.5);
+        await tester.pump();
+        await tester.runAsync(() => tester.tap(review.hitTestable()));
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm resolution'), findsOneWidget);
+      }
+
+      final merge = button('Merge fields');
+      expect(
+          find.text('Reconnect cloud sync in Settings to apply a resolution.'),
+          findsOneWidget);
+      expect(tester.widget<FilledButton>(merge).onPressed, isNull);
+      expect(cloud.rows[task.id], originalCloudRow);
+      expect(Hive.box<List>(firstBox).containsKey(pendingKey), isTrue);
+
+      await tester.runAsync(() => first.connectCloudSync(_token));
+      await tester.pumpAndSettle();
+      await tapVisible(tester, merge);
+      final localNotes =
+          find.widgetWithText(CheckboxListTile, 'Use local notes');
+      expect(tester.widget<CheckboxListTile>(localNotes).value, isFalse);
+      await tapVisible(tester, localNotes);
+      expect(tester.widget<CheckboxListTile>(localNotes).value, isTrue);
+      await openMergeConfirmation();
+
+      final arrived = cloud.nextWriteArrived = Completer<void>();
+      final release = cloud.releaseNextWrite = Completer<void>();
+      heldWrite = release;
+      final apply = button('Apply resolution');
+      await tester.runAsync(() => tester.tap(apply.hitTestable()));
+      await waitForHive(tester, () => arrived.isCompleted,
+          expected: 'Confirming sends a revision-guarded merge request');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(tester.widget<FilledButton>(button('Review merge')).onPressed,
+          isNull);
+
+      final newestCloudRow = {
+        ...originalCloudRow,
+        'title': 'Newest cloud title',
+        'updated_at': '2026-12-11T00:01:00.000Z',
+      };
+      cloud.rows[task.id] = newestCloudRow;
+      await tester.runAsync(() async => release.complete());
+      final rejected = find.text(
+          'The server could not apply this resolution. Review the latest version and try again.');
+      await waitForHive(tester, () => tester.any(rejected),
+          expected: 'A superseded revision refreshes the conflict review');
+      await tester.pumpAndSettle();
+      expect(find.text('Newest cloud title'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(cloud.rows[task.id], newestCloudRow);
+      expect(cloud.successfulWrites, previousWrites);
+      expect(_saved(first).single.description, 'Local notes');
+
+      await tapVisible(tester, merge);
+      expect(tester.widget<CheckboxListTile>(localNotes).value, isFalse);
+      await tapVisible(tester, localNotes);
+      await openMergeConfirmation();
+      final retryArrived = cloud.nextWriteArrived = Completer<void>();
+      final releaseRetry = cloud.releaseNextWrite = Completer<void>();
+      heldWrite = releaseRetry;
+      String retryOutcome() {
+        final received = retryArrived.isCompleted;
+        final writes = cloud.successfulWrites.length - previousWrites.length;
+        final pending = Hive.box<List>(firstBox).containsKey(pendingKey);
+        final remaining = first.cloudTaskConflicts.length;
+        final busy = tester.any(find.byType(LinearProgressIndicator));
+        return 'Server received retry=$received, writes=$writes, '
+            'pending=$pending, conflicts=$remaining, busy=$busy';
+      }
+
+      await tester.runAsync(() => tester.tap(apply.hitTestable()));
+      await waitForHive(
+        tester,
+        () => retryArrived.isCompleted,
+        expected: 'The reviewed retry sends a revision-guarded merge request',
+        describeFailure: retryOutcome,
+      );
+      await tester.runAsync(() async => releaseRetry.complete());
+      await waitForHive(
+        tester,
+        () =>
+            tester.any(find.text('No task conflicts to review.')) &&
+            first.cloudTaskConflicts.isEmpty,
+        expected: 'The reviewed merge clears the pending conflict',
+        describeFailure: retryOutcome,
+      );
+      await tester.pumpAndSettle();
+      expect(Hive.box<List>(firstBox).containsKey(pendingKey), isFalse);
+      expect(cloud.successfulWrites, [...previousWrites, task.id]);
+      expect(cloud.rows.keys, [task.id]);
+      expect(cloud.rows[task.id]!['_id'], newestCloudRow['_id']);
+      expect(cloud.rows[task.id]!['updated_at'],
+          isNot(newestCloudRow['updated_at']));
+
+      final merged =
+          task.copyWith(task: 'Newest cloud title', description: 'Local notes');
+      final expectedPayload = ApiClient.taskToPayload(merged);
+      expect(ApiClient.taskToPayload(_saved(first).single), expectedPayload);
+      expect(
+          ApiClient.taskToPayload(
+              ApiClient.taskFromPayload(cloud.rows[task.id]!)),
+          expectedPayload);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      late Future<void> reopen;
+      var reopened = false;
+      await tester.runAsync(() async {
+        reopen = (() async {
+          try {
+            await second.pullCloudTasks();
+            await first.disconnectCloudSync();
+            await Hive.box<List>(firstBox).close();
+            first = cloud.client(firstBox);
+            await first.init();
+          } finally {
+            reopened = true;
+          }
+        })();
+        reopen.ignore();
+      });
+      await waitForHive(tester, () => reopened,
+          expected: 'The second client syncs and the first can reopen Hive');
+      await tester.runAsync(() => reopen);
+      expect(first.cloudTaskConflicts, isEmpty);
+      expect(ApiClient.taskToPayload(_saved(first).single), expectedPayload);
+      expect(ApiClient.taskToPayload(_saved(second).single), expectedPayload);
+      expect(tester.takeException(), isNull);
+    } finally {
+      if (heldWrite case final write? when !write.isCompleted) {
+        await tester.runAsync(() async => write.complete());
+      }
+      await tester.pumpWidget(const SizedBox());
+      late Future<void> cleanup;
+      var cleaned = false;
+      await tester.runAsync(() async {
+        cleanup = cleanUp().whenComplete(() => cleaned = true);
+        cleanup.ignore();
+      });
+      await waitForHive(tester, () => cleaned,
+          expected: 'The isolated sync fixture closes');
+      await tester.runAsync(() => cleanup);
+    }
   });
 
   test('native sync stops at a WebSocket redirect before authentication',
@@ -543,6 +781,176 @@ void main() {
         Hive.box<List>('client_a').values.toString(), isNot(contains(_token)));
   });
 
+  test('F03 failed secure deletion blocks restart until explicit reconnect',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final credentials = _TestCredentialStore();
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.connectCloudSync(_token);
+    final journal = JournalEntry(
+      date: _day,
+      mood: 'Good',
+      reflection: 'Keep the original journal',
+      completedTasks: 1,
+      totalTasks: 2,
+      productivityScore: 50,
+    );
+    await first.saveJournalEntry(journal);
+    await first.setStartScreen(2);
+    final source =
+        await File('${directory.path}/fixture-image').writeAsBytes([8, 3, 9]);
+    final attachment = await first.persistPickedImage(source.path);
+    final reward = RewardGoal(
+        id: 'disconnect-reward',
+        name: 'Keep the original reward',
+        targetAmountRupees: 25,
+        createdAt: _day,
+        imagePath: attachment);
+    await first.saveRewardGoal(reward);
+    expect(first.getAllJournalEntries(), hasLength(1));
+    expect(first.getRewardGoals(), hasLength(1));
+    expect(first.getStartScreen(), 2);
+    expect(await File(attachment).readAsBytes(), [8, 3, 9]);
+
+    credentials.rejectClears = true;
+    await first.disconnectCloudSync();
+    expect(first.cloudSyncState.value, CloudSyncState.failed);
+    expect(credentials.credential, isNotNull);
+    await first.addTask(
+        _day, Task(id: 'disconnect-pending', task: 'Keep', dueDate: _day));
+    final sessionRequests = cloud.sessionRequests;
+    final box = Hive.box<List>('client_a');
+    final pendingKeys = box.keys
+        .whereType<String>()
+        .where((key) => key.startsWith('__cloud_pending__'))
+        .toList();
+    expect(pendingKeys, hasLength(1));
+    await box.close();
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(cloud.sessionRequests, sessionRequests);
+    expect(first.cloudSyncState.value, CloudSyncState.failed);
+    expect(first.cloudDisconnectRetryNeeded, isTrue);
+    expect(_saved(first).single.id, 'disconnect-pending');
+    expect(first.getAllJournalEntries().single.toStorageList(),
+        journal.toStorageList());
+    final savedReward = first.getRewardGoals().single;
+    expect(savedReward.id, reward.id);
+    expect(savedReward.name, reward.name);
+    expect(savedReward.targetAmountRupees, reward.targetAmountRupees);
+    expect(savedReward.savedAmountRupees, reward.savedAmountRupees);
+    expect(savedReward.galleryImages, hasLength(1));
+    expect(await File(savedReward.coverImagePath).readAsBytes(), [8, 3, 9]);
+    expect(first.getStartScreen(), 2);
+    expect(await File(attachment).readAsBytes(), [8, 3, 9]);
+    expect(cloud.successfulWrites, isEmpty);
+    expect(Hive.box<List>('client_a').containsKey(pendingKeys.single), isTrue);
+
+    credentials.rejectClears = false;
+    await first.connectCloudSync(_token);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(cloud.rows.containsKey('disconnect-pending'), isTrue);
+    await first.disconnectCloudSync(forgetStoredCredential: false);
+    await Hive.box<List>('client_a').close();
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+  });
+
+  test('F03 failed disconnect persistence stops sync and can be retried',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final credentials = _TestCredentialStore()..rejectClears = true;
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.connectCloudSync(_token);
+    await Hive.box<List>('client_a').close();
+
+    await first.disconnectCloudSync();
+    expect(first.cloudDisconnectRetryNeeded, isTrue);
+    expect(first.cloudSyncState.value, CloudSyncState.failed);
+    expect(first.cloudSyncError, contains('Could not save your disconnect'));
+    expect(credentials.credential, isNotNull);
+    final sessionRequests = cloud.sessionRequests;
+
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(cloud.sessionRequests, sessionRequests);
+    credentials.rejectClears = false;
+    await first.disconnectCloudSync();
+    expect(first.cloudDisconnectRetryNeeded, isFalse);
+    expect(first.cloudSyncState.value, CloudSyncState.disconnected);
+    expect(credentials.credential, isNull);
+  });
+
+  test('VALIDATION-01 reviewed recovery keeps sync disconnected after restart',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    final credentials = _TestCredentialStore();
+    addTearDown(() => credentials.rejectClears = false);
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.connectCloudSync(_token);
+    final savedCredential = credentials.credential;
+    expect(savedCredential, isNotNull);
+
+    // Reviewed recovery archives older settings instead of applying them.
+    final backup = jsonEncode({
+      'schema': 1,
+      'source': 'com.example.momentum',
+      'sections': {
+        for (final section in RecoveryImportService.sections) section: [],
+        'settings': [
+          {
+            'id': 'connected-settings',
+            'reviewed': true,
+            'evidence': ['synthetic connected-session capture'],
+            'cloudSyncEnabled': true,
+          },
+        ],
+        'journals': [
+          {
+            'id': 'old-journal',
+            'reviewed': true,
+            'evidence': ['synthetic journal capture'],
+            'date': '2026-12-09',
+            'mood': 'Good',
+            'reflection': 'Reviewed backup journal',
+            'completedTasks': 1,
+            'totalTasks': 1,
+            'productivityScore': 100,
+          },
+        ],
+      },
+    });
+
+    credentials.rejectClears = true;
+    await first.disconnectCloudSync();
+    expect(first.cloudDisconnectRetryNeeded, isTrue);
+    expect(identical(credentials.credential, savedCredential), isTrue);
+    final requests = cloud.sessionRequests;
+    final box = Hive.box<List>('client_a');
+    final importer = RecoveryImportService(box);
+    await importer.importReviewed(backup);
+    expect(importer.archivedSections()['settings'], hasLength(1));
+    await box.close();
+
+    first = cloud.client('client_a', credentialStore: credentials);
+    await first.init();
+    await first.cloudSessionRestoration;
+    expect(cloud.sessionRequests, requests);
+    expect(first.cloudDisconnectRetryNeeded, isTrue);
+    expect(identical(credentials.credential, savedCredential), isTrue);
+    expect(first.getAllJournalEntries().single.reflection,
+        'Reviewed backup journal');
+  });
+
   test('malformed secure credential data cannot leak into exceptions',
       () async {
     const channel = MethodChannel('momentum/cloud_sync_credentials');
@@ -585,7 +993,7 @@ void main() {
     expect(_saved(first).single.id, 'queued');
     expect(cloud.successfulWrites, isEmpty);
 
-    await first.disconnectCloudSync();
+    await first.disconnectCloudSync(forgetStoredCredential: false);
     credentials.credential = CloudSyncCredential(
       apiBaseUrl: saved.apiBaseUrl,
       webSocketUrl: saved.webSocketUrl,
@@ -943,6 +1351,35 @@ void main() {
     expect(
         Hive.box<List>('client_a').containsKey('__cloud_pending__${task.id}'),
         isFalse);
+  });
+
+  test('AUTH-01 a committed create with rejected credentials reconciles once',
+      () async {
+    await initialize();
+    addTearDown(cleanUp);
+    await first.connectCloudSync(_token);
+    cloud.rejectCommittedCreateOnce = true;
+    final task =
+        Task(id: 'committed-create', task: 'Local draft', dueDate: _day);
+    final pendingKey = '__cloud_pending__${task.id}';
+    await first.addTask(_day, task);
+    await _until(() => first.cloudSyncState.value == CloudSyncState.failed);
+    final recordId = cloud.rows[task.id]!['_id'];
+    expect(recordId, isA<String>());
+    expect(cloud.successfulWrites, [task.id]);
+    expect(_saved(first).single.id, task.id);
+    expect(_saved(first).single.task, task.task);
+    expect(Hive.box<List>('client_a').containsKey(pendingKey), isTrue);
+
+    cloud.tokenRevoked = false;
+    await first.connectCloudSync(_token);
+    expect(first.cloudSyncState.value, CloudSyncState.connected);
+    expect(cloud.rows.keys, [task.id]);
+    expect(cloud.rows[task.id]!['_id'], recordId);
+    expect(cloud.successfulWrites, [task.id]);
+    expect(_saved(first).single.id, task.id);
+    expect(_saved(first).single.task, task.task);
+    expect(Hive.box<List>('client_a').containsKey(pendingKey), isFalse);
   });
 
   test('invalid optional cloud configuration leaves local storage available',
@@ -1874,6 +2311,7 @@ Future<void> _until(bool Function() ready) async {
 class _TestCredentialStore implements CloudSyncCredentialStore {
   CloudSyncCredential? credential;
   bool rejectWrites = false;
+  bool rejectClears = false;
   int writeAttempts = 0;
 
   @override
@@ -1888,6 +2326,7 @@ class _TestCredentialStore implements CloudSyncCredentialStore {
 
   @override
   Future<void> clear() async {
+    if (rejectClears) throw StateError('Injected secure deletion failure');
     credential = null;
   }
 }
@@ -1900,8 +2339,14 @@ class _ControlledCloud {
   final rows = <String, Map<String, dynamic>>{};
   bool unavailable = false;
   bool invalidWriteAcknowledgement = false;
+  bool rejectCommittedCreateOnce = false;
   bool legacyCreateAcknowledgement = false;
   bool completeSnapshot = true;
+  bool pagedSnapshots = false;
+  String? pageFault;
+  int pagedRequests = 0;
+  Completer<void>? continuationArrived;
+  Completer<void>? releaseContinuation;
   bool legacySnapshot = false;
   bool guardedDeletesSupported = true;
   int snapshotStatus = 200;
@@ -1910,6 +2355,7 @@ class _ControlledCloud {
   String sessionOwner = 'fixture-owner';
   String snapshotOwner = 'fixture-owner';
   final unavailableWrites = <String>{};
+  final oversizedWrites = <String>{};
   final deleteBeforePut = <String>{};
   final successfulWrites = <String>[];
   bool withholdAuthentication = false;
@@ -1992,7 +2438,65 @@ class _ControlledCloud {
         request.headers.value('authorization') != 'Bearer $_token') {
       response.statusCode = 401;
     } else if (request.uri.path == '/sync/session') {
-      data = {'user_id': sessionOwner};
+      data = {
+        'user_id': sessionOwner,
+        if (pagedSnapshots) 'task_snapshot_version': 2
+      };
+    } else if (request.uri.path == '/sync/v2/task-snapshot') {
+      pagedRequests++;
+      final offset = int.parse(request.uri.queryParameters['cursor'] ?? '0');
+      final keys = rows.keys.toList()..sort();
+      final selected = keys.skip(offset).take(2).toList();
+      final complete = offset + selected.length == keys.length;
+      var pageRows = [
+        for (final key in selected) {...rows[key]!, 'user_id': snapshotOwner}
+      ];
+      var page = offset ~/ 2;
+      if (offset > 0) {
+        if (releaseContinuation case final release?) {
+          releaseContinuation = null;
+          continuationArrived?.complete();
+          await release.future;
+        }
+        switch (pageFault) {
+          case 'network':
+            final socket = await response.detachSocket(writeHeaders: false);
+            socket.destroy();
+            return;
+          case 'duplicate':
+            pageRows = [
+              {...rows[keys.first]!, 'user_id': snapshotOwner}
+            ];
+          case 'missing':
+            page++;
+          case 'wrong-owner':
+            pageRows.first['user_id'] = 'other-owner';
+          case 'bad-record':
+            pageRows.first['title'] = 5;
+          case 'invalidate-once':
+            pageFault = null;
+            response.statusCode = 409;
+          case 'task-too-large':
+            response.statusCode = 413;
+            response.headers.set(
+                'X-Momentum-Task-Recovery', 'oid-000000000000000000000001');
+            response
+                .write(jsonEncode({'detail': 'Task exceeds the size limit.'}));
+            await response.close();
+            return;
+        }
+      }
+      data = {
+        'user_id': snapshotOwner,
+        'snapshot_id': 'test-snapshot',
+        'revision': 1,
+        'page': page,
+        'offset': offset,
+        'total': keys.length,
+        'complete': complete,
+        'next_cursor': complete ? null : '${offset + selected.length}',
+        'tasks': pageRows,
+      };
     } else if (request.method == 'DELETE') {
       deleteRequests++;
       final segments = request.uri.pathSegments;
@@ -2066,6 +2570,8 @@ class _ControlledCloud {
       final existing = rows[id];
       if (unavailableWrites.contains(id)) {
         response.statusCode = 503;
+      } else if (oversizedWrites.contains(id)) {
+        response.statusCode = 413;
       } else if (request.method == 'PUT' && existing == null) {
         response.statusCode = 404;
       } else if (guarded &&
@@ -2095,6 +2601,14 @@ class _ControlledCloud {
         }
         rows[id] = merged;
         successfulWrites.add(id);
+        if (request.method == 'POST' && rejectCommittedCreateOnce) {
+          rejectCommittedCreateOnce = false;
+          tokenRevoked = true;
+          response.statusCode = HttpStatus.unauthorized;
+          response.write(jsonEncode({'detail': 'Invalid sync credentials'}));
+          await response.close();
+          return;
+        }
         // Older servers can send only changed fields. The client refreshes
         // canonical data through GET instead of decoding this patch as a Task.
         notify(request.method == 'PUT' ? 'task_completed' : 'task_updated',

@@ -15,7 +15,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal class CloudSyncCredentialStore(context: Context) : MethodChannel.MethodCallHandler {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "cloud-sync-credential.v1"))
+    private val credentialFile = File(context.noBackupFilesDir, "cloud-sync-credential.v1")
+    private val file = AtomicFile(credentialFile)
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         try {
@@ -28,7 +29,12 @@ internal class CloudSyncCredentialStore(context: Context) : MethodChannel.Method
                 }
                 "clear" -> {
                     file.delete()
-                    keyStore().deleteEntry(KEY_ALIAS)
+                    val keys = keyStore()
+                    keys.deleteEntry(KEY_ALIAS)
+                    check(!keys.containsAlias(KEY_ALIAS))
+                    check(!credentialFile.exists())
+                    check(!File(credentialFile.path + ".bak").exists())
+                    check(!File(credentialFile.path + ".new").exists())
                     result.success(null)
                 }
                 else -> result.notImplemented()

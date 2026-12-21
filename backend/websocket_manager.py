@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from fastapi import WebSocket
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 class WebSocketManager:
     def __init__(self, *, log_connections=False):
         self.active_connections: dict[str, list[WebSocket]] = {}
+        self._authorizations: dict[int, Callable[[], bool]] = {}
         self.pending_handshakes = 0
         self.log_connections = log_connections
 
@@ -37,7 +39,9 @@ class WebSocketManager:
     def finish_handshake(self):
         self.pending_handshakes -= 1
 
-    def connect(self, user_id: str, websocket: WebSocket) -> bool:
+    def connect(
+        self, user_id: str, websocket: WebSocket, *, allowed: Callable[[], bool] | None = None,
+    ) -> bool:
         if websocket in self.active_connections.get(user_id, ()):
             return True
         if len(self.active_connections.get(user_id, ())) >= MAX_CONNECTIONS_PER_OWNER:
@@ -45,6 +49,8 @@ class WebSocketManager:
         if sum(map(len, self.active_connections.values())) >= MAX_CONNECTIONS:
             return False
         self.active_connections.setdefault(user_id, []).append(websocket)
+        if allowed is not None:
+            self._authorizations[id(websocket)] = allowed
         self.log_connection_count("sync.socket.connected")
         return True
 
@@ -53,6 +59,7 @@ class WebSocketManager:
         if websocket not in connections:
             return
         connections.remove(websocket)
+        self._authorizations.pop(id(websocket), None)
         if not connections:
             self.active_connections.pop(user_id, None)
         self.log_connection_count("sync.socket.disconnected")
@@ -65,6 +72,9 @@ class WebSocketManager:
         await asyncio.gather(*(self._send(user_id, peer, payload) for peer in connections))
 
     async def _send(self, user_id: str, connection: WebSocket, payload: str):
+        allowed = self._authorizations.get(id(connection))
+        if connection not in self.active_connections.get(user_id, ()) or (allowed is not None and not allowed()):
+            return
         try:
             await asyncio.wait_for(connection.send_text(payload), SOCKET_SEND_TIMEOUT_SECONDS)
         except Exception as error:

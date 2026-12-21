@@ -1,7 +1,9 @@
 import ipaddress
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from json import JSONDecodeError, loads
+from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
@@ -16,6 +18,9 @@ DEFAULT_ORIGINS = {
 }
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
 MAX_SOCKET_MESSAGE_BYTES = 4096
+REVOCATION_REFRESH_SECONDS = 1
+MAX_REVOCATION_FILE_BYTES = 256 * 1024
+MAX_LEGACY_TRANSITION = timedelta(days=30)
 
 
 def browser_origin(value, *, production):
@@ -78,7 +83,7 @@ def install_transport_policy(app, environ):
         allow_origins=allowed_origins,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
-        expose_headers=["X-Request-ID", "Retry-After"],
+        expose_headers=["X-Request-ID", "Retry-After", "X-Momentum-Task-Recovery"],
     )
     app.add_middleware(
         TransportPolicyMiddleware,
@@ -87,8 +92,15 @@ def install_transport_policy(app, environ):
     )
 
 
+def _parse_expiry(value):
+    expiry = datetime.fromisoformat(value)
+    if expiry.utcoffset() is None:
+        raise ValueError
+    return expiry.astimezone(timezone.utc)
+
+
 def load_token_expirations(raw, owners):
-    message = "MOMENTUM_SYNC_TOKEN_EXPIRATIONS must map configured owners to UTC timestamps."
+    message = "MOMENTUM_SYNC_TOKEN_EXPIRATIONS must map configured owners to timezone-aware ISO timestamps."
     try:
         configured = loads(raw)
     except JSONDecodeError:
@@ -99,12 +111,63 @@ def load_token_expirations(raw, owners):
     ):
         raise ValueError(message)
     try:
-        expirations = {owner: datetime.fromisoformat(value) for owner, value in configured.items()}
-    except ValueError:
+        return {owner: _parse_expiry(value) for owner, value in configured.items()}
+    except (ValueError, OverflowError):
         raise ValueError(message) from None
-    if any(expiry.utcoffset() != timedelta(0) for expiry in expirations.values()):
-        raise ValueError(message)
-    return expirations
+
+
+def load_legacy_token_deadline(raw, *, now):
+    if raw is None:
+        return None
+    message = "MOMENTUM_SYNC_LEGACY_UNTIL must be a timezone-aware ISO deadline at most 30 days ahead."
+    try:
+        deadline = _parse_expiry(raw)
+        if deadline - now > MAX_LEGACY_TRANSITION:
+            raise ValueError
+    except (ValueError, OverflowError):
+        raise ValueError(message) from None
+    return deadline
+
+
+class RevokedSyncTokens:
+    """Read a bounded operator-managed revocation list from local storage."""
+
+    def __init__(self, path):
+        self.path = Path(path) if path else None
+        self._next_read = 0.0
+        self._digests = None
+        if self.path is not None and not self.path.is_absolute():
+            raise ValueError("MOMENTUM_SYNC_REVOCATIONS_FILE must be an absolute path.")
+
+    def available(self):
+        if self.path is None:
+            return False
+        now = monotonic()
+        if now >= self._next_read:
+            self._digests = self._read()
+            self._next_read = now + REVOCATION_REFRESH_SECONDS
+        return self._digests is not None
+
+    def allows(self, digest):
+        return self.path is None or (self.available() and digest not in self._digests)
+
+    def _read(self):
+        try:
+            if not self.path.is_file():
+                return None
+            with self.path.open("rb") as source:
+                raw = source.read(MAX_REVOCATION_FILE_BYTES + 1)
+            if len(raw) > MAX_REVOCATION_FILE_BYTES:
+                return None
+            digests = loads(raw)
+            if not isinstance(digests, list) or any(
+                not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+                for value in digests
+            ):
+                return None
+            return frozenset(digests)
+        except (OSError, UnicodeError, ValueError, RecursionError):
+            return None
 
 
 class TransportPolicyMiddleware:

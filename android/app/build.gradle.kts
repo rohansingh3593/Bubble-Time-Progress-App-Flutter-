@@ -1,7 +1,5 @@
 import groovy.json.JsonSlurper
-import java.security.KeyStore
 import java.security.MessageDigest
-import java.security.PrivateKey
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
@@ -27,7 +25,6 @@ fun signingInputs(prefix: String) = ApkSigningInputs(
 )
 
 val releaseSigning = mapOf(
-    "safe" to signingInputs("MOMENTUM_"),
     "recovery" to signingInputs("MOMENTUM_RECOVERY_"),
     "upgrade" to signingInputs("MOMENTUM_UPGRADE_"),
 )
@@ -88,7 +85,6 @@ android {
     productFlavors {
         create("safe") {
             dimension = "environment"
-            signingConfig = signingConfigs.getByName("safeReleaseKey")
             manifestPlaceholders["momentumSourceCommit"] = productionCommit.get()
         }
         create("recovery") {
@@ -209,7 +205,21 @@ tasks.configureEach {
             }
         }
     }
-    val releaseVariant = Regex("pre(Safe|Recovery|Upgrade)ReleaseBuild").matchEntire(name)
+    if (name == "preSafeReleaseBuild") {
+        doFirst {
+            val reservedName = providers.environmentVariable("MOMENTUM_RELEASE_VERSION_NAME").orNull
+            val reservedCode = providers.environmentVariable("MOMENTUM_RELEASE_VERSION_CODE").orNull?.toIntOrNull()
+            require(reservedName != null && reservedName.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) &&
+                reservedCode != null && reservedCode in 1..2100000000 &&
+                flutter.versionName == reservedName && flutter.versionCode == reservedCode) {
+                "Production APK version must match the GitHub release reservation."
+            }
+            require(productionCommit.get().matches(Regex("[a-f0-9]{40}"))) {
+                "Production release requires the full approved Git commit SHA."
+            }
+        }
+    }
+    val releaseVariant = Regex("pre(Recovery|Upgrade)ReleaseBuild").matchEntire(name)
     if (releaseVariant != null) {
         val flavor = releaseVariant.groupValues[1].lowercase()
         val inputs = releaseSigning.getValue(flavor)
@@ -222,32 +232,6 @@ tasks.configureEach {
                 !storePassword.isNullOrBlank() && !keyAlias.isNullOrBlank() &&
                 !keyPassword.isNullOrBlank()) {
                 "The $flavor release requires an explicit keystore, alias and passwords."
-            }
-            if (flavor == "safe") {
-                val approvedSigner = providers.environmentVariable("MOMENTUM_RELEASE_CERT_SHA256").orNull
-                val reservedName = providers.environmentVariable("MOMENTUM_RELEASE_VERSION_NAME").orNull
-                val reservedCode = providers.environmentVariable("MOMENTUM_RELEASE_VERSION_CODE").orNull?.toIntOrNull()
-                require(approvedSigner != null && approvedSigner.matches(Regex("[a-fA-F0-9]{64}"))) {
-                    "Production release requires the approved certificate fingerprint."
-                }
-                require(reservedName != null && reservedName.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) &&
-                    reservedCode != null && reservedCode in 1..2100000000 &&
-                    flutter.versionName == reservedName && flutter.versionCode == reservedCode) {
-                    "Production APK version must match the GitHub release reservation."
-                }
-                require(productionCommit.get().matches(Regex("[a-f0-9]{40}"))) {
-                    "Production release requires the full approved Git commit SHA."
-                }
-                val actualSigner = runCatching {
-                    val store = KeyStore.getInstance(inputs.storeType)
-                    file(storePath).inputStream().use { store.load(it, storePassword.toCharArray()) }
-                    check(store.getKey(keyAlias, keyPassword.toCharArray()) is PrivateKey)
-                    MessageDigest.getInstance("SHA-256").digest(store.getCertificate(keyAlias).encoded)
-                        .joinToString("") { "%02x".format(it) }
-                }.getOrNull()
-                require(actualSigner != null && actualSigner.equals(approvedSigner, ignoreCase = true)) {
-                    "Production signing credentials do not match the approved certificate."
-                }
             }
         }
     }

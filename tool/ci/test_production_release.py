@@ -8,12 +8,13 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
+from zipfile import ZipFile
 
 import production_release as release
 from check_android_release_eligibility import validate_protections, validate_selection
-from verify_apk import verify_historical, verify_signer, verify_source_commit, verify
+from verify_apk import verify_historical, verify_signer, verify_source_commit, verify, verify_unsigned
 
 
 BASELINE = {"package": release.PACKAGE, "version": "1.4.8", "code": 257, "signer_sha256": "b" * 64}
@@ -21,6 +22,62 @@ COMMIT_A = "a" * 40
 COMMIT_B = "b" * 40
 BASELINE_APK = "3" * 64
 OLDEST_APK = "2" * 64
+
+
+def unsigned_environment(version="1.4.9", code=258):
+    return {"GITHUB_RUN_ID": "170", "GITHUB_RUN_ATTEMPT": "2", "FLUTTER_VERSION": "3.50.3",
+            "ANDROID_BUILD_TOOLS": "36.0.0", "PYTHON_VERSION": "3.12", "RELEASE_COMMIT": COMMIT_A,
+            "MOMENTUM_RELEASE_VERSION_NAME": version, "MOMENTUM_RELEASE_VERSION_CODE": str(code),
+            "CLOUD_SYNC_ENABLED": "false", "CLOUD_API_URL": "https://example.invalid"}
+
+
+class UnsignedBuildTests(unittest.TestCase):
+    def test_artifact_provenance_binds_build_and_signing_inputs(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            path = Path(workdir)
+            apk = path / "unsigned.apk"
+            report = path / "provenance.json"
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("fixture.txt", "unsigned synthetic APK")
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            env = unsigned_environment()
+            with patch("verify_apk.verify", return_value={"sha256": digest}) as verifier:
+                release.record_unsigned_build(apk, Path("aapt"), report, dict(env, GITHUB_OUTPUT=str(path / "output")))
+                approved = dict(env, UNSIGNED_BUILD_ATTEMPT="2", GITHUB_RUN_ATTEMPT="3", UNSIGNED_ARTIFACT_ID="7",
+                                UNSIGNED_APK_SHA256=digest,
+                                UNSIGNED_PROVENANCE_SHA256=hashlib.sha256(report.read_bytes()).hexdigest())
+                release.verify_unsigned_build(apk, Path("aapt"), report, approved)
+                self.assertEqual(verifier.call_count, 2)
+                with self.assertRaisesRegex(ValueError, "does not match the signing inputs"):
+                    release.verify_unsigned_build(apk, Path("aapt"), report, dict(approved, RELEASE_COMMIT=COMMIT_B))
+                apk.write_bytes(b"altered APK")
+                with self.assertRaisesRegex(ValueError, "approved build checksum"):
+                    release.verify_unsigned_build(apk, Path("aapt"), report, approved)
+                report.write_bytes(report.read_bytes() + b"\n")
+                with self.assertRaisesRegex(ValueError, "approved workflow output"):
+                    release.verify_unsigned_build(apk, Path("aapt"), report, approved)
+                self.assertEqual(verifier.call_count, 2)
+
+    def test_unsigned_build_rejects_wrong_package_or_version(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            apk = Path(workdir) / "unsigned.apk"
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("fixture.txt", "unsigned synthetic APK")
+            for package, version, code in (("com.wrong.package", "1.4.9", 258), (release.PACKAGE, "1.4.8", 257),
+                                           (release.PACKAGE, "1.4.9", 257), (release.PACKAGE, "1.4.8", 258)):
+                badging = f"package: name='{package}' versionCode='{code}' versionName='{version}'\n"
+                with self.subTest(package=package, version=version, code=code), \
+                     patch("verify_apk.subprocess.check_output", return_value=badging), \
+                     self.assertRaisesRegex(ValueError, "package or version differs"):
+                    verify_unsigned(apk, Path("aapt"), "1.4.9", 258, COMMIT_A)
+
+    def test_unsigned_build_rejects_signature_entries(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            apk = Path(workdir) / "signed.apk"
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("META-INF/FIXTURE.RSA", "synthetic signature entry")
+            with self.assertRaisesRegex(ValueError, "must be unsigned"):
+                verify_unsigned(apk, Path("aapt"), "1.4.9", 258, COMMIT_A)
 
 
 def historical_fixture(candidate):
@@ -192,28 +249,36 @@ class GitHubTransportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "exact build and regression run"):
                     self.github.verify_build_attempt(proof, COMMIT_A)
 
-    def test_artifact_must_bind_genuine_receipt_and_successful_intake(self):
-        metadata = {"apk_sha256": "d" * 64, "commit": COMMIT_A}
-        history = "e" * 64
-        row = {"artifact_id": 31, "artifact_sha256": "c" * 64}
-        artifact_name = f"release-qualification-historical-upgrades-{metadata['apk_sha256']}-{history}"
-        associated_run = {"id": 55, "repository_id": 23, "head_repository_id": 23,
-                          "head_sha": COMMIT_A, "head_branch": "main"}
-        artifact = {"id": 31, "expired": False, "size_in_bytes": 20, "name": artifact_name,
-                    "digest": "sha256:" + row["artifact_sha256"], "workflow_run": associated_run}
-        run = {"head_branch": "main", "head_sha": COMMIT_A, "path": release.EVIDENCE_WORKFLOW + "@main",
-               "event": "workflow_dispatch", "status": "completed", "conclusion": "success"}
-        with patch.object(self.github, "request", side_effect=[artifact, run]):
-            self.github.verify_qualification_artifact("historical-upgrades", row, metadata, history)
-        for patch_artifact in ({"name": artifact_name[:-1] + "f"}, {"expired": True}, {"digest": None},
-                               {"workflow_run": {**associated_run, "head_repository_id": 24}}):
-            with self.subTest(change=patch_artifact), patch.object(self.github, "request",
-                                                                   return_value={**artifact, **patch_artifact}):
-                with self.assertRaisesRegex(ValueError, "artifact for historical-upgrades"):
-                    self.github.verify_qualification_artifact("historical-upgrades", row, metadata, history)
-        with patch.object(self.github, "request", side_effect=[artifact, {**run, "conclusion": "cancelled"}]):
-            with self.assertRaisesRegex(ValueError, "successful evidence intake run"):
-                self.github.verify_qualification_artifact("historical-upgrades", row, metadata, history)
+    def test_artifact_download_uses_bounded_credential_free_storage_request(self):
+        with patch("production_release.HTTPSConnection") as connect:
+            api, storage = MagicMock(), MagicMock()
+            connect.side_effect = [api, storage]
+            redirect = api.getresponse.return_value.__enter__.return_value
+            redirect.status = 302
+            redirect.getheader.return_value = "https://artifacts.blob.core.windows.net/download?ticket=fixture"
+            response = storage.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = b"archive"
+            result = self.github.download_artifact(31, 8)
+        self.assertEqual(result, b"archive")
+        self.assertEqual(api.request.call_args.args, ("GET", "/repos/test/project/actions/artifacts/31/zip"))
+        self.assertEqual(api.request.call_args.kwargs["headers"]["Authorization"], "Bearer fixture")
+        storage.request.assert_called_once_with("GET", "/download?ticket=fixture")
+        response.read.assert_called_once_with(9)
+
+    def test_artifact_download_rejects_unexpected_redirect_and_oversized_body(self):
+        with patch.object(self.github, "request", return_value="https://example.invalid/download"), \
+             patch("production_release.HTTPSConnection") as connect:
+            with self.assertRaisesRegex(ValueError, "unexpected host"):
+                self.github.download_artifact(31, 8)
+            connect.assert_not_called()
+        with patch.object(self.github, "request", return_value="https://artifacts.blob.core.windows.net/download"), \
+             patch("production_release.HTTPSConnection") as connect:
+            response = connect.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = b"123456789"
+            with self.assertRaisesRegex(ValueError, "archive size limit"):
+                self.github.download_artifact(31, 8)
 
     def test_approval_history_requires_explicit_production_approval(self):
         staging = {"state": "approved", "environments": [{"name": "staging"}]}
@@ -395,7 +460,7 @@ class ProductionReleaseTests(unittest.TestCase):
             self.reserve()
         self.assertEqual(self.github.ledger["releases"][0]["state"], "reserved")
 
-    def stage_fixture(self):
+    def stage_fixture(self, signed_digest=None):
         self.github = PublishingFixture()
         entry, _ = self.reserve()
         ledger, file_sha = self.github.load_ledger(BASELINE)
@@ -403,13 +468,19 @@ class ProductionReleaseTests(unittest.TestCase):
             apk = Path(workdir) / "fixture.apk"
             apk.write_bytes(b"synthetic APK bytes")
             expected_hash = hashlib.sha256(apk.read_bytes()).hexdigest()
+            unsigned_hash = "2" * 64
+            env = unsigned_environment(entry["version"], entry["code"])
+            provenance_file = Path(workdir) / "unsigned-provenance.json"
+            provenance_bytes = release.json_bytes(release.unsigned_build_provenance(unsigned_hash, env, attempt="1"))
+            provenance_file.write_bytes(provenance_bytes)
+            env.update(UNSIGNED_ARTIFACT_ID="91", UNSIGNED_BUILD_ATTEMPT="1", UNSIGNED_APK_SHA256=unsigned_hash,
+                       UNSIGNED_PROVENANCE_SHA256=hashlib.sha256(provenance_bytes).hexdigest(),
+                       SIGNED_APK_SHA256=signed_digest or expected_hash)
             with patch("production_release.verify", return_value={"sha256": expected_hash}) as verify, \
                  patch("production_release.verify_signer") as signer, \
-                 patch.dict(os.environ, {"GITHUB_RUN_ID": "170", "GITHUB_RUN_ATTEMPT": "2", "FLUTTER_VERSION": "3.50.3",
-                                         "ANDROID_BUILD_TOOLS": "36.0.0", "PYTHON_VERSION": "3.12",
-                                         "CLOUD_SYNC_ENABLED": "false", "CLOUD_API_URL": "https://example.invalid"}):
+                 patch.dict(os.environ, env):
                 release.stage(self.github, ledger, file_sha, ledger["releases"][0], apk,
-                              Path("aapt"), Path("apksigner"))
+                              Path("aapt"), Path("apksigner"), provenance_file)
                 verify.assert_called_once_with(apk, Path("aapt"), True, entry["version"], entry["code"], commit=COMMIT_A)
                 signer.assert_called_once_with(apk, Path("apksigner"), BASELINE["signer_sha256"])
         self.assertTrue(self.github.release["draft"])
@@ -417,6 +488,12 @@ class ProductionReleaseTests(unittest.TestCase):
         self.assertEqual(self.github.ledger["releases"][0]["candidate_sha256"], expected_hash)
         self.checks = unittest.mock.Mock(spec=release.GitHub)
         return historical_fixture(release.receipt(entry, BASELINE, expected_hash))
+
+    def test_stage_refuses_apk_that_differs_from_the_verified_signing_output(self):
+        with self.assertRaisesRegex(ValueError, "differs from the verified signing output"):
+            self.stage_fixture(signed_digest="0" * 64)
+        self.assertIsNone(self.github.release)
+        self.assertNotIn("candidate_sha256", self.github.ledger["releases"][0])
 
     def qualification_fixture(self, evidence):
         digest = hashlib.sha256(release.json_bytes(evidence)).hexdigest()
@@ -527,6 +604,17 @@ class ProductionReleaseTests(unittest.TestCase):
             self.publish_fixture(json.dumps(evidence))
         self.assertTrue(self.github.release["draft"])
         self.assertEqual(len(self.github.release["assets"]), 4)
+
+    def test_f01_t12_interrupted_report_verification_cannot_publish_or_record_approval(self):
+        evidence = self.stage_fixture()
+        self.checks.verify_qualification_artifact.side_effect = OSError("Source download interrupted")
+        before = copy.deepcopy(self.github.ledger)
+        with self.assertRaisesRegex(OSError, "Source download interrupted"):
+            self.publish_fixture(json.dumps(evidence))
+        self.assertEqual(self.github.ledger, before)
+        self.assertTrue(self.github.release["draft"])
+        self.assertEqual(len(self.github.release["assets"]), 4)
+        self.assertIsNone(self.github.tag_checked)
 
     def test_promotion_refuses_tampered_staged_asset_and_unverified_baseline(self):
         evidence = self.stage_fixture()
