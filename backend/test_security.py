@@ -1,6 +1,8 @@
 import asyncio
+import hashlib
 import json
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -10,7 +12,14 @@ from fastapi import FastAPI, WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 import main
-from security import install_transport_policy, load_token_expirations, load_transport_policy
+from security import (
+    REVOCATION_REFRESH_SECONDS,
+    RevokedSyncTokens,
+    install_transport_policy,
+    load_legacy_token_deadline,
+    load_token_expirations,
+    load_transport_policy,
+)
 from sync_test_support import ALICE_TOKEN, BOB_TOKEN, TEST_DIGESTS, TaskCollection
 from websocket_manager import WebSocketManager
 
@@ -140,7 +149,7 @@ def test_missing_malformed_and_revoked_credentials_fail_without_echo(production_
         assert response.json() == {"detail": "A valid sync token is required."}
     for payload in (
         {"event": "authenticate"}, {"event": "authenticate", "token": 7},
-        {"event": "authenticate", "token": revoked_token},
+        {"event": "authenticate", "token": revoked_token}, {"event": "ping"},
     ):
         with production_client.websocket_connect(WS_URL) as socket:
             socket.send_json(payload)
@@ -200,6 +209,192 @@ def test_expired_token_fails_rest_and_websocket_and_valid_expiry_is_reported(pro
         assert denied.value.code == 1008
 
 
+def test_production_missing_expiry_is_rejected_without_transition(production_client, monkeypatch):
+    monkeypatch.setenv("MOMENTUM_ENVIRONMENT", "production")
+    headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+    assert production_client.get("/sync/session", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize(("expiry", "revocation_path", "error"), [
+    (False, False, "expiry for every configured sync owner"),
+    (True, False, "valid local MOMENTUM_SYNC_REVOCATIONS_FILE"),
+    (True, True, None),
+])
+def test_production_startup_requires_credential_policy(
+        tmp_path, monkeypatch, expiry, revocation_path, error):
+    monkeypatch.setenv("MOMENTUM_ENVIRONMENT", "production")
+    monkeypatch.setenv("WEB_CONCURRENCY", "1")
+    monkeypatch.setenv("MONGO_URL", "mongodb://127.0.0.1:1")
+    monkeypatch.setenv("MONGO_DATABASE", "credential_startup_fixture")
+    monkeypatch.setattr(main, "legacy_token_deadline", None)
+    monkeypatch.setattr(main, "token_digests", TEST_DIGESTS)
+    monkeypatch.setattr(main, "token_expirations", {
+        owner: datetime.now(timezone.utc) + timedelta(days=1) for owner in TEST_DIGESTS
+    } if expiry else {})
+    path = tmp_path / "revoked.json"
+    path.write_text("[]", encoding="ascii")
+    monkeypatch.setattr(main, "revoked_tokens", RevokedSyncTokens(str(path) if revocation_path else None))
+    collection = TaskCollection()
+    opened = []
+
+    @contextmanager
+    def isolated_tasks():
+        opened.append(True)
+        yield collection
+
+    monkeypatch.setattr(main, "open_tasks_collection", isolated_tasks)
+    verify_indexes = AsyncMock()
+    monkeypatch.setattr(main, "configure_database_indexes", verify_indexes)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            with TestClient(main.app):
+                pytest.fail("Started production with incomplete policies")
+        assert not opened
+    else:
+        with TestClient(main.app) as client:
+            assert client.get("/").status_code == 200
+        verify_indexes.assert_awaited_once_with(collection)
+
+
+@pytest.mark.parametrize("contents", [None, "[]" * 33, "{}", '["invalid-digest"]'])
+def test_unusable_revocation_file_fails_closed(tmp_path, monkeypatch, contents):
+    monkeypatch.setattr("security.MAX_REVOCATION_FILE_BYTES", 64)
+    path = tmp_path / "revoked.json"
+    if contents is not None:
+        path.write_text(contents, encoding="ascii")
+    policy = RevokedSyncTokens(str(path))
+    assert not policy.available()
+    assert not policy.allows(TEST_DIGESTS["alice"])
+
+
+def test_revocation_file_configuration_requires_absolute_path():
+    with pytest.raises(ValueError, match="absolute path"):
+        RevokedSyncTokens("relative/file.json")
+
+
+def test_legacy_transition_deadline_is_absolute_and_bounded(production_client, monkeypatch):
+    monkeypatch.setenv("MOMENTUM_ENVIRONMENT", "production")
+    now = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    deadline = load_legacy_token_deadline("2030-01-02T03:00+03:00", now=now)
+    monkeypatch.setattr(main, "legacy_token_deadline", deadline)
+    clock = SimpleNamespace(now=now)
+    monkeypatch.setattr(main, "datetime", SimpleNamespace(now=lambda zone: clock.now))
+    headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+    session = production_client.get("/sync/session", headers=headers)
+    assert session.json() == {"user_id": "alice", "expires_at": "2030-01-02T00:00:00+00:00"}
+    clock.now = deadline
+    assert production_client.get("/sync/session", headers=headers).status_code == 401
+    assert production_client.post("/tasks", headers=headers, json={"task_id": "late"}).status_code == 401
+
+    for value in ("2030-02-02T00:00:00Z", "2030-01-02T00:00:00", "malformed", ""):
+        with pytest.raises(ValueError, match="MOMENTUM_SYNC_LEGACY_UNTIL"):
+            load_legacy_token_deadline(value, now=now)
+
+
+def test_rotation_keeps_account_identity_and_rejects_previous_token(production_client, monkeypatch):
+    token = "rotated-fixture-" * 3
+    expiry = datetime.now(timezone.utc) + timedelta(days=1)
+    monkeypatch.setattr(main, "token_digests", {
+        **TEST_DIGESTS, "alice": hashlib.sha256(token.encode()).hexdigest(),
+    })
+    monkeypatch.setattr(main, "token_expirations", {"alice": expiry})
+    prior = production_client.get("/sync/session", headers={"Authorization": f"Bearer {ALICE_TOKEN}"})
+    assert prior.status_code == 401
+    rotated = production_client.get("/sync/session", headers={"Authorization": f"Bearer {token}"})
+    assert rotated.json() == {"user_id": "alice", "expires_at": expiry.isoformat()}
+
+
+@pytest.fixture
+def hot_revocations(tmp_path, monkeypatch):
+    clock = SimpleNamespace(monotonic=1.0)
+    path = tmp_path / "revoked.json"
+    path.write_text("[]", encoding="ascii")
+    monkeypatch.setattr("security.monotonic", lambda: clock.monotonic)
+    monkeypatch.setattr(main, "revoked_tokens", RevokedSyncTokens(str(path)))
+
+    def replace(contents):
+        incoming = path.with_suffix(".incoming")
+        incoming.write_text(contents, encoding="ascii")
+        incoming.replace(path)
+        clock.monotonic += REVOCATION_REFRESH_SECONDS
+
+    return replace
+
+
+def test_hot_revocation_denies_rest_and_terminates_idle_socket(production_client, hot_revocations):
+    alice = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+    bob = {"Authorization": f"Bearer {BOB_TOKEN}"}
+    with production_client.websocket_connect(WS_URL) as socket:
+        socket.send_json({"event": "authenticate", "token": ALICE_TOKEN})
+        assert socket.receive_json()["event"] == "authenticated"
+        assert production_client.get("/sync/session", headers=alice).status_code == 200
+        hot_revocations(json.dumps([TEST_DIGESTS["alice"]]))
+        assert production_client.get("/sync/session", headers=alice).status_code == 401
+        assert production_client.post("/tasks", headers=alice, json={"task_id": "revoked"}).status_code == 401
+        assert production_client.get("/sync/session", headers=bob).status_code == 200
+        with pytest.raises(WebSocketDisconnect) as denied:
+            socket.receive_json()
+        assert denied.value.code == 1008
+
+    with production_client.websocket_connect(WS_URL) as reconnect:
+        reconnect.send_json({"event": "authenticate", "token": ALICE_TOKEN})
+        with pytest.raises(WebSocketDisconnect) as denied:
+            reconnect.receive_json()
+        assert denied.value.code == 1008
+
+    hot_revocations("invalid-json")
+    assert production_client.get("/sync/session", headers=bob).status_code == 401
+
+
+def test_socket_checks_revocation_before_sending_pong(production_client, hot_revocations):
+    socket = AsyncMock()
+
+    async def receive():
+        if socket.receive.await_count == 1:
+            message = {"event": "authenticate", "token": ALICE_TOKEN}
+        else:
+            hot_revocations(json.dumps([TEST_DIGESTS["alice"]]))
+            message = {"event": "ping"}
+        return {"type": "websocket.receive", "text": json.dumps(message)}
+
+    socket.receive.side_effect = receive
+    asyncio.run(main.websocket_endpoint(socket))
+    socket.send_json.assert_awaited_once_with({"event": "authenticated", "data": {}})
+    socket.send_text.assert_not_awaited()
+    socket.close.assert_awaited_once_with(code=1008)
+    assert not main.manager.active_connections
+
+
+def test_revocation_between_rest_authorization_and_mutation_blocks_write(
+        production_client, hot_revocations, monkeypatch):
+    collection = production_client.app.state.tasks_collection
+    find_one = collection.find_one
+
+    async def lookup_with_revocation(*args, **kwargs):
+        result = await find_one(*args, **kwargs)
+        hot_revocations(json.dumps([TEST_DIGESTS["alice"]]))
+        return result
+
+    monkeypatch.setattr(collection, "find_one", lookup_with_revocation)
+    headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+    response = production_client.post("/tasks", headers=headers, json={"task_id": "in-flight"})
+    assert response.status_code == 401
+    assert asyncio.run(find_one({"user_id": "alice", "task_id": "in-flight"})) is None
+
+
+def test_revocation_during_snapshot_read_blocks_response(production_client, hot_revocations, monkeypatch):
+    snapshot = main.task_snapshots.legacy
+
+    async def snapshot_with_revocation(*args):
+        response = await snapshot(*args)
+        hot_revocations(json.dumps([TEST_DIGESTS["alice"]]))
+        return response
+
+    monkeypatch.setattr(main.task_snapshots, "legacy", snapshot_with_revocation)
+    headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+    assert production_client.get("/tasks", headers=headers).status_code == 401
+
+
 def test_established_websocket_closes_on_token_expiry(production_client, monkeypatch):
     valid = datetime.now(timezone.utc)
     expired = valid + timedelta(hours=1)
@@ -217,11 +412,17 @@ def test_established_websocket_closes_on_token_expiry(production_client, monkeyp
 
 @pytest.mark.parametrize("configured", [
     "[]", '{"unknown":"2026-12-31T00:00:00Z"}',
-    '{"alice":"2026-12-31T00:00:00"}', '{"alice":"2026-12-31T00:00:00+05:30"}',
+    '{"alice":"2026-12-31T00:00:00"}', '{"alice":"invalid"}',
 ])
-def test_token_expiration_configuration_requires_known_owner_and_utc(configured):
+def test_token_expiration_configuration_requires_known_owner_and_explicit_timezone(configured):
     with pytest.raises(ValueError, match="MOMENTUM_SYNC_TOKEN_EXPIRATIONS"):
         load_token_expirations(configured, TEST_DIGESTS)
+
+
+def test_token_expiration_configuration_normalizes_explicit_timezone():
+    assert load_token_expirations(
+        '{"alice":"2026-12-31T00:00:00+05:30"}', TEST_DIGESTS,
+    ) == {"alice": datetime(2026, 12, 30, 18, 30, tzinfo=timezone.utc)}
 
 
 def test_token_owner_configuration_rejects_ambiguous_identity():
@@ -254,6 +455,17 @@ def test_socket_registry_rejects_global_overflow_and_does_not_duplicate_a_peer(m
     bob.send_text.assert_awaited_once()
     alice.send_text.assert_not_awaited()
     other.send_text.assert_not_awaited()
+
+
+def test_socket_registry_skips_notifications_for_a_revoked_connection():
+    registry = WebSocketManager()
+    revoked = AsyncMock()
+    allowed = AsyncMock()
+    assert registry.connect("alice", revoked, allowed=lambda: False)
+    assert registry.connect("alice", allowed, allowed=lambda: True)
+    asyncio.run(registry.broadcast("alice", {"event": "task_updated"}))
+    revoked.send_text.assert_not_awaited()
+    allowed.send_text.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

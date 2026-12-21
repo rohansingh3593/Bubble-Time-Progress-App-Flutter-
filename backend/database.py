@@ -16,7 +16,9 @@ MONGO_DATABASE = os.getenv("MONGO_DATABASE", "momentum_task_app")
 @contextmanager
 def open_tasks_collection() -> Iterator[AsyncIOMotorCollection]:
     try:
-        client = AsyncIOMotorClient(MONGO_URL, timeoutMS=8000)
+        # Snapshot revisions track the single API writer. Primary reads
+        # prevent replica lag from changing a snapshot between pages.
+        client = AsyncIOMotorClient(MONGO_URL, timeoutMS=8000, readPreference="primary")
     except (ConfigurationError, ValueError):
         raise RuntimeError("Invalid MongoDB connection configuration.") from None
     with closing(client):

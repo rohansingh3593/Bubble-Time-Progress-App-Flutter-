@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tracemalloc
 from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -123,8 +125,10 @@ def describe(values):
     }
 
 
-def execution_stats(mongo, name, query):
-    plan = mongo[name].command("explain", {"find": "tasks", "filter": query}, verbosity="executionStats")
+def execution_stats(mongo, name, query, **options):
+    plan = mongo[name].command(
+        "explain", {"find": "tasks", "filter": query, **options}, verbosity="executionStats",
+    )
     stats = plan["executionStats"]
     counts = {key: stats[key] for key in (
         "nReturned", "totalKeysExamined", "totalDocsExamined", "executionTimeMillis",
@@ -191,6 +195,114 @@ def measure_snapshots(url, mongo, args):
     return {"execution_stats": plans, "snapshot_by_tasks_per_owner": reports}
 
 
+def _read_snapshot(client, expected, paged):
+    headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+    path = "/sync/v2/task-snapshot" if paged else "/tasks"
+    params = {} if paged else {"snapshot": "true"}
+    started = time.perf_counter_ns()
+    first = peak_response = count = pages = 0
+    while True:
+        response = client.get(path, headers=headers, params=params)
+        response.raise_for_status()
+        pages += 1
+        if pages == 1:
+            first = (time.perf_counter_ns() - started) // 1000
+        peak_response = max(peak_response, len(response.content))
+        payload = response.json()
+        if payload["user_id"] != "alice":
+            raise RuntimeError("Snapshot changed owner")
+        for row in payload["tasks"]:
+            if row != expected[count]:
+                raise RuntimeError(f"Snapshot changed or reordered row {count}")
+            count += 1
+        if payload["complete"]:
+            break
+        params = {"cursor": payload["next_cursor"]}
+    if count != len(expected):
+        raise RuntimeError("Snapshot ended before all expected records arrived")
+    return {
+        "first_response_us": first, "total_us": (time.perf_counter_ns() - started) // 1000,
+        "max_response_bytes": peak_response, "pages": pages, "matching_records_verified": count,
+    }
+
+
+def compare_snapshots(url, mongo, args):
+    source = subprocess.check_output(
+        ["git", "show", f"{args.compare_from}:backend/main.py"], cwd=ROOT,
+    )
+    with tempfile.TemporaryDirectory(prefix="momentum-snapshot-baseline-") as directory:
+        module_path = Path(directory) / "snapshot_baseline.py"
+        module_path.write_bytes(source)
+        spec = importlib.util.spec_from_file_location("snapshot_baseline", module_path)
+        baseline = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, {
+            "MOMENTUM_ENVIRONMENT": "testing", "CORS_ALLOWED_ORIGINS": "http://app.test",
+            "MOMENTUM_SYNC_TOKEN_DIGESTS": "{}", "MOMENTUM_SYNC_TOKEN_EXPIRATIONS": "{}",
+        }):
+            spec.loader.exec_module(baseline)
+
+    db_name = "momentum_synthetic_snapshot_comparison"
+    collection = mongo[db_name].tasks
+    reports = {}
+    with (
+        patch.object(database, "MONGO_URL", url),
+        patch.object(database, "MONGO_DATABASE", db_name),
+        patch.object(baseline, "token_digests", TEST_DIGESTS),
+        patch.object(baseline, "token_expirations", {}),
+        patch.object(main, "token_digests", TEST_DIGESTS),
+        patch.object(main, "token_expirations", {}),
+        patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
+        TestClient(baseline.app) as old_client,
+        TestClient(main.app) as new_client,
+    ):
+        for count in args.counts:
+            original = [synthetic_task(index, "alice") for index in range(count)]
+            collection.insert_many(original)
+            collection.insert_many([synthetic_task(index, "bob") for index in range(count)])
+            expected = [{**row, "_id": str(row["_id"])} for row in original]
+            runs = {}
+            for label, client, paged in (("before", old_client, False), ("after", new_client, True)):
+                samples = [_read_snapshot(client, expected, paged)
+                           for _ in range(args.warmup + args.samples)][args.warmup:]
+                tracemalloc.start()
+                try:
+                    _read_snapshot(client, expected, paged)
+                    _, peak = tracemalloc.get_traced_memory()
+                finally:
+                    tracemalloc.stop()
+                runs[label] = {
+                    "first_response_us": describe([sample["first_response_us"] for sample in samples]),
+                    "total_us": describe([sample["total_us"] for sample in samples]),
+                    "max_response_bytes": max(sample["max_response_bytes"] for sample in samples),
+                    "traced_python_peak_bytes": peak, "pages": samples[0]["pages"],
+                    "matching_records_verified": samples[0]["matching_records_verified"],
+                }
+            runs["queries"] = {
+                "before": execution_stats(mongo, db_name, {"user_id": "alice"}),
+                "continuation": execution_stats(mongo, db_name,
+                    {"user_id": "alice", "task_id": {"$gt": f"task-{count // 2:05d}"}},
+                    sort={"task_id": 1}, limit=200),
+            }
+            headers = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+            path = "/sync/v2/task-snapshot"
+            trial = new_client.get(path, headers=headers, params={"page_size": 1}).json()
+            updated = new_client.put("/tasks/task-00000", headers=headers, json={
+                "title": original[0]["title"],
+            })
+            updated.raise_for_status()
+            retry_started = time.perf_counter_ns()
+            invalidated = new_client.get(path, headers=headers, params={"cursor": trial["next_cursor"]})
+            if invalidated.status_code != 409:
+                raise RuntimeError("A task mutation did not invalidate an in-progress snapshot")
+            expected[0] = updated.json()["task"]
+            _read_snapshot(new_client, expected, True)
+            runs["retry_status"] = invalidated.status_code
+            runs["retry_recovery_us"] = (time.perf_counter_ns() - retry_started) // 1000
+            reports[count] = runs
+            collection.delete_many({})
+    return {"baseline_commit": args.compare_from, "snapshot_comparison": reports}
+
+
 async def measure_owner_migration(url, count, warmup, samples):
     wall = []
     with closing(AsyncIOMotorClient(url)) as mongo:
@@ -221,15 +333,23 @@ def main_cli():
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--samples", type=int, default=25)
     parser.add_argument("--output", type=Path, help="Write the sanitized raw results to a JSON file")
+    parser.add_argument("--compare-from", help="Compare this exact Git baseline SHA with current pagination")
     args = parser.parse_args()
     counts = args.counts if args.migration_tasks is None else [args.migration_tasks]
     if args.warmup < 0 or args.samples < 1 or any(count < 1 for count in counts):
         parser.error("Counts and samples must be positive and warmup must be nonnegative")
+    if args.compare_from and (
+        len(args.compare_from) != 40 or any(char not in "0123456789abcdef" for char in args.compare_from)
+        or args.migration_tasks is not None or min(counts) < 2
+    ):
+        parser.error("Comparison requires a full lowercase commit SHA and at least two tasks per dataset")
 
     replica = args.migration_tasks is not None
     with disposable_mongo(args.mongod, replica_set=replica) as (url, _, mongo):
         if replica:
             report = asyncio.run(measure_owner_migration(url, args.migration_tasks, args.warmup, args.samples))
+        elif args.compare_from:
+            report = compare_snapshots(url, mongo, args)
         else:
             report = measure_snapshots(url, mongo, args)
         mongo_version = mongo.server_info()["version"]

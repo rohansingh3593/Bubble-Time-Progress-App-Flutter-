@@ -3,32 +3,50 @@ name: Android release qualification evidence
 on:
   workflow_dispatch:
     inputs:
-      evidence:
-        description: Sanitized qualification JSON for one gate and the exact staged APK
+      gate:
+        description: Qualification gate for the exact staged APK
         required: true
+        type: choice
+        options: [historical-upgrades, staging, physical-device, minimum-api, recent-api, constrained-memory, performance, recovery, monitoring-alerts, rollback]
+      report_archive_commit:
+        description: Full commit of the source report on the protected evidence branch for manual evidence
+        type: string
+      source_artifact_id:
+        description: Source artifact ID from an approved automated qualification workflow
+        type: string
+      source_artifact_sha256:
+        description: SHA-256 of the automated source artifact ZIP without the sha256 prefix
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
   record:
-    name: Record a candidate qualification report
-    if: github.ref == 'refs/heads/main' && github.ref_protected
+    name: Record reviewed ${{ inputs.gate }} qualification
+    if: github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
     runs-on: ubuntu-24.04
+    environment: release-evidence-review
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Validate the report and candidate identity
         id: evidence
         env:
-          RELEASE_EVIDENCE: ${{ inputs.evidence }}
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_GATE: ${{ inputs.gate }}
+          REPORT_ARCHIVE_COMMIT: ${{ inputs.report_archive_commit }}
+          SOURCE_ARTIFACT_ID: ${{ inputs.source_artifact_id }}
+          SOURCE_ARTIFACT_SHA256: ${{ inputs.source_artifact_sha256 }}
+          ANDROID_QUALIFICATION_PRODUCERS: ${{ vars.ANDROID_QUALIFICATION_PRODUCERS }}
         run: python3 tool/ci/release_evidence.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.evidence.outputs.artifact }}
-          path: ${{ runner.temp }}/qualification.json
+          path: ${{ runner.temp }}/release-evidence/
           if-no-files-found: error
           retention-days: 30

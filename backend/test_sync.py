@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from bson import ObjectId
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import MongoClient
@@ -19,6 +20,7 @@ from pymongo.errors import DuplicateKeyError
 
 import database as task_database
 import main
+import task_snapshot
 from sync_test_support import ALICE_TOKEN, BOB_TOKEN, TEST_DIGESTS, TaskCollection, use_tasks
 
 
@@ -39,6 +41,54 @@ async def request(headers, method="GET", path="/tasks", body=None, query=b""):
 
 
 class SyncTests(unittest.IsolatedAsyncioTestCase):
+    def test_snapshot_limit_settings_and_final_envelope_are_bounded(self):
+        with patch.dict(os.environ, {"MOMENTUM_SNAPSHOT_PAGE_BYTES": "524289"}):
+            with self.assertRaisesRegex(ValueError, "MOMENTUM_SNAPSHOT_PAGE_BYTES"):
+                task_snapshot._limit("MOMENTUM_SNAPSHOT_PAGE_BYTES", 8192, 8192, 524288)
+        with self.assertRaises(HTTPException) as oversized:
+            task_snapshot._body({"complete": True}, [b'{"task_id":"sample"}'], 30)
+        self.assertEqual(oversized.exception.status_code, 413)
+
+    async def test_legacy_snapshot_does_not_claim_authority_after_overlapping_write(self):
+        snapshots = task_snapshot.TaskSnapshots()
+
+        class ConcurrentCollection(TaskCollection):
+            async def find(self, query):
+                async for row in super().find(query):
+                    yield row
+                with snapshots.mutation(query["user_id"]):
+                    pass
+
+        with (
+            patch.object(main, "task_snapshots", snapshots),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+            use_tasks(main.app, ConcurrentCollection()),
+        ):
+            status, body = await request(
+                [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())],
+                query=b"snapshot=true",
+            )
+        self.assertEqual(status, 409)
+        self.assertNotIn("complete", body)
+
+    async def test_legacy_snapshot_refuses_oversize_without_truncation(self):
+        alice = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
+        collection = TaskCollection()
+        collection.rows.append({
+            "_id": "legacy-alice", "task_id": "task", "user_id": "alice",
+            "title": "☀" * 3000,
+        })
+        with (
+            patch.object(task_snapshot, "MAX_LEGACY_BYTES", 8192),
+            use_tasks(main.app, collection),
+            patch.object(main, "token_digests", TEST_DIGESTS),
+        ):
+            for query in (b"", b"snapshot=true"):
+                status, payload = await request(alice, query=query)
+                self.assertEqual(status, 413)
+                self.assertNotIn("tasks", payload)
+                self.assertNotIn("complete", payload)
+
     async def test_create_recovers_from_a_competing_insert_without_duplicating_task(self):
         collection = TaskCollection()
         headers = [(b"authorization", f"Bearer {ALICE_TOKEN}".encode())]
@@ -342,7 +392,9 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main, "token_digests", TEST_DIGESTS), \
                 patch.object(main.manager, "connect", wraps=main.manager.connect) as connect:
             await main.websocket_endpoint(socket)
-            connect.assert_called_once_with("bob", socket)
+            connect.assert_called_once()
+            self.assertEqual(connect.call_args.args, ("bob", socket))
+            self.assertTrue(connect.call_args.kwargs["allowed"]())
             socket.send_json.assert_awaited_once_with({"event": "authenticated", "data": {}})
 
             connect.reset_mock()
@@ -738,6 +790,111 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(os.getenv("MOMENTUM_TEST_MONGO") == "1", "requires disposable MongoDB")
 class MongoSyncTests(unittest.TestCase):
+    def test_bounded_snapshot_pages_and_safe_restart(self):
+        port = int(os.getenv("MOMENTUM_TEST_MONGO_PORT", "27017"))
+        url = f"mongodb://127.0.0.1:{port}/?serverSelectionTimeoutMS=3000"
+        alice = {"Authorization": f"Bearer {ALICE_TOKEN}"}
+        bob = {"Authorization": f"Bearer {BOB_TOKEN}"}
+        path = "/sync/v2/task-snapshot"
+        with MongoClient(url) as mongo:
+            db = mongo[f"momentum_paged_{uuid4().hex}"]
+            try:
+                with (
+                    patch.object(task_database, "MONGO_URL", url),
+                    patch.object(task_database, "MONGO_DATABASE", db.name),
+                    patch.object(main, "token_digests", TEST_DIGESTS),
+                    patch.object(main, "task_snapshots", task_snapshot.TaskSnapshots()),
+                    patch.dict(os.environ, {"MOMENTUM_LEGACY_TASK_OWNER": ""}),
+                    TestClient(main.app) as client,
+                ):
+                    self.assertEqual(client.get("/sync/session", params={"task_snapshot": True},
+                                                headers=alice).json()["task_snapshot_version"], 2)
+                    empty = client.get(path, headers=alice).json()
+                    self.assertEqual((empty["tasks"], empty["complete"], empty["total"]), ([], True, 0))
+                    for invalid_size in (0, task_snapshot.MAX_PAGE_ROWS + 1, "bad"):
+                        self.assertEqual(client.get(path, headers=alice,
+                                                    params={"page_size": invalid_size}).status_code, 422)
+                    for key in ("d", "b", "c", "a"):
+                        self.assertEqual(client.post("/tasks", headers=alice,
+                                                     json={"task_id": key, "title": key}).status_code, 200)
+                    self.assertEqual(client.post("/tasks", headers=bob,
+                                                 json={"task_id": "d", "title": "other owner"}).status_code, 200)
+                    single = client.get(path, headers=bob).json()
+                    self.assertEqual([(row["task_id"], row["title"]) for row in single["tasks"]],
+                                     [("d", "other owner")])
+                    self.assertTrue(single["complete"])
+                    first = client.get(path, headers=alice, params={"page_size": 2}).json()
+                    token = first["next_cursor"]
+                    params = {"cursor": token}
+                    self.assertEqual(client.get(path, headers=bob, params=params).status_code, 400)
+                    self.assertEqual(client.get(path, headers=alice,
+                                                params={"cursor": "!" + token}).status_code, 400)
+                    changed = ("B" if token.startswith("A") else "A") + token[1:]
+                    self.assertEqual(client.get(path, headers=alice,
+                                                params={"cursor": changed}).status_code, 400)
+                    self.assertEqual(client.get(path, headers=alice,
+                                                params={**params, "page_size": 1}).status_code, 400)
+                    with main.task_snapshots.mutation("alice"):
+                        self.assertEqual(client.get(path, headers=alice, params=params).status_code, 409)
+                    # Advancing the local clock rejects the cursor even when no
+                    # records changed. Match the mutation revision again below.
+                    now = 100
+                    with patch.object(task_snapshot, "time", SimpleNamespace(monotonic=lambda: now)):
+                        expiring = client.get(path, headers=alice, params={"page_size": 2}).json()
+                        now += task_snapshot.SNAPSHOT_TTL_SECONDS
+                        self.assertEqual(client.get(path, headers=alice, params={
+                            "cursor": expiring["next_cursor"],
+                        }).status_code, 409)
+                    with patch.object(task_snapshot, "MAX_CURSOR_CHARS", 64):
+                        self.assertEqual(client.get(path, headers=alice,
+                                                    params={"page_size": 2}).status_code, 413)
+                    clock_values = iter([0, task_snapshot.SNAPSHOT_TTL_SECONDS])
+                    with patch.object(task_snapshot, "time", SimpleNamespace(
+                        monotonic=lambda: next(clock_values),
+                    )):
+                        self.assertEqual(client.get(path, headers=alice).status_code, 409)
+                    first = client.get(path, headers=alice, params={"page_size": 2}).json()
+                    params = {"cursor": first["next_cursor"]}
+                    second = client.get(path, headers=alice, params=params).json()
+                    self.assertTrue(second["complete"])
+                    self.assertEqual(first["snapshot_id"], second["snapshot_id"])
+                    self.assertEqual(first["revision"], second["revision"])
+                    self.assertEqual((second["page"], second["offset"], second["total"]), (1, 2, 4))
+                    self.assertEqual([row["task_id"] for page in (first, second) for row in page["tasks"]],
+                                     ["a", "b", "c", "d"])
+
+                    self.assertEqual(client.post("/tasks", headers=alice, json={
+                        "task_id": "new", "title": "New row",
+                    }).status_code, 200)
+                    self.assertEqual(client.get(path, headers=alice, params=params).status_code, 409)
+                    fresh = client.get(path, headers=alice, params={"page_size": 2}).json()
+                    self.assertEqual(fresh["total"], 5)
+                    self.assertEqual(client.delete("/tasks/d", headers=alice).status_code, 200)
+                    self.assertEqual(client.get(path, headers=alice, params={
+                        "cursor": fresh["next_cursor"],
+                    }).status_code, 409)
+                    final = client.get(path, headers=alice).json()
+                    self.assertEqual([row["task_id"] for row in final["tasks"]], ["a", "b", "c", "new"])
+
+                    with patch.object(task_snapshot, "MAX_PAGE_BYTES", 8192):
+                        for key in ("a", "b"):
+                            client.put(f"/tasks/{key}", headers=alice,
+                                       json={"description": "☀" * 1000}).raise_for_status()
+                        response = client.get(path, headers=alice)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertLessEqual(len(response.content), 8192)
+                        self.assertEqual([row["task_id"] for row in response.json()["tasks"]], ["a"])
+                        client.put("/tasks/a", headers=alice,
+                                   json={"description": "☀" * 3000}).raise_for_status()
+                        self.assertEqual(client.get(path, headers=alice).status_code, 413)
+
+                    with patch.object(task_snapshot, "MAX_SNAPSHOT_ROWS", 3):
+                        self.assertEqual(client.get(path, headers=alice).status_code, 413)
+                    db.tasks.insert_one({"user_id": "alice", "title": "Legacy row without an identity"})
+                    self.assertEqual(client.get(path, headers=alice).status_code, 409)
+            finally:
+                mongo.drop_database(db.name)
+
     def test_standalone_startup_blocks_pending_migration_without_changing_rows(self):
         async def run():
             port = int(os.getenv("MOMENTUM_TEST_MONGO_PORT", "27017"))

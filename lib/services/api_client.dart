@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -20,6 +21,7 @@ class ApiClient {
   final String baseUrl;
   final String accessToken;
   final http.Client _httpClient;
+  bool supportsPagedSnapshot = false;
 
   static String _validatedBaseUrl(String url) {
     if (!validSyncEndpoint(url)) {
@@ -36,8 +38,8 @@ class ApiClient {
   Future<String> fetchOwner() async => (await fetchSyncSession()).owner;
 
   Future<({String owner, DateTime? expiresAt})> fetchSyncSession() async {
-    final response =
-        await _sendSyncRequest('GET', Uri.parse('$baseUrl/sync/session'));
+    final response = await _sendSyncRequest(
+        'GET', Uri.parse('$baseUrl/sync/session?task_snapshot=true'));
     _ensureSuccess(response);
     final session = _jsonObject(response);
     final owner = session['user_id'];
@@ -50,7 +52,23 @@ class ApiClient {
       throw const FormatException(
           'The server returned an invalid session expiry.');
     }
+    supportsPagedSnapshot = session['task_snapshot_version'] == 2;
     return (owner: owner, expiresAt: expiresAt);
+  }
+
+  Future<Map<String, dynamic>> fetchTaskSnapshotPage(String? cursor) async {
+    final response = await _sendSyncRequest(
+      'GET',
+      Uri.parse('$baseUrl/sync/v2/task-snapshot').replace(
+        queryParameters: cursor == null ? null : {'cursor': cursor},
+      ),
+      maxResponseBytes: 512 * 1024,
+    );
+    _ensureSuccess(response);
+    if (response.statusCode != 200) {
+      throw const FormatException('The task snapshot page was incomplete.');
+    }
+    return _jsonObject(response);
   }
 
   /// Legacy servers return a plain list. Only an explicitly complete,
@@ -61,6 +79,7 @@ class ApiClient {
       'GET',
       Uri.parse('$baseUrl/tasks')
           .replace(queryParameters: {'snapshot': 'true'}),
+      maxResponseBytes: 8 * 1024 * 1024,
     );
     _ensureSuccess(response);
     final decoded = _decodeJson(response);
@@ -150,6 +169,7 @@ class ApiClient {
     String method,
     Uri uri, {
     Map<String, dynamic>? body,
+    int? maxResponseBytes,
   }) {
     final abort = Completer<void>();
     final request =
@@ -158,8 +178,22 @@ class ApiClient {
           ..followRedirects = false;
     if (body != null) request.body = jsonEncode(body);
 
-    Future<http.Response> send() async =>
-        http.Response.fromStream(await _httpClient.send(request));
+    Future<http.Response> send() async {
+      final response = await _httpClient.send(request);
+      if (maxResponseBytes == null) return http.Response.fromStream(response);
+
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.stream) {
+        if (bytes.length + chunk.length > maxResponseBytes) {
+          if (!abort.isCompleted) abort.complete();
+          throw const FormatException(
+              'The task snapshot response was too large.');
+        }
+        bytes.add(chunk);
+      }
+      return http.Response.bytes(bytes.takeBytes(), response.statusCode,
+          headers: response.headers, request: request);
+    }
 
     return send().timeout(const Duration(seconds: 8), onTimeout: () {
       abort.complete();

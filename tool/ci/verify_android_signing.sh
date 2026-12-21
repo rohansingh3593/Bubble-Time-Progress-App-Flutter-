@@ -45,3 +45,15 @@ prepare_android_signing() {
     *) echo 'Android signing credentials could not open the configured private key.' >&2; return 1 ;;
   esac
 }
+
+sign_aligned_android_apk() {
+  local apksigner=$1 aligned=$2 signed=$3
+  prepare_android_signing || return 1
+  if ! "$apksigner" sign --ks "$MOMENTUM_KEYSTORE_PATH" --ks-type "$MOMENTUM_KEYSTORE_TYPE" \
+      --ks-key-alias "$MOMENTUM_KEY_ALIAS" --ks-pass env:MOMENTUM_KEYSTORE_PASSWORD \
+      --key-pass env:MOMENTUM_KEY_PASSWORD --v4-signing-enabled false \
+      --out "$signed" "$aligned" >/dev/null 2>&1; then
+    echo 'Android APK signing failed.' >&2
+    return 1
+  fi
+}

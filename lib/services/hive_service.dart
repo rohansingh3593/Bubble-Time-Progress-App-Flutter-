@@ -20,6 +20,7 @@ import '../models/user_profile.dart';
 import '../constants/dashboard_themes.dart';
 import '../services/api_client.dart';
 import 'cloud_snapshot.dart';
+import 'cloud_snapshot_staging.dart';
 import 'cloud_sync_credentials.dart';
 import 'durable_image_store.dart';
 import 'hive_migration_backup.dart';
@@ -51,7 +52,7 @@ typedef _KnownCloudTask = ({
 typedef _CloudSnapshotResult = ({
   Set<String> blocked,
   Set<String> present,
-  Map<String, CloudSnapshotTask> tasks,
+  Future<CloudSnapshotTask?> Function(String) taskFor,
   bool canReconcile,
   int unresolved,
 });
@@ -154,6 +155,7 @@ class HiveService {
     defaultValue: 'wss://api.momentum.com/ws',
   );
   static const _cloudAccountKey = '__meta_cloud_account__';
+  static const _cloudDisconnectedKey = '__meta_cloud_disconnected__';
   static const _knownCloudTasksKey = '__meta_known_cloud_tasks__';
   static final _occurrenceIdSuffix = RegExp(r':occ:\d{4}-\d{2}-\d{2}$');
 
@@ -185,6 +187,9 @@ class HiveService {
   SyncService? _cloudRecovery;
   final _cloudJitter = Random();
   bool _connectingCloud = false;
+  bool _disconnectingCloud = false;
+  bool _cloudDisconnectRetryNeeded = false;
+  bool get cloudDisconnectRetryNeeded => _cloudDisconnectRetryNeeded;
   bool _refreshRequested = false;
   Timer? _cloudPullDebounce;
   Timer? _cloudExpiryTimer;
@@ -200,6 +205,9 @@ class HiveService {
 
   @visibleForTesting
   Future<void> get cloudSessionRestoration => _cloudSessionRestoration;
+
+  String? _snapshotStoragePath;
+  String get _snapshotBoxName => '${boxName}_cloud_snapshot_v2';
 
   Future<void> init({String? storagePath}) async {
     if (!Hive.isAdapterRegistered(1)) {
@@ -222,6 +230,12 @@ class HiveService {
       );
     }
     _box = box;
+    _snapshotStoragePath = storagePath;
+    try {
+      await Hive.deleteBoxFromDisk(_snapshotBoxName, path: storagePath);
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('sync.snapshot.cleanup', error, stackTrace);
+    }
     try {
       if (kIsWeb && box.isEmpty) {
         await guardBrowserDatabase(boxName, currentHiveSchemaVersion,
@@ -288,7 +302,17 @@ class HiveService {
       _validCloudEndpoints(secureOnly: !_allowInsecureCredentialStore);
 
   Future<void> _restoreCloudSyncSession(Box<List> box) async {
+    final blocked = box.get(_cloudDisconnectedKey);
+    if (blocked != null) {
+      if (!listEquals(blocked, const [false])) {
+        _reportCloudDisconnectFailure(
+            'Cloud sync is disabled. Retry disconnect to finish removing the saved sync token.');
+      }
+      return;
+    }
     if (!cloudSyncAvailable ||
+        _cloudDisconnectRetryNeeded ||
+        _disconnectingCloud ||
         !_canStoreCloudCredentials ||
         !box.containsKey(_cloudAccountKey)) {
       return;
@@ -364,11 +388,17 @@ class HiveService {
         await _withCloudCredentials('sync.credentials.write', (store) async {
       if (!identical(client, _cloudApiClient)) return false;
       await store.write(credential);
+      if (!identical(client, _cloudApiClient)) return false;
+      if (_box.containsKey(_cloudDisconnectedKey)) {
+        await _box.delete(_cloudDisconnectedKey);
+        await _box.flush();
+      }
       return true;
     });
     if (!identical(client, _cloudApiClient)) return;
     if (saved == true) {
       _pendingCloudCredential = null;
+      _cloudDisconnectRetryNeeded = false;
       _cloudCredentialState.value = CloudSyncCredentialState.saved;
     } else {
       _cloudCredentialState.value = CloudSyncCredentialState.saveFailed;
@@ -379,7 +409,7 @@ class HiveService {
 
   Future<void> _connectCloudSync(String token,
       {CloudSyncCredential? restoredCredential}) async {
-    if (!cloudSyncAvailable || _connectingCloud) {
+    if (!cloudSyncAvailable || _connectingCloud || _disconnectingCloud) {
       throw const CloudSyncException(
           'A synchronization attempt is already in progress or unavailable.');
     }
@@ -549,23 +579,58 @@ class HiveService {
   }
 
   Future<void> disconnectCloudSync({bool forgetStoredCredential = true}) async {
+    if (_disconnectingCloud) return;
+    _disconnectingCloud = true;
     _cloudSessionGeneration++;
     _closeCloudSession();
     cloudSyncError = null;
     _cloudState.value = CloudSyncState.disconnected;
-    if (forgetStoredCredential && _credentialStore != null) {
-      final cleared =
+    try {
+      final hasCredentialStore = _credentialStore != null;
+      final marked = !forgetStoredCredential ||
+          await _persistCloudDisconnect(cleanupPending: hasCredentialStore);
+      await _cloudShutdown;
+      await _cloudQueue;
+      if (!forgetStoredCredential) return;
+      final cleared = !hasCredentialStore ||
           await _withCloudCredentials('sync.credentials.clear', (store) async {
-        await store.clear();
-        return true;
-      });
-      if (cleared != true) {
-        cloudSyncError = 'Could not remove the saved sync token. Try again.';
-        _cloudState.value = CloudSyncState.failed;
+                await store.clear();
+                return true;
+              }) ==
+              true;
+      if (!marked) {
+        _reportCloudDisconnectFailure(
+            'Could not save your disconnect. Sync stopped for this session. Retry disconnect before restarting.');
+      } else if (!cleared) {
+        _reportCloudDisconnectFailure(
+            'Cloud sync is disabled. Could not remove the saved sync token. Retry disconnect.');
+      } else if (hasCredentialStore &&
+          !await _persistCloudDisconnect(cleanupPending: false)) {
+        _reportCloudDisconnectFailure(
+            'The saved sync token was removed. Retry disconnect to finish recording the change.');
+      } else {
+        _cloudDisconnectRetryNeeded = false;
       }
+    } finally {
+      _disconnectingCloud = false;
     }
-    await _cloudShutdown;
-    await _cloudQueue;
+  }
+
+  Future<bool> _persistCloudDisconnect({required bool cleanupPending}) async {
+    try {
+      await _box.put(_cloudDisconnectedKey, [cleanupPending]);
+      await _box.flush();
+      return true;
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('sync.credentials.disconnect', error, stackTrace);
+      return false;
+    }
+  }
+
+  void _reportCloudDisconnectFailure(String message) {
+    _cloudDisconnectRetryNeeded = true;
+    cloudSyncError = message;
+    _cloudState.value = CloudSyncState.failed;
   }
 
   void _closeCloudSession() {
@@ -704,22 +769,60 @@ class HiveService {
   }
 
   Future<void> _synchronizeCloud(ApiClient client, String owner) async {
-    var snapshot = await _refreshCloudSnapshot(client, owner);
-    await _recordCloudConflicts(client, snapshot);
-    final writes = await _sendPendingCloudWrites(client, snapshot);
+    final (unresolved, writes) = await _withCloudSnapshot(
+      client,
+      owner,
+      (snapshot) async {
+        await _recordCloudConflicts(client, snapshot);
+        return (
+          snapshot.unresolved,
+          await _sendPendingCloudWrites(client, snapshot)
+        );
+      },
+    );
+    var issues = unresolved;
     if (writes.sent) {
-      snapshot = await _refreshCloudSnapshot(client, owner);
-      await _recordCloudConflicts(client, snapshot);
+      issues = await _withCloudSnapshot(client, owner, (snapshot) async {
+        await _recordCloudConflicts(client, snapshot);
+        return snapshot.unresolved;
+      });
     }
-    cloudSyncIssueCount = snapshot.unresolved + writes.unresolved;
+    cloudSyncIssueCount = issues + writes.unresolved;
   }
 
-  Future<_CloudSnapshotResult> _refreshCloudSnapshot(
-      ApiClient client, String owner) async {
-    final snapshot =
-        await _retryCloudRead(client, () => client.fetchTaskSnapshot(owner));
-    return _applyCloudSnapshot(client, owner, snapshot.records,
-        authoritative: snapshot.authoritative);
+  Future<T> _withCloudSnapshot<T>(ApiClient client, String owner,
+      Future<T> Function(_CloudSnapshotResult) use) async {
+    if (!client.supportsPagedSnapshot) {
+      final snapshot =
+          await _retryCloudRead(client, () => client.fetchTaskSnapshot(owner));
+      return use(await _applyCloudSnapshot(client, owner,
+          records: snapshot.records, authoritative: snapshot.authoritative));
+    }
+    final box = await Hive.openLazyBox<dynamic>(_snapshotBoxName,
+        path: _snapshotStoragePath);
+    try {
+      final stage = CloudSnapshotStaging(box);
+      for (var attempt = 0;; attempt++) {
+        try {
+          await stage.download(
+              owner,
+              (cursor) => _retryCloudRead(
+                  client, () => client.fetchTaskSnapshotPage(cursor)));
+          break;
+        } on ApiException catch (error) {
+          if (error.statusCode != 409 || attempt == 2) rethrow;
+          await Future<void>.delayed(_cloudBackoff(attempt));
+        }
+      }
+      return await use(await _applyCloudSnapshot(client, owner,
+          stage: stage, authoritative: true));
+    } finally {
+      try {
+        await box.deleteFromDisk();
+      } catch (error, stackTrace) {
+        recordRecoveryFailure('sync.snapshot.cleanup', error, stackTrace);
+      }
+    }
   }
 
   void _reportCloudOutcome() {
@@ -793,8 +896,10 @@ class HiveService {
       pending[4] == remote.recordId;
 
   Future<_CloudSnapshotResult> _applyCloudSnapshot(
-      ApiClient client, String owner, List<dynamic> records,
-      {required bool authoritative}) async {
+      ApiClient client, String owner,
+      {List<dynamic>? records,
+      CloudSnapshotStaging? stage,
+      required bool authoritative}) async {
     return _serializeTaskWrites(() async {
       if (!identical(client, _cloudApiClient) || owner != _cloudOwner) {
         throw const CloudSyncException(
@@ -809,21 +914,117 @@ class HiveService {
 
       final index = _localCloudIndex();
       final retired = _legacyCloudConflicts;
-      final (:blocked, :present, :tasks, :unresolved) = validateCloudSnapshot(
-        records,
-        index: index,
-        retired: retired,
-        pendingMutationFor: (id) => _box.get('$_pendingCloudPrefix$id'),
-      );
-      if (tasks.isEmpty && unresolved > 0) {
+      final known = _knownCloudTasks;
+      List? pendingFor(String id) => _box.get('$_pendingCloudPrefix$id');
+      final Set<String> blocked;
+      final Set<String> present;
+      final int unresolved;
+      final bool hasTasks;
+      final Stream<MapEntry<String, CloudSnapshotTask>> incoming;
+      final Future<CloudSnapshotTask?> Function(String) taskFor;
+      if (stage == null) {
+        final validated = validateCloudSnapshot(records!,
+            index: index, retired: retired, pendingMutationFor: pendingFor);
+        blocked = validated.blocked;
+        present = validated.present;
+        unresolved = validated.unresolved;
+        hasTasks = validated.tasks.isNotEmpty;
+        incoming = Stream.fromIterable(validated.tasks.entries);
+        taskFor = (id) async => validated.tasks[id];
+      } else {
+        blocked = {};
+        present = {};
+        final identities = CloudSnapshotIdentities();
+        final newOwnership = <String, _KnownCloudTask>{};
+        var identityConflicts = 0;
+        CloudSnapshotTask decode(Map<String, dynamic> row, String id) =>
+            decodeCloudSnapshotTask(row, id,
+                index: index, pendingMutationFor: pendingFor);
+        await for (final row in stage.records) {
+          _requireCloudSession(client);
+          final id = ApiClient.requiredTaskId(row);
+          present.add(id);
+          if (retired.contains(id)) continue;
+          final CloudSnapshotTask remote;
+          try {
+            remote = decode(row, id);
+          } on CloudSnapshotIdentityConflict {
+            blocked.add(id);
+            identityConflicts++;
+            continue;
+          }
+          identities.add(id, remote);
+          if (remote.records.isEmpty && !known.containsKey(id)) {
+            newOwnership[id] =
+                (localId: remote.task.id, updatedAt: null, recordId: null);
+          }
+        }
+        unresolved = identityConflicts + identities.finish(blocked, retired);
+        hasTasks =
+            present.any((id) => !blocked.contains(id) && !retired.contains(id));
+        if (hasTasks) {
+          _requireCloudSession(client);
+          if (linked == null) await _box.put(_cloudAccountKey, account);
+          // Record newly tracked IDs before importing rows. The existing task
+          // write journal and a fresh snapshot can recover an interrupted apply.
+          newOwnership.removeWhere(
+              (id, _) => blocked.contains(id) || retired.contains(id));
+          if (newOwnership.isNotEmpty) {
+            known.addAll(newOwnership);
+            await _saveKnownCloudTasks(known);
+            await _box.flush();
+          }
+        }
+        final conflictRows = <String, int>{};
+        Stream<MapEntry<String, CloudSnapshotTask>> acceptedRows() async* {
+          var position = 0;
+          await for (final row in stage.records) {
+            final id = ApiClient.requiredTaskId(row);
+            final rowIndex = position++;
+            if (blocked.contains(id) || retired.contains(id)) continue;
+            final remote = decode(row, id);
+            if (pendingFor(id) != null) {
+              await stage.saveConflictRow(rowIndex, remote);
+              conflictRows[id] = rowIndex;
+            }
+            yield MapEntry(id, remote);
+          }
+        }
+
+        incoming = acceptedRows();
+        taskFor = (id) => stage.conflictRow(conflictRows[id]);
+      }
+      if (!hasTasks && unresolved > 0) {
         throw const CloudSyncException(
             'The server returned no usable task records. Review the remote records before retrying.');
       }
 
-      if (linked == null) await _box.put(_cloudAccountKey, account);
-      final known = _knownCloudTasks;
+      _requireCloudSession(client);
+      if (!_box.containsKey(_cloudAccountKey)) {
+        await _box.put(_cloudAccountKey, account);
+      }
       final canReconcile = authoritative && unresolved == 0;
-      for (final entry in tasks.entries) {
+      final newBuckets = <String, List<Task>>{};
+      var buffered = 0;
+      var insertedRows = false;
+      Future<void> flushNewRows() async {
+        if (buffered == 0) return;
+        _requireCloudSession(client);
+        await _writeTaskBuckets({
+          for (final entry in newBuckets.entries)
+            entry.key: [
+              ...(_box.get(entry.key) ?? []).cast<Task>(),
+              ...entry.value,
+            ],
+        }, dedupeRecurring: false);
+        await _box.flush();
+        insertedRows = true;
+        newBuckets.clear();
+        buffered = 0;
+      }
+
+      await for (final entry in incoming) {
+        _requireCloudSession(client);
         final matches = entry.value.records;
         final updated = _withNormalizedTaskName(entry.value.task);
         final original = matches.firstOrNull?.$2;
@@ -842,13 +1043,17 @@ class HiveService {
           continue;
         }
         final target = _formatKey(updated.dueDate);
-        if (matches.length != 1 ||
+        if (stage != null && matches.isEmpty && !_isDailyJournalTask(updated)) {
+          (newBuckets[target] ??= []).add(updated);
+          if (++buffered == 32) await flushNewRows();
+        } else if (matches.length != 1 ||
             matches.single.$1 != target ||
             !mapEquals(
               ApiClient.taskToPayload(original!)..remove('steps'),
               ApiClient.taskToPayload(updated)..remove('steps'),
             ) ||
             !_sameCloudSteps(original, updated)) {
+          await flushNewRows();
           await _recordTaskMove(
               matches.map((item) => item.$1).toSet().toList(), updated);
         }
@@ -858,11 +1063,18 @@ class HiveService {
           recordId: entry.value.recordId,
         );
       }
+      await flushNewRows();
+      if (insertedRows) {
+        await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
+      }
       if (canReconcile) {
         for (final id
             in known.keys.toSet().difference(present).difference(retired)) {
+          _requireCloudSession(client);
           if (_box.containsKey('$_pendingCloudPrefix$id')) continue;
-          for (final key in _taskDateKeys.toList()) {
+          for (final key in (index[id] ?? const <(String, Task)>[])
+              .map((record) => record.$1)
+              .toSet()) {
             final previous = _box.get(key)!.cast<Task>();
             final remaining = previous
                 .where((task) =>
@@ -877,6 +1089,7 @@ class HiveService {
           known.remove(id);
         }
       }
+      _requireCloudSession(client);
       await _saveKnownCloudTasks(known);
       if (retired.isNotEmpty) {
         await _box.put(legacyCloudConflictsKey, retired.toList());
@@ -884,7 +1097,7 @@ class HiveService {
       return (
         blocked: blocked,
         present: present,
-        tasks: tasks,
+        taskFor: taskFor,
         canReconcile: canReconcile,
         unresolved: unresolved
       );
@@ -936,7 +1149,8 @@ class HiveService {
       try {
         if (delete) {
           if (!snapshot.canReconcile || snapshot.present.contains(id)) {
-            final remote = snapshot.tasks[id];
+            final remote = await snapshot.taskFor(id);
+            _requireCloudSession(client);
             if (remote == null ||
                 (remote.hasEntityId && remote.entityId != task.id) ||
                 !_matchesDeleteRevision(pending, remote)) {
@@ -947,7 +1161,8 @@ class HiveService {
                 updatedAt: remote.updatedAt!, recordId: remote.recordId!);
           }
         } else if (known || snapshot.present.contains(id)) {
-          final remote = snapshot.tasks[id];
+          final remote = await snapshot.taskFor(id);
+          _requireCloudSession(client);
           final base = pending.length > 2 ? pending[2] as Task? : null;
           final changes =
               remote == null ? null : _cloudChanges(task, base, remote.task);

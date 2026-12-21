@@ -19,23 +19,34 @@ Use this checklist with the [Android release runbook](ANDROID_RELEASE.md) and th
 
 ## Archive and approve
 
-While the candidate commit is the `main` tip, use **Android release qualification evidence** for each passing gate. The intake job validates the report structure and binds its artifact to the exact candidate commit. The production reviewer verifies the underlying test records. Keep report details and private archive locations out of workflow inputs, which can be visible to repository users.
+Before the first qualification, configure `release-evidence-review` as a GitHub environment restricted to protected `main`. Require independent reviewers, turn on prevention of self-review and disable administrator bypass. If manual verification is used, create the `android-release-evidence` branch with reviewed writes and no force pushes. Store only sanitized synthetic test records there. Keep any sensitive extended logs in the approved private evidence store.
 
-Each input is a JSON file with `schema` equal to `1`, `gate`, `candidate` copied from `release.json`, and `report`. For `historical-upgrades`, supply the complete sanitized historical receipt as `report`. For each other gate, supply `report.checks` with the check IDs in the table and boolean `true` values, and `report.source_reports_sha256` with hashes of the archived reports. Each source report records platform or service identity, fixture, steps, results, timestamps, and who verified it. Record the intake run URL and the Actions artifact ID and SHA-256 digest for each gate.
+Set the administrator-controlled repository variable `ANDROID_QUALIFICATION_PRODUCERS` to an object with `manual` and `automated` maps. `manual` maps each approved producer role below to an array of authorized GitHub numeric user IDs. Find an account's ID with `gh api users/LOGIN --jq .id`. `automated` maps a gate to an array of approved workflow paths under `.github/workflows/`. Approve only workflows whose protected code runs the listed cases against the signed staged artifact. The repository quality and disposable-signing upgrade workflows provide separate regression checks. A gate whose producer mappings are empty cannot accept evidence until an authorized producer is configured.
 
-| Gate | Required check IDs |
-|---|---|
-| `historical-upgrades` | Historical receipt and required genuine paths |
-| `staging` | `tls-and-readiness`, `existing-client`, `offline-reconnect`, `staging-migration` |
-| `physical-device` | `release-device-journey`, `offline-sync`, `native-runtime`, `permissions` |
-| `minimum-api`, `recent-api` | `release-installation`, `release-journey` |
-| `constrained-memory` | `release-journey`, `restart-and-data-integrity` |
-| `performance` | `paired-median-and-p95`, `budget`, `result-correctness` |
-| `recovery` | `backup-restore`, `data-integrity`, `measured-rpo-rto` |
-| `monitoring-alerts` | `controlled-failure`, `delivered-alert`, `privacy-review` |
-| `rollback` | `backend-recovery`, `android-forward-release`, `data-integrity` |
+| Gate | Manual producer role | Required check IDs |
+|---|---|---|
+| `historical-upgrades` | `historical-android` | Historical receipt and every required genuine path |
+| `staging` | `staging` | `tls-and-readiness`, `existing-client`, `offline-reconnect`, `staging-migration` |
+| `physical-device` | `device` | `release-device-journey`, `offline-sync`, `native-runtime`, `permissions` |
+| `minimum-api`, `recent-api` | `device` | `release-installation`, `release-journey` |
+| `constrained-memory` | `device` | `release-journey`, `restart-and-data-integrity` |
+| `performance` | `performance` | `paired-median-and-p95`, `budget`, `result-correctness` |
+| `recovery` | `operations` | `backup-restore`, `data-integrity`, `measured-rpo-rto` |
+| `monitoring-alerts` | `operations` | `controlled-failure`, `delivered-alert`, `privacy-review` |
+| `rollback` | `operations` | `backend-recovery`, `android-forward-release`, `data-integrity` |
 
-Use GitHub CLI's JSON workflow input on PowerShell by assigning `$payload = @{ evidence = (Get-Content -Raw evidence.json) } | ConvertTo-Json -Compress` and then running `$payload | gh workflow run release-evidence.yml --ref main --json`. On Linux run `jq -n --rawfile evidence evidence.json '{evidence: $evidence}' | gh workflow run release-evidence.yml --ref main --json`. Archive the original reports independently of Actions retention. A missing or expired GitHub artifact blocks promotion.
+Write the source report as UTF-8 JSON (512 KiB maximum) with `schema: 2`, `gate`, the exact `candidate` object from the draft's `release.json`, `runner` identifying the test environment, timezone-aware ISO 8601 `started_at` and `finished_at`, and `cases` keyed by all required check IDs. Each case holds `result` from the test execution, `observations` with its sanitized test steps, fixture and observed outputs, and a nonempty `assertions` array. Each assertion has `name`, `operator` (`eq`, `lte` or `gte`), `actual`, and `expected`. An equality assertion supports matching strings or Booleans and numerical comparisons require finite numbers. The verifier requires every case result to be `passed` and calculates every assertion from its recorded values. Historical reports additionally include `historical_receipt` as specified in the [runbook](ANDROID_RELEASE.md#historical-evidence-format) and use its scenario names as case IDs.
+
+While the candidate is the `main` tip, submit the report through **Android release qualification evidence**. The following commands work in PowerShell and Bash with the placeholder values replaced.
+
+```shell
+gh workflow run release-evidence.yml --ref main -f gate=staging -f report_archive_commit=ARCHIVE_SHA
+gh workflow run release-evidence.yml --ref main -f gate=staging -f source_artifact_id=ARTIFACT_ID -f source_artifact_sha256=ZIP_SHA256
+```
+
+For manual evidence, the role holder submits a full reviewed archive commit containing `qualification/CANDIDATE_COMMIT/GATE.json`. For automated evidence, the authorized workflow uploads exactly `source-report.json` as `release-source-GATE-APK_SHA256` in a successful first `workflow_dispatch` attempt on that protected `main` commit. The automated report's timestamps must fall within that execution. The approving reviewer compares the source file with underlying runner records and the draft identity, computes its SHA-256, and enters `approve sha256:SOURCE_REPORT_SHA256` in the environment approval comment. Calculate the file digest with `(Get-FileHash -Algorithm SHA256 -LiteralPath source-report.json).Hash.ToLowerInvariant()` in PowerShell or `sha256sum source-report.json` on Linux. The reviewer must be a different account from both the submitter and the automated run actor.
+
+Record the intake run URL, Actions artifact ID and the ZIP SHA-256. Intake archives the complete source report bytes alongside their receipt. Promotion downloads both files and refetches the original report, verifies checksums and case results, and checks the intake origin, producer policy and independent approval. Reports are valid for 30 days from test start and require available GitHub artifacts and source records throughout promotion. Archive original reports and approval records independently of Actions retention.
 
 Set `ANDROID_RELEASE_QUALIFICATION` to a JSON object with `schema` equal to `1`, the exact `candidate` from `release.json`, `build_run_id` and `build_run_attempt` from `build-provenance.json`, and `historical_sha256` from the final component of the historical-upgrades artifact name. Its `gates` object has one key for every gate above, including separate entries for `minimum-api` and `recent-api`. Each value has `status` equal to `"pass"`, the integer `artifact_id`, and `artifact_sha256` from GitHub's artifact metadata without the `sha256:` prefix. Use `gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts --jq '.artifacts[] | {name,id,digest,expired}'` to retrieve these public receipt fields.
 

@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 
 PRODUCTION_PACKAGE = "com.example.momentum"
@@ -54,6 +54,23 @@ def verify_source_commit(apk, aapt, commit):
     if matches != [commit]:
         raise ValueError("APK source commit does not match the approved checkout")
     return commit
+
+
+def verify_unsigned(apk, aapt, version, code, commit, expected_sha256=None):
+    if expected_sha256 is not None and apk_sha256(apk) != expected_sha256:
+        raise ValueError("Unsigned APK does not match the approved build checksum")
+    try:
+        with ZipFile(apk) as bundle:
+            # APK v2/v3 signing blocks end immediately before the ZIP central directory.
+            bundle.fp.seek(bundle.start_dir - 16)
+            signed_block = bundle.fp.read(16) == b"APK Sig Block 42"
+            signed_entries = any(re.fullmatch(r"META-INF/(?:[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]+)", entry, re.I)
+                                 for entry in bundle.namelist())
+            if signed_block or signed_entries:
+                raise ValueError("Production build artifact must be unsigned")
+        return verify(apk, aapt, True, version, code, commit=commit)
+    except BadZipFile as error:
+        raise ValueError("Invalid unsigned APK archive") from error
 
 
 def verify_historical(apk, aapt, apksigner, version, code, signer, expected_sha256):

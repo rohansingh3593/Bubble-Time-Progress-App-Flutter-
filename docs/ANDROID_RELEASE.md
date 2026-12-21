@@ -36,7 +36,7 @@ Configure the following in the protected `production` environment.
 | `ANDROID_RELEASE_KEYSTORE_TYPE` | `PKCS12` by default, or `JKS` |
 | `ANDROID_CLOUD_SYNC_ENABLED`, `ANDROID_API_BASE_URL` | Explicitly choose `true` or `false` based on the distributed app's sync configuration. When enabled, supply the approved HTTPS base URL. WebSocket auth uses `/ws` on the same origin and base path. |
 
-Store `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, and `ANDROID_RELEASE_KEY_PASSWORD` as protected environment secrets. Base64 is an encoding for transport into the encrypted secret store. Keep passwords, keystores and GitHub App private keys out of Git, release assets, shell history, and chat. Use an approved secret-management setup procedure to load the credentials directly.
+Store `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, and `ANDROID_RELEASE_KEY_PASSWORD` exclusively as `production` environment secrets. Base64 is an encoding for transport into the encrypted secret store. Keep passwords, keystores and GitHub App private keys out of Git, release assets, shell history, and chat. Use an approved secret-management setup procedure to load the credentials directly.
 
 For the cutover, disable the legacy **Verify Production Signing** workflow through GitHub administration and audit its prior runs with secret redaction. Populate the canonical names from the same original key and approved signing inventory, confirm they are scoped only to the protected environment, and remove the four legacy `ANDROID_KEYSTORE_*` / `ANDROID_KEY_*` secrets and the superseded `MOMENTUM_SIGNING_CERT_SHA256` / `MOMENTUM_KEYSTORE_TYPE` variables once the new configuration is verified. Record the shipped APK fingerprint and complete a reviewer-approved `verify_only` dispatch before the first release. The verification uses the same key checks as release builds and does not reserve a version or publish an APK.
 
@@ -49,7 +49,7 @@ gh auth login
 ./pro.ps1 -Commit <reviewed-default-branch-sha> -Bump patch -StageOnly
 ```
 
-Review the exact commit and reservation when approving staging. The workflow verifies the APK's package, embedded Git SHA, reserved version, content, and signer. It records the digest on the ledger and places the APK, `SHA256SUMS.txt`, `release.json`, `build-provenance.json`, and release notes in a GitHub draft accessible to authorized repository writers. Reviewers obtain the test APK from that draft and compare its SHA-256 to the ledger before installing on an authorized disposable device.
+Review the exact commit and reservation when approving staging. Flutter and Gradle compile the unsigned APK on a runner without a deployment environment. The protected signing job checks the uploaded artifact ID, SHA-256 digests, source commit, package, reserved version, and pinned toolchain before aligning the APK and loading the existing key. The signing step removes the temporary keystore on exit. Separate steps then check alignment, signature, and the production certificate fingerprint before staging. `build-provenance.json` binds the unsigned artifact ID, unsigned APK and provenance digests, build attempt, signing run and attempt, and signed candidate identity to the ledger. The draft contains the APK, `SHA256SUMS.txt`, `release.json`, `build-provenance.json`, and release notes for authorized repository writers. Reviewers obtain the test APK from that draft and compare its SHA-256 to the ledger before installing on an authorized disposable device.
 
 For a performance-sensitive candidate, production reviewers must verify paired profile or release measurements for the affected flows before approving promotion. Attach the sanitized raw samples, tested commit and device, fixture and network settings, median and p95, and correctness checks to the release evidence. [Performance qualification and reproduction commands](PHASE_08_PERFORMANCE.md)
 
@@ -59,11 +59,23 @@ Follow the [production release checklist](PRODUCTION_RELEASE_CHECKLIST.md) to ar
 ./pro.ps1 -Commit <reviewed-default-branch-sha>
 ```
 
-Promotion compares the GitHub asset digest to the staged ledger receipt, verifies the original successful staging run and the qualification artifacts, and publishes the draft with the historical and qualification receipts. Verify the published APK against its `SHA256SUMS.txt` before distribution. The verified fingerprint, commit, and version are recorded in `release.json`.
+Promotion compares the GitHub asset digest to the staged ledger receipt and verifies the original successful staging run. It downloads and verifies every qualification source report and its independent approval before publishing the draft with the historical and qualification receipts. Verify the published APK against its `SHA256SUMS.txt` before distribution. The verified fingerprint, commit, and version are recorded in `release.json`.
 
 One production operation runs at a time. A failed run retains any reservation it obtained. Retry the same workflow run to reuse the original commit, version, and complete staged candidate. Recover a missing staged draft from the exact verified bytes before resuming promotion. A new reservation requires the current default-branch tip. After the qualification artifacts are archived, promotion can target the original staged commit while it remains an ancestor of protected `main`. If the reserved commit cannot ship, a reviewer can authorize staging a new default-branch commit with `supersede_commit` set to exactly the pending commit being abandoned. Its version code stays consumed. Use the same procedure for a rollback, publishing the required code as a new higher-version release with a compatible database reader.
 
 The original attempt recorded in `build-provenance.json` must finish successfully. If that attempt failed after recording the staged bytes, use the reviewed supersede procedure for a new candidate. A later attempt that only rechecks the draft cannot replace its original provenance.
+
+The disposable signing regression requires a JDK, Bash, Android build-tools `36.0.0`, and the Android 36 platform. On Windows with Git Bash on `PATH`, use the following command.
+
+```powershell
+python tool/ci/test_android_signing.py --build-tools "$env:ANDROID_HOME/build-tools/36.0.0" --platform-jar "$env:ANDROID_HOME/platforms/android-36/android.jar"
+```
+
+Run the same regression on a Linux runner with the installed Android SDK.
+
+```bash
+python tool/ci/test_android_signing.py --build-tools "$ANDROID_HOME/build-tools/36.0.0" --platform-jar "$ANDROID_HOME/platforms/android-36/android.jar"
+```
 
 ## Signing backup and recovery
 
@@ -79,7 +91,7 @@ Archive previously distributed APKs and their package, code, certificate and che
 
 ### Historical evidence format
 
-Review provenance, each APK identity report, before-and-after manifests, and the sanitized test reports before setting the protected environment variable. Archive those reports in the approved release evidence store. Include only test fixtures and public release metadata in the published receipt. The workflow checks the evidence's identity and digests. The production reviewer verifies the test execution and source provenance against those records.
+Review provenance, each APK identity report, before-and-after manifests, and the sanitized test reports before setting the protected environment variable. Archive those reports in the approved release evidence store and include the historical receipt in the candidate's historical-upgrades source report. Each scenario's `report_sha256` is calculated over its source case object serialized with Python's `json.dumps(case, sort_keys=True, indent=2)`, followed by a newline and encoded as UTF-8. The intake and promotion workflows check those hashes against the source case contents. Include only synthetic test fixtures and public release metadata in the published receipt.
 
 | JSON field | Required value |
 |---|---|

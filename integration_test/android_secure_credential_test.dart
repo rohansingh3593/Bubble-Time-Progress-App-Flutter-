@@ -87,6 +87,23 @@ void main() {
       final second = await encryptedFile.readAsBytes();
       expect(listEquals(first, second), isFalse);
       expect((await store.read())?.token == token, isTrue);
+
+      await blockedTarget.create();
+      await obstruction.create();
+      try {
+        await expectLater(
+          store.clear(),
+          throwsA(isA<PlatformException>().having(
+            (error) => error.code,
+            'error code',
+            'credential_storage_error',
+          )),
+        );
+      } finally {
+        await obstruction.delete();
+        await blockedTarget.delete();
+      }
+      await store.clear();
     } finally {
       if ((await store.read())?.token == token) {
         await store.clear();

@@ -1185,6 +1185,8 @@ class SettingsView extends StatelessWidget {
                                     'Synchronization failed. Retry available.',
                               };
                               final retry = state == CloudSyncState.failed;
+                              final retryDisconnect =
+                                  retry && service.cloudDisconnectRetryNeeded;
                               final review =
                                   state == CloudSyncState.connectedWithIssues;
                               final busy = state == CloudSyncState.connecting ||
@@ -1236,6 +1238,18 @@ class SettingsView extends StatelessWidget {
                                         ? () => _connectSync(context)
                                         : null,
                               );
+                              if (retryDisconnect) {
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    tile,
+                                    TextButton(
+                                      onPressed: service.disconnectCloudSync,
+                                      child: const Text('Retry disconnect'),
+                                    ),
+                                  ],
+                                );
+                              }
                               if (!showCredentialRetry) return tile;
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
