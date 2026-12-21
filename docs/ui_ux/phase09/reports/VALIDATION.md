@@ -7,7 +7,7 @@
 | Python backend, performance tools and CI guards | 119 | 115 | 0 | 4 | `python -m pytest -q backend tool/ci tool/performance` with a fresh loopback MongoDB replica and synthetic databases. Pytest also reported 65 passing subtests and four dependency deprecation warnings. |
 | Settings responsiveness | 32 combinations | 32 | 0 | 0 | The Settings test in the host suite covers eight widths × four text scales. |
 | Today responsive Chrome snapshots | 8 | 8 | 0 | 0 | Eight fresh browser contexts. See [viewports](../responsive/MATRIX.md). |
-| Today theme and wallpaper sweep | 60 | 60 | 0 | 0 | Twelve palettes × five themes, through the released Settings UI. Verified the 12 asset responses and matched the rendered wallpapers. See [contact sheet](../responsive/chrome-today-themes-and-palettes.jpg). |
+| Today theme and wallpaper sweep | 60 | 60 | 0 | 0 | Twelve palettes × five themes, through the released Settings UI. Verified the 12 asset responses and matched the rendered wallpapers. See [sweep details](../responsive/MATRIX.md#today-themes-and-wallpapers). |
 | Release Chrome matched visual audit | 46 views | 46 | 0 | 0 | 22 core states and routes plus the verified profile expansion per build. Chrome 159.0.8154.112. See [matched Chrome images](GALLERY.md). |
 | Release Chrome weekly review, Journal reopen and appearance | 6 journeys | 6 | 0 | 0 | One run of each journey per build. Journal text and the selected theme persisted across separate reloads. |
 | Flutter screenshot harness | 3 targeted runs | 3 | 0 | 0 | Pinned dark baseline 48 images, candidate 49 each in light and dark, no harness issues. The broad pre-change light baseline had 81 images and 32 recorded Material warnings from the retained legacy dashboard. |

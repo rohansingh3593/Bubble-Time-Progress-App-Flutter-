@@ -16,10 +16,10 @@ Chrome 159.0.8154.112 opened the final release on loopback with a fresh browser 
 
 Initial captures at some widths preceded wallpaper rendering. The 390 px and 1440 px diagnostics confirmed HTTP 200 and transfer completion for the Forest Glow asset. The desktop screenshots show the rail, and the automated ARIA snapshots omitted its items. Desktop screen-reader navigation remains unverified by this capture run.
 
-[320 × 640 Chrome capture](chrome-today-320.jpg) · [768 × 1024 Chrome capture](chrome-today-768.jpg) · [1440 × 900 Chrome capture](chrome-today-1440.jpg)
+The audit workstation keeps `chrome-today-320.jpg`, `chrome-today-768.jpg` and `chrome-today-1440.jpg` in `docs/ui_ux/phase09/responsive/`. To reproduce these views, use the [Chrome capture runner](../reports/GALLERY.md#reproduction) with `MOMENTUM_AUDIT_SHELL_ONLY=1` and set `MOMENTUM_AUDIT_WIDTH` and `MOMENTUM_AUDIT_HEIGHT` to the desired viewport.
 
 ## Today themes and wallpapers
 
-The released app rendered all 60 combinations of 12 palettes and the Light, Dark, Gamified, Calm and Minimal themes at 390 × 844. The sweep used the app's Settings selectors in a disposable Chrome context. All 12 mapped image requests completed with HTTP 200. Each screenshot's sampled wallpaper matched its expected mapped asset more closely than the other palette assets. Midnight Navy retains its existing dark presentation in all five settings. See the [60-capture contact sheet](chrome-today-themes-and-palettes.jpg).
+The released app rendered all 60 combinations of 12 palettes and the Light, Dark, Gamified, Calm and Minimal themes at 390 × 844. The sweep used the app's Settings selectors in a disposable Chrome context. All 12 mapped image requests completed with HTTP 200. Each screenshot's sampled wallpaper matched its expected mapped asset more closely than the other palette assets. Midnight Navy retains its existing dark presentation in all five settings. The audit workstation keeps the contact sheet at `docs/ui_ux/phase09/responsive/chrome-today-themes-and-palettes.jpg`.
 
 The 60-combination sweep covers Today. The [matched gallery](../reports/GALLERY.md) covers the secondary routes with Forest Glow, and the [accessibility checks](../accessibility/CHECKS.md) record measured contrast for individual light and dark states.

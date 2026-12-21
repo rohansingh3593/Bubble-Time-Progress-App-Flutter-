@@ -77,18 +77,7 @@ __pycache__/
 /examine/
 /ci-results/
 /tool/ci/web/node_modules/
-
-# Phase 09 local copies of identical before-and-after captures.
-/docs/ui_ux/phase09/after/chrome-goals.jpg
-/docs/ui_ux/phase09/after/chrome-instructions.jpg
-/docs/ui_ux/phase09/after/chrome-log-earn.jpg
-/docs/ui_ux/phase09/after/chrome-motivation.jpg
-/docs/ui_ux/phase09/after/chrome-plan-year.jpg
-/docs/ui_ux/phase09/after/chrome-profile.jpg
-/docs/ui_ux/phase09/after/chrome-reward-budget.jpg
-/docs/ui_ux/phase09/after/chrome-streak.jpg
-/docs/ui_ux/phase09/after/widget-dark-instructions.jpg
-/docs/ui_ux/phase09/after/widget-dark-streak.jpg
+/docs/ui_ux/phase09/**/*.jpg
 
 # Recreated and verified by tool/prepare_voice_model.py before packaging.
 /assets/offline_voice/*.onnx
