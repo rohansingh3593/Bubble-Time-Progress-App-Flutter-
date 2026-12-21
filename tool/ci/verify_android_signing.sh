@@ -41,6 +41,7 @@ prepare_android_signing() {
   case "$status" in
     0) export MOMENTUM_KEYSTORE_PATH=$keystore_path ;;
     2) echo 'Android signing certificate does not match the approved fingerprint.' >&2; return 1 ;;
+    3) echo 'Android debug certificates are prohibited for production signing.' >&2; return 1 ;;
     *) echo 'Android signing credentials could not open the configured private key.' >&2; return 1 ;;
   esac
 }

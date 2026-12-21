@@ -779,6 +779,8 @@ class MongoSyncTests(unittest.TestCase):
                 TestClient(main.app) as client,
             ):
                 try:
+                    self.assertEqual(client.get("/health/live").json(), {"status": "live"})
+                    self.assertEqual(client.get("/health/ready").json(), {"status": "ready"})
                     self.assertEqual(client.get("/tasks").status_code, 401)
                     self.assertEqual(client.post("/tasks", headers=alice, content="{").status_code, 422)
                     with client.websocket_connect("/ws") as socket:

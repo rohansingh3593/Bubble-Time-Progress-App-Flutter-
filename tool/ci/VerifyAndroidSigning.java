@@ -5,7 +5,10 @@ import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
 import java.util.HexFormat;
+import javax.naming.NamingException;
+import javax.naming.ldap.LdapName;
 
 final class VerifyAndroidSigning {
     public static void main(String[] args) {
@@ -22,13 +25,23 @@ final class VerifyAndroidSigning {
                 System.exit(1);
             }
 
-            byte[] certificate = keystore.getCertificate(alias).getEncoded();
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(certificate);
+            if (!(keystore.getCertificate(alias) instanceof X509Certificate certificate)) {
+                System.exit(1);
+                return;
+            }
+            var subject = new LdapName(certificate.getSubjectX500Principal().getName());
+            for (var rdn : subject.getRdns()) {
+                var cn = rdn.toAttributes().get("CN");
+                if (cn != null && "Android Debug".equalsIgnoreCase(cn.get().toString().trim())) {
+                    System.exit(3);
+                }
+            }
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded());
             String fingerprint = HexFormat.of().formatHex(digest);
             if (!fingerprint.equalsIgnoreCase(System.getenv("MOMENTUM_RELEASE_CERT_SHA256"))) {
                 System.exit(2);
             }
-        } catch (GeneralSecurityException | IOException error) {
+        } catch (GeneralSecurityException | IOException | NamingException error) {
             System.exit(1);
         }
     }

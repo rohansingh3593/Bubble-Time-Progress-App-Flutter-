@@ -34,6 +34,8 @@ def historical_fixture(candidate):
         "consecutive": [OLDEST_APK, BASELINE_APK], "skipped": [OLDEST_APK],
         "offline": [BASELINE_APK], "pending-sync": [BASELINE_APK],
         "large-with-attachments": [BASELINE_APK], "interrupted-restart": [BASELINE_APK],
+        "staging-sync": [BASELINE_APK], "low-storage": [BASELINE_APK],
+        "incompatible-signing": [BASELINE_APK], "incompatible-package": [BASELINE_APK],
     }
     return {"schema": 1, "kind": "historical-production", "candidate": candidate,
             "historical_apks": [source("1.4.7", 256, OLDEST_APK), source("1.4.8", 257, BASELINE_APK)],
@@ -53,6 +55,7 @@ class ReleaseEligibilityTests(unittest.TestCase):
             "GITHUB_SHA": COMMIT_A,
         }
         validate_selection(selection)
+        validate_selection({**selection, "REQUESTED_COMMIT": COMMIT_B, "STAGE_ONLY": "false", "VERIFY_ONLY": "false"})
         rejected = (
             ("GITHUB_EVENT_NAME", "push"),
             ("GITHUB_EVENT_NAME", "pull_request"),
@@ -72,7 +75,17 @@ class ReleaseEligibilityTests(unittest.TestCase):
         responses = {
             "/rules/branches/main": [{"type": "pull_request", "parameters": {
                 "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True,
-            }}],
+            }}, {"type": "required_status_checks", "parameters": {
+                "strict_required_status_checks_policy": True,
+                "required_status_checks": [{"context": "Repository quality gate", "integration_id": 15368}],
+            }}, {"type": "deletion"}, {"type": "non_fast_forward"}],
+            "/rules/branches/android-release-ledger": [
+                {"type": rule} for rule in ("update", "deletion", "non_fast_forward")
+            ],
+            "/rulesets?targets=tag&per_page=100&page=1": [{"id": 43, "enforcement": "active", "target": "tag"}],
+            "/rulesets/43": {"target": "tag", "enforcement": "active",
+                              "conditions": {"ref_name": {"include": ["refs/tags/android-v*"], "exclude": []}},
+                              "rules": [{"type": rule} for rule in ("creation", "update", "deletion")]},
             "/environments/production": {
                 "can_admins_bypass": False,
                 "deployment_branch_policy": {"custom_branch_policies": True},
@@ -88,6 +101,10 @@ class ReleaseEligibilityTests(unittest.TestCase):
             validate_protections(github)
             for path, change in (
                 ("/rules/branches/main", []),
+                ("/rules/branches/main", responses["/rules/branches/main"][:1]),
+                ("/rules/branches/main", responses["/rules/branches/main"][:2]),
+                ("/rules/branches/android-release-ledger", [{"type": "deletion"}]),
+                ("/rulesets?targets=tag&per_page=100&page=1", []),
                 ("/environments/production", {"can_admins_bypass": True}),
                 ("/environments/production", {"protection_rules": []}),
                 ("/environments/production", {"deployment_branch_policy": None}),
@@ -148,7 +165,7 @@ class PublishingFixture(LedgerFixture):
                                            "digest": "sha256:" + hashlib.sha256(content).hexdigest()})
         elif path == "/releases/12" and method == "PATCH":
             if payload.get("draft") is False:
-                assert len(self.release["assets"]) == 4
+                assert len(self.release["assets"]) == 6
             self.release.update(payload)
         elif not (path == "/releases/12" and method == "GET"):
             raise AssertionError(f"Unexpected GitHub request {method} {path}")
@@ -159,6 +176,54 @@ class GitHubTransportTests(unittest.TestCase):
     def setUp(self):
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": "test/project", "GH_TOKEN": "fixture"}):
             self.github = release.GitHub()
+
+    def test_verifies_exact_successful_build_attempt_from_main(self):
+        proof = {"run_id": 170, "run_attempt": 2}
+        good = {"id": 170, "run_attempt": 2, "head_sha": COMMIT_A, "head_branch": "main",
+                "path": release.RELEASE_WORKFLOW + "@main", "event": "workflow_dispatch", "status": "completed",
+                "conclusion": "success"}
+        with patch.object(self.github, "request", return_value=good) as request:
+            self.github.verify_build_attempt(proof, COMMIT_A)
+            request.assert_called_once_with("GET", "/actions/runs/170/attempts/2")
+        for name, value in (("id", 171), ("run_attempt", 1), ("head_sha", COMMIT_B), ("head_branch", "develop"),
+                            ("path", ".github/workflows/other.yml@main"), ("event", "push"),
+                            ("status", "in_progress"), ("conclusion", "failure")):
+            with self.subTest(name=name), patch.object(self.github, "request", return_value={**good, name: value}):
+                with self.assertRaisesRegex(ValueError, "exact build and regression run"):
+                    self.github.verify_build_attempt(proof, COMMIT_A)
+
+    def test_artifact_must_bind_genuine_receipt_and_successful_intake(self):
+        metadata = {"apk_sha256": "d" * 64, "commit": COMMIT_A}
+        history = "e" * 64
+        row = {"artifact_id": 31, "artifact_sha256": "c" * 64}
+        artifact_name = f"release-qualification-historical-upgrades-{metadata['apk_sha256']}-{history}"
+        associated_run = {"id": 55, "repository_id": 23, "head_repository_id": 23,
+                          "head_sha": COMMIT_A, "head_branch": "main"}
+        artifact = {"id": 31, "expired": False, "size_in_bytes": 20, "name": artifact_name,
+                    "digest": "sha256:" + row["artifact_sha256"], "workflow_run": associated_run}
+        run = {"head_branch": "main", "head_sha": COMMIT_A, "path": release.EVIDENCE_WORKFLOW + "@main",
+               "event": "workflow_dispatch", "status": "completed", "conclusion": "success"}
+        with patch.object(self.github, "request", side_effect=[artifact, run]):
+            self.github.verify_qualification_artifact("historical-upgrades", row, metadata, history)
+        for patch_artifact in ({"name": artifact_name[:-1] + "f"}, {"expired": True}, {"digest": None},
+                               {"workflow_run": {**associated_run, "head_repository_id": 24}}):
+            with self.subTest(change=patch_artifact), patch.object(self.github, "request",
+                                                                   return_value={**artifact, **patch_artifact}):
+                with self.assertRaisesRegex(ValueError, "artifact for historical-upgrades"):
+                    self.github.verify_qualification_artifact("historical-upgrades", row, metadata, history)
+        with patch.object(self.github, "request", side_effect=[artifact, {**run, "conclusion": "cancelled"}]):
+            with self.assertRaisesRegex(ValueError, "successful evidence intake run"):
+                self.github.verify_qualification_artifact("historical-upgrades", row, metadata, history)
+
+    def test_approval_history_requires_explicit_production_approval(self):
+        staging = {"state": "approved", "environments": [{"name": "staging"}]}
+        rejected = {"state": "rejected", "environments": [{"name": "Production"}]}
+        with patch.object(self.github, "request", return_value=[staging, rejected]):
+            with self.assertRaisesRegex(ValueError, "production environment approval"):
+                self.github.require_production_approval(170)
+        with patch.object(self.github, "request", return_value=[staging, {**rejected, "state": "approved"}]) as request:
+            self.github.require_production_approval(170)
+            request.assert_called_once_with("GET", "/actions/runs/170/approvals")
 
     def test_asset_upload_streams_to_the_expected_https_repository(self):
         apk = io.BytesIO(b"apk")
@@ -241,6 +306,10 @@ class ProductionReleaseTests(unittest.TestCase):
                 release.baseline_from_env()
         with self.assertRaisesRegex(ValueError, "baseline must match"):
             release.validate_ledger(self.ledger, {**BASELINE, "signer_sha256": "c" * 64})
+        release.reserve(self.github, self.ledger, self.file_sha, COMMIT_A, "patch", "", BASELINE_APK)
+        release.validate_ledger(self.github.ledger, BASELINE, BASELINE_APK)
+        with self.assertRaisesRegex(ValueError, "baseline APK digest must match"):
+            release.validate_ledger(self.github.ledger, BASELINE, OLDEST_APK)
 
     def test_allocate_above_baseline_and_retry_the_same_commit(self):
         first, complete = self.reserve()
@@ -304,6 +373,8 @@ class ProductionReleaseTests(unittest.TestCase):
 
     def test_publish_retry_reconciles_remote_commit_and_checksum_once(self):
         entry, _ = self.reserve()
+        # Already published before the ledger gained candidate and qualification digests.
+        self.github.ledger["releases"][0].update(state="published", apk_sha256="f" * 64, release_id=12)
         self.github.release = self.hosted_release(entry)
         with self.assertRaisesRegex(ValueError, "retry|Retry"):
             self.reserve(COMMIT_B, "patch", COMMIT_A)
@@ -320,7 +391,7 @@ class ProductionReleaseTests(unittest.TestCase):
         entry, _ = self.reserve()
         self.github.release = self.hosted_release(entry)
         self.github.release["assets"][0]["digest"] = "sha256:" + "a" * 64
-        with self.assertRaisesRegex(ValueError, "assets differ"):
+        with self.assertRaisesRegex(ValueError, "Unexpected publication"):
             self.reserve()
         self.assertEqual(self.github.ledger["releases"][0]["state"], "reserved")
 
@@ -333,7 +404,10 @@ class ProductionReleaseTests(unittest.TestCase):
             apk.write_bytes(b"synthetic APK bytes")
             expected_hash = hashlib.sha256(apk.read_bytes()).hexdigest()
             with patch("production_release.verify", return_value={"sha256": expected_hash}) as verify, \
-                 patch("production_release.verify_signer") as signer:
+                 patch("production_release.verify_signer") as signer, \
+                 patch.dict(os.environ, {"GITHUB_RUN_ID": "170", "GITHUB_RUN_ATTEMPT": "2", "FLUTTER_VERSION": "3.50.3",
+                                         "ANDROID_BUILD_TOOLS": "36.0.0", "PYTHON_VERSION": "3.12",
+                                         "CLOUD_SYNC_ENABLED": "false", "CLOUD_API_URL": "https://example.invalid"}):
                 release.stage(self.github, ledger, file_sha, ledger["releases"][0], apk,
                               Path("aapt"), Path("apksigner"))
                 verify.assert_called_once_with(apk, Path("aapt"), True, entry["version"], entry["code"], commit=COMMIT_A)
@@ -341,11 +415,23 @@ class ProductionReleaseTests(unittest.TestCase):
         self.assertTrue(self.github.release["draft"])
         self.assertIsNone(self.github.tag_checked)
         self.assertEqual(self.github.ledger["releases"][0]["candidate_sha256"], expected_hash)
+        self.checks = unittest.mock.Mock(spec=release.GitHub)
         return historical_fixture(release.receipt(entry, BASELINE, expected_hash))
 
-    def publish_fixture(self, evidence):
+    def qualification_fixture(self, evidence):
+        digest = hashlib.sha256(release.json_bytes(evidence)).hexdigest()
+        return {"schema": 1, "candidate": evidence["candidate"], "build_run_id": 170, "build_run_attempt": 2,
+                "historical_sha256": digest, "gates": {
+                    name: {"status": "pass", "artifact_id": index, "artifact_sha256": "e" * 64}
+                    for index, name in enumerate(sorted(release.QUALIFICATION_GATES), 1)
+                }}
+
+    def publish_fixture(self, evidence, qualification=None):
         ledger, file_sha = self.github.load_ledger(BASELINE)
-        release.publish(self.github, ledger, file_sha, ledger["releases"][0], evidence, BASELINE_APK)
+        if qualification is None:
+            qualification = json.dumps(self.qualification_fixture(json.loads(evidence))) if evidence else ""
+        release.publish(self.github, ledger, file_sha, ledger["releases"][0], evidence, BASELINE_APK,
+                        qualification, self.checks)
 
     def test_verified_draft_publishes_with_exact_historical_receipt(self):
         evidence = self.stage_fixture()
@@ -355,6 +441,9 @@ class ProductionReleaseTests(unittest.TestCase):
         entry = self.github.ledger["releases"][0]
         self.assertEqual(entry["apk_sha256"], evidence["candidate"]["apk_sha256"])
         self.assertEqual(entry["compatibility_sha256"], hashlib.sha256(release.json_bytes(evidence)).hexdigest())
+        self.assertEqual(entry["build_provenance"]["run_id"], 170)
+        self.assertEqual(entry["qualification_sha256"],
+                         hashlib.sha256(release.json_bytes(self.qualification_fixture(evidence))).hexdigest())
         self.assertTrue(self.reserve()[1])
 
     def test_stage_retry_reuses_candidate_bytes_without_resigning(self):
@@ -380,7 +469,7 @@ class ProductionReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "Interrupted"):
                 self.publish_fixture(json.dumps(evidence))
         self.assertTrue(self.github.release["draft"])
-        self.assertEqual(len(self.github.release["assets"]), 4)
+        self.assertEqual(len(self.github.release["assets"]), 6)
         changed = copy.deepcopy(evidence)
         changed["scenarios"]["offline"]["report_sha256"] = "8" * 64
         with self.assertRaisesRegex(ValueError, "differs from the recorded"):
@@ -409,7 +498,35 @@ class ProductionReleaseTests(unittest.TestCase):
                     self.publish_fixture(evidence)
                 api.assert_not_called()
         self.assertTrue(self.github.release["draft"])
-        self.assertEqual(len(self.github.release["assets"]), 3)
+        self.assertEqual(len(self.github.release["assets"]), 4)
+
+    def test_promotion_refuses_missing_or_unbound_operational_evidence(self):
+        evidence = self.stage_fixture()
+        good = self.qualification_fixture(evidence)
+        tests = {
+            "missing": "",
+            "wrong_build_attempt": json.dumps({**good, "build_run_attempt": 1}),
+            "wrong_history": json.dumps({**good, "historical_sha256": "7" * 64}),
+            "missing_gate": json.dumps({**good, "gates": {}}),
+            "skipped_gate": json.dumps({**good, "gates": {**good["gates"], "staging": {
+                **good["gates"]["staging"], "status": "skipped",
+            }}}),
+        }
+        for reason, qualification in tests.items():
+            with self.subTest(reason=reason), patch.object(self.github, "request") as api:
+                with self.assertRaises(ValueError):
+                    self.publish_fixture(json.dumps(evidence), qualification)
+                api.assert_not_called()
+        self.checks.verify_build_attempt.side_effect = ValueError("origin run did not pass")
+        with self.assertRaisesRegex(ValueError, "origin run"):
+            self.publish_fixture(json.dumps(evidence))
+        self.checks.verify_qualification_artifact.assert_not_called()
+        self.checks.verify_build_attempt.side_effect = None
+        self.checks.verify_qualification_artifact.side_effect = ValueError("expired report")
+        with self.assertRaisesRegex(ValueError, "expired report"):
+            self.publish_fixture(json.dumps(evidence))
+        self.assertTrue(self.github.release["draft"])
+        self.assertEqual(len(self.github.release["assets"]), 4)
 
     def test_promotion_refuses_tampered_staged_asset_and_unverified_baseline(self):
         evidence = self.stage_fixture()

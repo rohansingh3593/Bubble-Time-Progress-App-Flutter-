@@ -33,6 +33,25 @@ void main() {
     expect(line, isNot(contains('synthetic-private')));
   });
 
+  test('memory pressure emits only runtime warning metadata', () {
+    final original = debugPrint;
+    final messages = <String>[];
+    debugPrint = (message, {wrapWidth}) => messages.add(message!);
+    addTearDown(() => debugPrint = original);
+
+    recordMemoryPressure();
+
+    final event =
+        jsonDecode(messages.single.substring('momentum.recovery '.length))
+            as Map<String, dynamic>;
+    expect(DateTime.parse(event.remove('timestamp') as String).isUtc, isTrue);
+    expect(event, {
+      'operation': 'runtime.memory_pressure',
+      'severity': 'recoverable',
+      'status': 'warning',
+    });
+  });
+
   testWidgets('failed app setup presents recovery without reopening storage',
       (tester) async {
     var opens = 0;

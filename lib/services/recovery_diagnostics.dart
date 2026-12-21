@@ -23,8 +23,7 @@ void recordRecoveryFailure(
       .take(8)
       .map((frame) => frame.group(0))
       .toList(growable: false);
-  final event = jsonEncode({
-    'timestamp': DateTime.now().toUtc().toIso8601String(),
+  _recordDiagnostic({
     'operation': operation,
     'severity': severity.name,
     'exception': error.runtimeType.toString(),
@@ -32,6 +31,22 @@ void recordRecoveryFailure(
     if (retryAttempt != null) 'retry_attempt': retryAttempt,
     'status': 'failed',
     'frames': frames,
+  });
+}
+
+/// Records the platform memory pressure signal without collecting device data.
+void recordMemoryPressure() {
+  _recordDiagnostic({
+    'operation': 'runtime.memory_pressure',
+    'severity': RecoverySeverity.recoverable.name,
+    'status': 'warning',
+  });
+}
+
+void _recordDiagnostic(Map<String, Object?> fields) {
+  final event = jsonEncode({
+    'timestamp': DateTime.now().toUtc().toIso8601String(),
+    ...fields,
   });
   debugPrint('momentum.recovery $event');
 }

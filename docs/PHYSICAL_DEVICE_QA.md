@@ -1,15 +1,19 @@
 # Momentum physical-device QA
 
-Run these checks against the same commit as the automated suites. Use an isolated QA install and disposable test data. For an upgrade rehearsal, install the previous release build first and create the fixture there. Back up the fixture before replacing that build.
+Run these checks against the same commit as the automated suites. Use an authorized lab device, an isolated QA install, and disposable test data. For release approval, test the exact staged APK bytes. For upgrade qualification, install a verified distributed APK first and create the fixture there. Back up the fixture before replacing that build. See [historical upgrade and recovery](STORAGE_UPGRADE_AND_ROLLBACK.md#historical-apk-qualification).
 
 ## Devices and setup
 
 | Device | Variations |
 | --- | --- |
-| Android phone | Oldest Android release supported by the build, small screen, large system text, gesture navigation |
-| Android phone | Current Android release, arm64, latest platform permission prompts, light and dark themes |
+| Android physical QA phone | Supported arm64 device, preferably Samsung, with genuine on-device voice and Magic Todo inference, runtime permissions, and Android lifecycle cases |
+| Minimum Android API emulator | Read the staged APK's `sdkVersion` using `aapt dump badging`. The local Phase 11 QA builds declare API 24. Include small screen, large system text, and navigation. |
+| Recent Android API emulator | Recent supported Android API, current platform permission prompts, light and dark themes, and historical matrix scenarios |
+| Constrained-memory Android emulator | Record configured RAM, free storage, fixture size, and profile or release timing. Exercise repeated entry points and verify data and process health after each run. |
 | iPhone | Oldest iOS release supported by the build and a current iOS release, Dynamic Type, light and dark appearance |
 | Two phones with QA sync accounts | Wi-Fi, airplane mode, reconnection, simultaneous edits |
+| Windows desktop | Release executable on the supported Windows version, 100% and high-DPI scaling, offline startup, persistence, keyboard navigation, and backup recovery |
+| Web browser | Release web bundle on the supported browser matrix, IndexedDB persistence, reload, offline behavior, keyboard navigation, and separate-profile recovery |
 
 On Android, enable USB debugging, authorize the workstation, and check the target serial. Use the `safe` flavor on a QA device. On iOS, enable Developer Mode, pair the phone to an Xcode workstation, configure signing for the test target, and check the device ID.
 
@@ -23,6 +27,20 @@ flutter test --no-pub -d <ios-device-id> integration_test/journey_persistence_te
 
 The journey test uses its own temporary Hive directory and exercises the app routes. Run the manual process-kill and OS lifecycle cases separately so they exercise the installed app and its real storage location.
 
+On Windows, gather host and Android information with PowerShell from the repository root. Use the package identity for the exact build under test when reviewing Android output. Never capture logs from a device with real user records.
+
+```powershell
+flutter devices
+adb devices -l
+$sdkTools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
+& "$sdkTools/aapt.exe" dump badging .\qa\momentum.apk | Select-String '^package:|^sdkVersion:'
+Get-FileHash -Algorithm SHA256 .\qa\momentum.apk
+flutter build windows --release
+flutter build web --release
+```
+
+On Linux, use `$ANDROID_HOME/build-tools/36.0.0/aapt` and `sha256sum` for Android identity checks. The Windows release build runs on a Windows runner. Serve `build/web` over HTTP or HTTPS using `python -m http.server 8080 --directory build/web --bind 127.0.0.1` for the local web smoke test and use a fresh browser profile. Record browser version, build checksum or manifest, and results for each environment. Review [CI checks](CI.md) and the [performance qualification procedure](PHASE_08_PERFORMANCE.md) for their exact settings and acceptance measurements.
+
 ## Manual procedures
 
 | ID | Steps | Evidence of success |
@@ -35,5 +53,7 @@ The journey test uses its own temporary Hive directory and exercises the app rou
 | DEVICE-06 Sync and retry | With two signed-in QA devices, sync a new task and confirm its stable identity. Disconnect one, edit a separate task on each device, and reconnect. Edit the same task on both devices while disconnected, reconnect, and refresh twice. Repeat with a temporary server failure on a QA endpoint. | Independent edits converge with no duplicates. A same-record conflict follows the sync contract on both devices. Retrying a failed request converges without losing queued changes or replaying an operation. |
 | DEVICE-07 Upgrade and rollback rehearsal | In the previous release populate tasks, a routine, a journal, a reward entry, and Magic Todo steps. Keep a backup. Install the candidate over the previous build with the same application ID and signing identity. Relaunch twice, compare the fixture, and exercise the documented recovery import in an isolated install. | IDs, due dates, selected settings, history, and subtask state are preserved. A second launch introduces no duplicates. Recovery restores the fixture and reports any rejected records. |
 | DEVICE-08 Palette and accessibility | Select a different palette. Visit Today, Plan, Progress, More, and their detail routes. Scroll long content, open and close the keyboard, rotate where supported, and navigate back with the OS gesture. Repeat at large system text in light and dark appearance. | The selected wallpaper keeps its crop and viewport position. Today’s tint extends behind its app bar. Controls remain reachable and text stays readable with the keyboard open. |
+| DEVICE-09 First launch and scale | Launch the release for the first time and again after a full process stop. Open a fixture with at least 1,500 historical tasks. Create and move a task, change its priority, verify its notes and subtasks, and inspect productivity and reward totals before and after restart. | Both launches reach the user interface. The moved task retains its ID and fields. Totals and history are stable across restart and match the calculated fixture expectations. |
+| DEVICE-10 Native runtime | Load the approved on-device model on physical Android. Run a documented Magic Todo prompt and voice fixture, deny network access, run them again, and record model identity, ABI, timing and peak memory. Repeat after backgrounding and resuming. | Physical execution exercises the linked native delegate and local model. Reviewed suggestions and transcription are available offline where configured. Log model-load or inference failures by error category using synthetic inputs. |
 
-Record the commit, app version and flavor, device model and OS, screen orientation, text size, network state, fixture version, and Pass/Fail/Blocked for each ID. Attach redacted logs and screenshots for failures, the first failing step, expected and actual behavior, and reproduction frequency. Record which physical devices ran each automated command separately from emulator and host results.
+Record the Git SHA, APK checksum or release build identity, version name and code, package, build mode, device model, OS and Android API, ABI, emulator RAM where applicable, screen orientation, display scaling, text size, network state, fixture version, and Pass/Fail/Blocked for each ID. Record the first failing step, expected and actual behavior, reproduction frequency, and sanitized evidence reference. Use separate results for physical hardware, emulators, Windows host, browser and mocked inference. Prior Phase 08 native emulator evidence and Phase 09 UI captures remain useful for regression comparisons. Phase 11 qualification requires candidate-bound runs on the listed targets.

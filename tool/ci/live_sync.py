@@ -100,13 +100,24 @@ def mongo(options, workspace, results):
                     process.wait(timeout=5)
 
 
-async def run_flutter(port, token, results):
-    command = ["flutter", "test", "--no-pub", "--machine", "tool/ci/live_sync_test.dart"]
+def flutter_command(sdk):
+    arguments = ["test", "--no-pub", "--machine", "tool/ci/live_sync_test.dart"]
+    if sdk is not None:
+        cache = sdk / "bin" / "cache"
+        dart = cache / "dart-sdk" / "bin" / ("dart.exe" if sys.platform == "win32" else "dart")
+        snapshot = cache / "flutter_tools.snapshot"
+        if not dart.is_file() or not snapshot.is_file():
+            raise ValueError("The Flutter SDK must contain a cached Dart SDK and flutter_tools.snapshot.")
+        return [str(dart), str(snapshot), *arguments]
     if sys.platform == "win32":
-        command = [
+        return [
             "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
             "flutter test --no-pub --machine tool/ci/live_sync_test.dart; exit $LASTEXITCODE",
         ]
+    return ["flutter", *arguments]
+
+
+async def run_flutter(port, token, results, command, sdk):
     with (
         (results / "flutter.jsonl").open("w", encoding="utf-8") as stdout,
         (results / "flutter.stderr.log").open("w", encoding="utf-8") as stderr,
@@ -119,6 +130,7 @@ async def run_flutter(port, token, results):
                 "MOMENTUM_E2E_PORT": str(port),
                 "MOMENTUM_E2E_TOKEN": token,
                 "NO_PROXY": LOOPBACK,
+                **({"FLUTTER_ROOT": str(sdk)} if sdk is not None else {}),
             },
             stdout=stdout,
             stderr=stderr,
@@ -155,7 +167,7 @@ async def stop_flutter(test):
     await asyncio.wait_for(test.wait(), timeout=10)
 
 
-async def run_backend(uri, database, results):
+async def run_backend(uri, database, results, command, sdk):
     token = secrets.token_urlsafe(40)
     os.environ.update({
         "MONGO_URL": uri,
@@ -184,7 +196,7 @@ async def run_backend(uri, database, results):
                         await running
                         raise RuntimeError("FastAPI stopped during fixture startup.")
                     await asyncio.sleep(0.05)
-            await run_flutter(port, token, results)
+            await run_flutter(port, token, results, command, sdk)
         finally:
             server.should_exit = True
             await asyncio.wait_for(running, timeout=10)
@@ -213,21 +225,38 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mongod", default=mongo_executable())
     parser.add_argument("--mongo-port", type=int, help="Port of an existing disposable standalone on loopback")
+    parser.add_argument(
+        "--flutter-sdk", type=Path,
+        help="Use an explicit Flutter SDK's cached tools directly instead of its launcher.",
+    )
     parser.add_argument("--results-dir", type=Path, default=ROOT / "coverage/phase10/live-sync")
     options = parser.parse_args()
     if options.mongo_port is None and options.mongod is None:
         parser.error("provide --mongod or --mongo-port")
     if options.mongo_port is not None and not 1 <= options.mongo_port <= 65535:
         parser.error("--mongo-port must be between 1 and 65535")
+    sdk = options.flutter_sdk.resolve() if options.flutter_sdk is not None else None
+    try:
+        command = flutter_command(sdk)
+    except ValueError as error:
+        parser.error(str(error))
     results = options.results_dir.resolve()
     results.mkdir(parents=True, exist_ok=True)
     report = results / "result.json"
     report.write_text('{"status":"running"}\n', encoding="utf-8")
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="momentum-live-sync-") as path:
-        with mongo(options, Path(path), results) as (uri, database):
-            asyncio.run(run_backend(uri, database, results))
-            row = verify_persisted(database)
+    try:
+        with tempfile.TemporaryDirectory(prefix="momentum-live-sync-") as path:
+            with mongo(options, Path(path), results) as (uri, database):
+                asyncio.run(run_backend(uri, database, results, command, sdk))
+                row = verify_persisted(database)
+    except Exception as error:
+        report.write_text(json.dumps({
+            "status": "failed",
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "failure_type": type(error).__name__,
+        }, indent=2) + "\n", encoding="utf-8")
+        raise
     result = {
         "status": "passed",
         "elapsed_seconds": round(time.monotonic() - started, 3),
