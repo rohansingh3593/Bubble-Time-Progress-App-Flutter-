@@ -417,8 +417,9 @@ jobs:
         run: |
           mkdir -p ci-results/web
           python3 tool/ci/web/indexeddb_recovery.py | tee ci-results/web/indexeddb-recovery.json
-          flutter test --no-pub --platform chrome --machine \
-            test/hive_migration_backup_browser_test.dart | tee ci-results/web/storage.jsonl
+          flutter test --no-pub --platform chrome --reporter expanded \
+            --file-reporter=json:ci-results/web/storage.jsonl \
+            test/hive_migration_backup_browser_test.dart 2>&1 | tee ci-results/web/storage.log
           python3 tool/ci/check_test_results.py flutter ci-results/web/storage.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -449,14 +450,17 @@ jobs:
       - name: Verify the isolated Windows persistence journey
         run: |
           mkdir -p ci-results
-          flutter test --no-pub -d windows --machine integration_test/journey_persistence_test.dart \
-            | tee ci-results/windows-journey.jsonl
+          flutter test --no-pub -d windows --reporter expanded \
+            --file-reporter=json:ci-results/windows-journey.jsonl \
+            integration_test/journey_persistence_test.dart 2>&1 | tee ci-results/windows-journey.log
           python tool/ci/check_test_results.py flutter ci-results/windows-journey.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: windows-journey-results
-          path: ci-results/windows-journey.jsonl
+          path: |
+            ci-results/windows-journey.jsonl
+            ci-results/windows-journey.log
           retention-days: 14
 
   native:
@@ -500,10 +504,11 @@ jobs:
             "-DMOMENTUM_LLAMA_SOURCE=$source_dir" -DMOMENTUM_MAGIC_X86_AVX2=ON | tee ci-results/native-configure.log
           cmake --build "$build_dir" --config Release --parallel 4 --target momentum_magic_llm \
             | tee ci-results/native-compile.log
-          flutter test --no-pub -d windows --machine \
+          flutter test --no-pub -d windows --reporter expanded \
+            --file-reporter=json:ci-results/native.jsonl \
             --dart-define="MOMENTUM_MAGIC_LIBRARY=$build_dir/Release/momentum_magic_llm.dll" \
             --dart-define="MOMENTUM_MAGIC_TEST_MODEL=$(cygpath -m "$gguf")" \
-            integration_test/magic_todo_native_test.dart | tee ci-results/native.jsonl
+            integration_test/magic_todo_native_test.dart 2>&1 | tee ci-results/native.log
           python tool/ci/check_test_results.py flutter ci-results/native.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

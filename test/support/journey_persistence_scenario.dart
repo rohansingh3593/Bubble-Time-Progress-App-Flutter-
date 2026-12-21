@@ -45,10 +45,12 @@ void registerJourneyPersistenceScenario(
       await tester.pumpAndSettle();
     }
 
-    Finder destination(String label) => find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text(label),
-        );
+    final navigation = find.byWidgetPredicate(
+      (widget) => widget is NavigationBar || widget is NavigationRail,
+      description: 'main navigation bar or rail',
+    );
+    Finder destination(String label) =>
+        find.descendant(of: navigation, matching: find.text(label));
 
     Future<void> openJourney() async {
       await tapVisible(tester, destination('More'));
