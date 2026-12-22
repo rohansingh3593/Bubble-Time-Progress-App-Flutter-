@@ -269,6 +269,9 @@ try {
     }
 
     if (-not (Test-Path $venvPython)) {
+        if ($SkipInstall) {
+            throw "Python environment '$VenvName' is missing. Rerun without -SkipInstall to recreate it."
+        }
         Write-Host "[run] creating Python environment '$VenvName'"
         Invoke-SystemPython -Arguments @("-m", "venv", $venvPath)
         Write-Host "[ok] creating Python environment '$VenvName'"
@@ -279,7 +282,7 @@ try {
 
     if (-not $SkipInstall) {
         Write-Host "[run] installing API test dependencies"
-        Invoke-Native -FilePath $venvPython -Arguments @("-m", "pip", "install", "-r", $requirementsPath, "websockets")
+        Invoke-Native -FilePath $venvPython -Arguments @("-m", "pip", "install", "--require-hashes", "--only-binary=:all:", "-r", $requirementsPath)
         Write-Host "[ok] installing API test dependencies"
     }
     else {

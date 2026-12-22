@@ -54,6 +54,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
+Import-Module -Name (Join-Path $PSScriptRoot 'LaunchChecks.psm1')
 
 function Invoke-Native {
     param(
@@ -111,10 +112,7 @@ $wsUrl = [UriBuilder]::new('ws', $resolvedHost, $Port, '/ws').Uri.AbsoluteUri
 
 Push-Location $root
 try {
-    if (-not $SkipPubGet) {
-        Write-Host "[run] fetching Flutter packages"
-        Invoke-Native -FilePath flutter -Arguments @("pub", "get")
-    }
+    Initialize-MomentumFlutterPackages -ProjectRoot $root -SkipPubGet:$SkipPubGet
 
     Write-Host ""
     Write-Host "Running Momentum with cloud sync:"
@@ -137,6 +135,10 @@ try {
         $arguments += @("--flavor", $Flavor)
     }
 
+    # This project's Android flavors and Windows build bundle the voice model.
+    if (-not [string]::IsNullOrWhiteSpace($Flavor) -or $DeviceId -ieq 'windows') {
+        Initialize-MomentumVoiceModel -ProjectRoot $root
+    }
     Invoke-Native -FilePath flutter -Arguments $arguments
 }
 finally {

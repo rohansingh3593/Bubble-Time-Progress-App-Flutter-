@@ -3,7 +3,8 @@ function Assert-MomentumLaunchInputs {
         [Parameter(Mandatory)][string]$ProjectRoot,
         [string]$EntryPoint = 'lib/main.dart',
         [switch]$Android,
-        [switch]$Release
+        [switch]$Release,
+        [switch]$SkipVoiceModel
     )
 
     if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
@@ -15,27 +16,6 @@ function Assert-MomentumLaunchInputs {
     if ([IO.Path]::IsPathRooted($EntryPoint) -or $EntryPoint -match '(^|[/\\])\.\.($|[/\\])' -or
         -not (Test-Path -LiteralPath (Join-Path $ProjectRoot $EntryPoint) -PathType Leaf)) {
         throw 'The Flutter entry point is missing or invalid. Select a Dart file inside this checkout.'
-    }
-
-    $modelFolder = Join-Path $ProjectRoot 'assets/offline_voice'
-    $prepareModel = 'From the repository root, run python tool/prepare_voice_model.py and retry.'
-    foreach ($name in @('manifest.json', 'encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt')) {
-        $file = Get-Item -LiteralPath (Join-Path $modelFolder $name) -ErrorAction SilentlyContinue
-        if ($file -isnot [IO.FileInfo] -or $file.Length -eq 0) {
-            throw "Offline voice asset $name is missing or empty. $prepareModel"
-        }
-    }
-    try {
-        $manifest = Get-Content -LiteralPath (Join-Path $modelFolder 'manifest.json') -Raw | ConvertFrom-Json
-    } catch {
-        throw "The offline voice manifest is unreadable. $prepareModel"
-    }
-    foreach ($name in @('encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt')) {
-        $entry = $manifest.files.$name
-        $file = Get-Item -LiteralPath (Join-Path $modelFolder $name)
-        if (-not $entry -or $entry.bytes -ne $file.Length -or $entry.sha256 -notmatch '^[0-9a-f]{64}$') {
-            throw "Offline voice asset $name is incomplete or its manifest entry is invalid. $prepareModel"
-        }
     }
 
     if ($Android) {
@@ -64,6 +44,98 @@ function Assert-MomentumLaunchInputs {
             throw 'The release keystore could not be found. Check MOMENTUM_KEYSTORE_PATH and retry.'
         }
     }
+    if (-not $SkipVoiceModel) {
+        Initialize-MomentumVoiceModel -ProjectRoot $ProjectRoot
+    }
+}
+
+function Initialize-MomentumVoiceModel {
+    param(
+        [Parameter(Mandatory)][string]$ProjectRoot,
+        [switch]$IncludeSample
+    )
+
+    $modelFolder = Join-Path $ProjectRoot 'assets/offline_voice'
+    $manifestPath = Join-Path $modelFolder 'manifest.json'
+    $manifestFile = Get-Item -LiteralPath $manifestPath -ErrorAction SilentlyContinue
+    if ($manifestFile -isnot [IO.FileInfo] -or $manifestFile.Length -eq 0) {
+        throw 'Offline voice asset manifest.json is missing or empty. Restore the tracked manifest from the checkout.'
+    }
+    try {
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw 'The offline voice manifest is unreadable. Restore the tracked manifest from the checkout.'
+    }
+
+    $modelFiles = @('encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt')
+    foreach ($name in $modelFiles) {
+        $entry = $manifest.files.$name
+        if (-not $entry -or $entry.bytes -le 0 -or $entry.sha256 -notmatch '^[0-9a-f]{64}$') {
+            throw "The offline voice manifest entry for $name is invalid. Restore the tracked manifest from the checkout."
+        }
+    }
+    $missingAssets = {
+        foreach ($name in $modelFiles) {
+            $file = Get-Item -LiteralPath (Join-Path $modelFolder $name) -ErrorAction SilentlyContinue
+            if ($file -isnot [IO.FileInfo] -or $file.Length -ne $manifest.files.$name.bytes) { $name }
+        }
+        if ($IncludeSample) {
+            $sample = Get-Item -LiteralPath (Join-Path $ProjectRoot '.dart_tool/voice_model/sample.pcm') -ErrorAction SilentlyContinue
+            if ($sample -isnot [IO.FileInfo] -or $sample.Length -eq 0) { 'sample.pcm' }
+        }
+    }
+    $missing = @(& $missingAssets)
+    if ($missing.Count -eq 0) { return }
+
+    $prepare = Join-Path $ProjectRoot 'tool/prepare_voice_model.py'
+    if (-not (Test-Path -LiteralPath $prepare -PathType Leaf)) {
+        throw 'The offline voice model preparation script is missing. Run from a complete checkout.'
+    }
+    $ErrorActionPreference = 'Continue'
+    if (Test-Path Variable:PSNativeCommandUseErrorActionPreference) {
+        $PSNativeCommandUseErrorActionPreference = $false
+    }
+    foreach ($command in @('python', 'python3', 'py')) {
+        $python = Get-Command $command -ErrorAction SilentlyContinue
+        if (-not $python) { continue }
+        $prefix = if ($command -eq 'py') { @('-3') }
+        & $python @prefix --version *> $null
+        if ($LASTEXITCODE -ne 0) { continue }
+
+        Write-Host "[run] restoring offline voice assets ($($missing -join ', '))"
+        & $python @prefix $prepare | ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Offline voice model preparation failed (exit $LASTEXITCODE). Check the output, then rerun the launcher."
+        }
+        $missing = @(& $missingAssets)
+        if ($missing.Count -gt 0) {
+            throw "Offline voice preparation did not restore $($missing -join ', '). Run python tool/prepare_voice_model.py from the repository root and retry."
+        }
+        return
+    }
+    throw 'Python 3 is required to restore the offline voice model. Install Python 3 or enable the Python launcher and retry.'
+}
+
+function Initialize-MomentumFlutterPackages {
+    param(
+        [Parameter(Mandatory)][string]$ProjectRoot,
+        [switch]$SkipPubGet
+    )
+
+    if ($SkipPubGet) {
+        if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot '.dart_tool/package_config.json') -PathType Leaf)) {
+            throw 'Flutter packages are missing. Rerun without -SkipPubGet to restore them.'
+        }
+        return
+    }
+    Push-Location -LiteralPath $ProjectRoot
+    try {
+        Write-Host '[run] fetching Flutter packages'
+        Invoke-MomentumFlutter -Arguments @('--no-version-check', '--suppress-analytics', 'pub', 'get') `
+            -Stage 'Flutter dependency restore' -Recovery 'Check package access and retry.'
+    } finally {
+        Pop-Location
+    }
 }
 
 function Invoke-MomentumFlutter {
@@ -83,4 +155,5 @@ function Invoke-MomentumFlutter {
     }
 }
 
-Export-ModuleMember -Function Assert-MomentumLaunchInputs, Invoke-MomentumFlutter
+Export-ModuleMember -Function Assert-MomentumLaunchInputs, Initialize-MomentumVoiceModel,
+    Initialize-MomentumFlutterPackages, Invoke-MomentumFlutter

@@ -29,6 +29,8 @@ try {
     $env:Path = "$fixture;$env:Path"
     Assert-Failure { Assert-MomentumLaunchInputs $fixture '../main.dart' } 'entry point is missing or invalid'
     Assert-Failure { Assert-MomentumLaunchInputs $fixture } 'manifest.json is missing or empty'
+    Assert-MomentumLaunchInputs $fixture -SkipVoiceModel
+    Assert-Failure { Initialize-MomentumFlutterPackages $fixture -SkipPubGet } 'Flutter packages are missing'
 
     $files = @{}
     foreach ($name in @('encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt')) {
@@ -41,6 +43,32 @@ try {
     Assert-Failure { Assert-MomentumLaunchInputs $fixture } 'manifest is unreadable'
     Set-Content -LiteralPath $manifest -Value (@{files = $files} | ConvertTo-Json -Depth 4)
     Assert-MomentumLaunchInputs $fixture
+
+    # Simulate a clean that removed a model file and the test audio sample.
+    $modelFile = Join-Path $assets 'encoder.int8.onnx'
+    Move-Item -LiteralPath $modelFile -Destination (Join-Path $fixture 'encoder.fixture')
+    $fixtureTool = Join-Path $fixture 'tool'
+    $fixtureVoiceCache = Join-Path $fixture '.dart_tool/voice_model'
+    New-Item -ItemType Directory -Path $fixtureTool, $fixtureVoiceCache | Out-Null
+    Set-Content -LiteralPath (Join-Path $fixtureTool 'prepare_voice_model.py') -Value '# Fixture'
+    Set-Content -LiteralPath (Join-Path $fixture 'python.cmd') -Value @'
+@echo off
+if "%~1"=="--version" exit /b 0
+copy /y "%~dp0encoder.fixture" "%~dp0assets\offline_voice\encoder.int8.onnx" >nul
+echo sample>"%~dp0.dart_tool\voice_model\sample.pcm"
+'@
+    Initialize-MomentumVoiceModel $fixture -IncludeSample
+    if (-not (Test-Path -LiteralPath $modelFile) -or
+        -not (Test-Path -LiteralPath (Join-Path $fixtureVoiceCache 'sample.pcm'))) {
+        throw 'The launcher did not restore the missing voice assets.'
+    }
+    Set-Content -LiteralPath (Join-Path $fixture 'python.cmd') -Value @'
+@if "%~1"=="--version" exit /b 0
+@exit /b 23
+'@
+    Initialize-MomentumVoiceModel $fixture -IncludeSample
+    Remove-Item -LiteralPath (Join-Path $fixtureVoiceCache 'sample.pcm')
+    Assert-Failure { Initialize-MomentumVoiceModel $fixture -IncludeSample } 'model preparation failed (exit 23)'
 
     $env:FLUTTER_JDK_DIR = Join-Path $fixture 'missing-jdk'
     Assert-Failure { Assert-MomentumLaunchInputs $fixture -Android } 'FLUTTER_JDK_DIR does not point to a JDK'

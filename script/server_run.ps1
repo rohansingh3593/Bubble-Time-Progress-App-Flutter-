@@ -140,6 +140,9 @@ if (-not (Test-Path -LiteralPath $requirementsPath)) {
 }
 
 if (-not (Test-Path -LiteralPath $venvPython)) {
+    if ($SkipInstall) {
+        throw "Backend environment $VenvName was not found. Rerun without -SkipInstall to recreate it and install dependencies."
+    }
     Write-Host "[run] creating Python environment $VenvName"
     Invoke-SystemPython -Arguments @("-m", "venv", $venvPath)
     Write-Host "[ok] created Python environment $VenvName"

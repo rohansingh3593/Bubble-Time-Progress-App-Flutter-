@@ -181,21 +181,20 @@ void main() {
     await _mount(tester, store);
     await tapVisible(tester, find.text('Reminder settings'));
     final frequency = find.byType(DropdownButtonFormField<int>);
+    final dropdown = find.byType(DropdownButton<int>);
     final reminders = find.widgetWithText(SwitchListTile, 'Quote reminders');
     expect(find.byType(SwitchListTile), findsOneWidget);
     expect(
         find.text('Background notifications are unavailable.'), findsOneWidget);
-    expect(
-        tester
-            .widget<DropdownButton<int>>(find.byType(DropdownButton<int>))
-            .value,
-        15);
+    expect(tester.widget<DropdownButton<int>>(dropdown).value, 15);
 
     await tapAndWaitForHive(
       tester,
       reminders,
-      () => store.getMottoReminderSettings().popupEnabled,
-      expected: 'Reminders become enabled',
+      () =>
+          store.getMottoReminderSettings().popupEnabled &&
+          tester.widget<DropdownButton<int>>(dropdown).onChanged != null,
+      expected: 'Reminders are saved and the frequency picker is enabled',
     );
     await tapVisible(tester, frequency);
     expect(find.text('1 hour').hitTestable(), findsOneWidget);
@@ -210,11 +209,7 @@ void main() {
     await tapVisible(tester, find.text('Reminder settings'));
     expect(tester.widget<SwitchListTile>(reminders).value, isTrue);
     expect(store.getMottoReminderSettings().activeOnly, isFalse);
-    expect(
-        tester
-            .widget<DropdownButton<int>>(find.byType(DropdownButton<int>))
-            .value,
-        120);
+    expect(tester.widget<DropdownButton<int>>(dropdown).value, 120);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

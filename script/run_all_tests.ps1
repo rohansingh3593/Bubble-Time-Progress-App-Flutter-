@@ -79,6 +79,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($LiveSpeech -and -not $DeviceId) { throw '-LiveSpeech requires an explicit emulator -DeviceId.' }
+Import-Module (Join-Path $PSScriptRoot 'LaunchChecks.psm1') -Force
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $runDirectory = Join-Path $projectRoot ('build/test-runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $runDirectory -Force | Out-Null
@@ -150,7 +151,7 @@ try {
         Record-Suite 'backend-source' 'BLOCKED' 'Python 3 and Git are required.'
     }
     else {
-        $arguments = $launcherArguments + @((Join-Path $PSScriptRoot 'run.ps1'), '-SkipDependencyInstall', '-SkipFlutterTest')
+        $arguments = $launcherArguments + @((Join-Path $PSScriptRoot 'run.ps1'), '-BackendTestDependencies', '-SkipFlutterTest')
         Invoke-TestSuite 'backend-source' $powerShell $arguments
     }
 
@@ -182,28 +183,15 @@ try {
     $backendPython = if ($isWindowsHost) { '.venv_backend/Scripts/python.exe' }
         else { '/tmp/momentum_backend_venv/bin/python' }
     if (Test-Path -LiteralPath $backendPython -PathType Leaf) {
-        Invoke-TestSuite 'backend-sync' (Resolve-Path -LiteralPath $backendPython).Path @('-m', 'unittest', 'discover', '-s', 'backend', '-v')
+        Invoke-TestSuite 'backend-sync' (Resolve-Path -LiteralPath $backendPython).Path @('-m', 'pytest', '-v', 'backend')
     }
     else {
-        Record-Suite 'backend-sync' 'BLOCKED' 'Run script/run.ps1 to prepare the backend environment.'
+        Record-Suite 'backend-sync' 'BLOCKED' 'The backend test environment could not be prepared. See the backend-source result.'
     }
 
     if (-not $flutter) {
         Record-Suite 'flutter-and-android' 'BLOCKED' 'Flutter must be on PATH.'
     } else {
-        $modelPaths = @('assets/offline_voice/encoder.int8.onnx', 'assets/offline_voice/decoder.int8.onnx',
-            'assets/offline_voice/tokens.txt', '.dart_tool/voice_model/sample.pcm')
-        $missingModel = @($modelPaths | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
-        if ($missingModel.Count -gt 0) {
-            $modelPython = Get-Command python, python3 -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($modelPython) {
-                Invoke-TestSuite 'voice-model-prepare' $modelPython.Source @('tool/prepare_voice_model.py')
-            }
-            else {
-                Record-Suite 'voice-model-prepare' 'BLOCKED' 'Python is required to prepare the missing model files or sample.'
-            }
-        }
-
         if ($isWindowsHost) {
             $arguments = $launcherArguments + @((Join-Path $PSScriptRoot 'run_voice_assistant_tests.ps1'))
             if ($DeviceId) { $arguments += @('-DeviceId', $DeviceId, '-InstallApks') }
@@ -214,14 +202,18 @@ try {
             Invoke-TestSuite 'flutter-and-android' $powerShell $arguments -BlockedExitCodes @(2)
         }
         else {
+            $voiceModelReady = $false
+            try {
+                Initialize-MomentumVoiceModel -ProjectRoot $projectRoot -IncludeSample
+                $voiceModelReady = $true
+            }
+            catch {
+                Record-Suite 'offline-voice-decoder' 'BLOCKED' $_.Exception.Message
+            }
             Invoke-TestSuite 'flutter-analysis' $flutter.Source @('analyze')
             Invoke-TestSuite 'flutter-tests' $flutter.Source @('test', 'test')
-            $missingModel = @($modelPaths | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
-            if ($missingModel.Count -eq 0) {
+            if ($voiceModelReady) {
                 Invoke-TestSuite 'offline-voice-decoder' $flutter.Source @('test', '--dart-define=RUN_NATIVE_VOICE_TEST=true', 'test/offline_voice_native_test.dart')
-            }
-            else {
-                Record-Suite 'offline-voice-decoder' 'BLOCKED' 'The offline model or public sample is missing.'
             }
             Record-Suite 'android-verification' 'BLOCKED' 'The Android device and APK audit runner requires Windows.'
         }
