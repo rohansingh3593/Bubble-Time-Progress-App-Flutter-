@@ -258,7 +258,7 @@ Use `.\script\activate.ps1 -Windows` for the native Windows app. For Chrome, run
 - This is usually a stale Gradle/Kotlin daemon or corrupted generated cache, often under `build\image_picker_android\kotlin`.
 - Run `.\script\activate.ps1 -AndroidEmulator -RunInCurrentTerminal` for hot reload. Use `.\script\android_activate.ps1` for a clean safe debug build, verified install, and launch. Run `flutter doctor -v` and fix the first reported JDK, SDK, or Gradle error before retrying.
 
-Run the tracked launchers in `script\` from the repository root. With no switches, `.\script\activate.ps1` restores packages, runs the Flutter tests, launches Chrome, and then attempts the optional Android launch. To prepare missing offline speech assets, run `python tool/prepare_voice_model.py` before launching.
+Run the tracked launchers in `script\` from the repository root. With no switches, `.\script\activate.ps1` restores packages, runs the Flutter tests, launches Chrome, and then attempts the optional Android launch. The Windows and Android launchers restore missing offline speech assets using Python. Before a direct Windows or Android Flutter build, run `python tool/prepare_voice_model.py` if these assets are missing.
 
 ### Clean local project files
 
@@ -303,7 +303,7 @@ Sparse legacy records preserve fields omitted from the response. An explicit emp
 
 Use the protected GitHub Actions workflow in the [Android release runbook](docs/ANDROID_RELEASE.md).
 Once the production environment is configured, an authorized operator can stage
-a candidate from any computer with `./pro.ps1 -Commit <full-sha> -Bump patch -StageOnly`
+a candidate from any computer with `.\script\pro.ps1 -Commit <full-sha> -Bump patch -StageOnly`
 or use the GitHub Actions web interface. After historical upgrade verification
 and production approval, promote the tested candidate and download the APK and
 checksum from GitHub Releases.

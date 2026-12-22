@@ -26,6 +26,7 @@ function Initialize-AndroidTools {
     }
     $sdk = $android.sdk
     if (-not $sdk) { $sdk = $env:ANDROID_HOME }
+    if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
     if (-not $sdk) { $sdk = Join-Path $env:LOCALAPPDATA 'Android/sdk' }
     $script:Sdk = [IO.Path]::GetFullPath($sdk)
     $env:ANDROID_HOME = $env:ANDROID_SDK_ROOT = $Sdk
@@ -39,10 +40,7 @@ function Initialize-AndroidTools {
     $script:AvdMarker = Join-Path $AndroidState 'dedicated-avd.json'
     $script:AppMarker = Join-Path $AndroidState 'android-app-owner.json'
     foreach ($path in @($AvdFolder, $AvdIni, $AvdMarker, $AppMarker)) { Assert-QaPath $path }
-    foreach ($tool in @($Adb, $Emulator, $AvdManager)) {
-        if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) { throw "Missing Android tool: $tool" }
-    }
-    $null = Get-Command java
+    if (-not (Test-Path -LiteralPath $Adb -PathType Leaf)) { throw "Missing Android tool: $Adb" }
 }
 
 function Invoke-Adb([string[]]$Arguments) {
@@ -50,6 +48,13 @@ function Invoke-Adb([string[]]$Arguments) {
 }
 
 function Assert-DedicatedAvd {
+    if (-not (Test-Path -LiteralPath $AvdMarker -PathType Leaf)) {
+        throw 'The dedicated Android QA emulator registration is missing. Run local_testing/scripts/run_android.ps1 to initialize fresh QA state.'
+    }
+    if (-not (Test-Path -LiteralPath $AvdIni -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $AvdFolder -PathType Container)) {
+        throw 'The registered Android QA emulator storage is incomplete. Close the QA emulator and move its remaining AVD files and ownership markers to a backup folder before recreating it.'
+    }
     $owner = Get-Content -LiteralPath $AvdMarker -Raw | ConvertFrom-Json
     $paths = @(Get-Content -LiteralPath $AvdIni | Where-Object { $_ -match '^path=' })
     if ($paths.Count -ne 1 -or [IO.Path]::GetFullPath($paths[0].Substring(5)) -ne $AvdFolder -or
@@ -82,18 +87,21 @@ function Assert-AndroidOffline {
 function Start-QaAvd([switch]$ShowEmulator) {
     $attached = @(Invoke-Checked $Adb @('devices'))
     $onPort = $attached | Where-Object { $_ -match ('^' + $Serial + '\s') }
-    if (-not (Test-Path -LiteralPath $AvdMarker)) {
-        if ((Test-Path -LiteralPath $AvdIni) -or (Test-Path -LiteralPath $AvdFolder) -or $onPort) {
-            throw 'An unowned AVD or device port already exists.'
+    if (-not (Test-Path -LiteralPath $AvdMarker -PathType Leaf)) {
+        if ((Test-Path -LiteralPath $AvdIni) -or (Test-Path -LiteralPath $AvdFolder) -or
+            (Test-Path -LiteralPath $AppMarker) -or $onPort) {
+            throw "The dedicated QA port $Serial or files exist without an AVD ownership marker. Close the old QA emulator and move remaining QA AVD files and ownership markers to a backup folder before retrying."
         }
+        if (-not (Test-Path -LiteralPath $AvdManager -PathType Leaf)) { throw "Missing Android tool: $AvdManager" }
         New-Item -ItemType Directory -Path $env:ANDROID_AVD_HOME -Force | Out-Null
         'no' | & $AvdManager create avd -n $Config.android.avd_name -k $Config.android.image -p $AvdFolder
-        if ($LASTEXITCODE -ne 0) { throw 'AVD creation failed. Verify the installed system image.' }
+        if ($LASTEXITCODE -ne 0) { throw 'AVD creation failed. Verify Java and the configured Android system image.' }
         @{avd=$Config.android.avd_name; image=$Config.android.image; port=$Config.android.port; commit=$Config.fixture_id} |
             ConvertTo-Json | Set-Content -LiteralPath $AvdMarker -Encoding UTF8
     }
     Assert-DedicatedAvd
     if (-not $onPort) {
+        if (-not (Test-Path -LiteralPath $Emulator -PathType Leaf)) { throw "Missing Android tool: $Emulator" }
         $arguments = @('-avd',$Config.android.avd_name,'-port',"$($Config.android.port)",
                        '-datadir',('"' + $AvdFolder + '"'),'-no-snapshot','-no-boot-anim')
         if (-not $ShowEmulator) { $arguments += '-no-window' }
@@ -272,6 +280,8 @@ function Get-QaApk([switch]$Rebuild) {
     $sourceId = Get-AppSourceId
     if ($Rebuild -or -not (Test-QaBuild $artifact $marker $sourceId)) {
         Write-Host 'Building the safe debug APK for Android QA. The first build may take several minutes.'
+        Initialize-QaFlutterPackages
+        Initialize-QaVoiceModel
         Invoke-Flutter (@('build','apk','--debug','--no-pub','--flavor','safe','--target','lib/main.dart') +
             $Defines) "android-build-$(Get-Stamp).log" | Out-Host
         Save-QaBuildProof $artifact $marker $sourceId

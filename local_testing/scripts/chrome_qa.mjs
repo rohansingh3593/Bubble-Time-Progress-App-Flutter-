@@ -475,16 +475,15 @@ async function checkApp(cdp, initial, rows) {
   await cdp.send('Page.navigate', { url: origin + '/' });
   let observed = [];
   let labels = [];
-  let errors = [];
   for (let attempt = 0; attempt < 24; attempt++) {
     await delay(750);
     await cdp.evaluate('Boolean(document.querySelector("flt-semantics-placeholder")?.click())');
     const tree = await cdp.send('Accessibility.getFullAXTree');
     labels = [...new Set(tree.nodes.map(node => node.name?.value).filter(value => typeof value === 'string' && value))];
     observed = names.filter(name => labels.some(label => label.includes(name)));
-    errors = labels.filter(label => label.includes('Momentum storage') || label.includes('could not open or back up'));
-    if ((observed.length && labels.some(label => label.includes('Today'))) || errors.length) break;
+    if (observed.length && labels.some(label => label.includes('Today'))) break;
   }
+  const errors = labels.filter(label => label.includes('Momentum storage') || label.includes('could not open or back up'));
   const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
   const screenshot = 'chrome-' + stamp + '.png';
   writeFileSync(safe(join(root, 'screenshots', screenshot)), Buffer.from(shot.data, 'base64'), { flag: 'wx' });

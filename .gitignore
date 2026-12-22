@@ -76,6 +76,7 @@ __pycache__/
 /screenshots/manual/
 /examine/
 /ci-results/
+/FreshRuns/
 /tool/ci/web/node_modules/
 /docs/ui_ux/phase09/**/*.jpg
 

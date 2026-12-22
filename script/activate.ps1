@@ -98,7 +98,8 @@ $projectRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Pr
 $ErrorActionPreference = 'Stop'
 try {
     Import-Module -Name (Join-Path $PSScriptRoot 'LaunchChecks.psm1')
-    Assert-MomentumLaunchInputs -ProjectRoot $projectRoot -Android:($AndroidEmulator -or $AndroidApks)
+    $android = $AndroidEmulator -or $AndroidApks
+    Assert-MomentumLaunchInputs -ProjectRoot $projectRoot -Android:$android -SkipVoiceModel:(-not ($Windows -or $android))
 }
 catch {
     Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red

@@ -46,7 +46,7 @@ An authorized operator needs GitHub access and either a browser or an authentica
 
 ```powershell
 gh auth login
-./pro.ps1 -Commit <reviewed-default-branch-sha> -Bump patch -StageOnly
+.\script\pro.ps1 -Commit <reviewed-default-branch-sha> -Bump patch -StageOnly
 ```
 
 Review the exact commit and reservation when approving staging. Flutter and Gradle compile the unsigned APK on a runner without a deployment environment. The protected signing job checks the uploaded artifact ID, SHA-256 digests, source commit, package, reserved version, and pinned toolchain before aligning the APK and loading the existing key. The signing step removes the temporary keystore on exit. Separate steps then check alignment, signature, and the production certificate fingerprint before staging. `build-provenance.json` binds the unsigned artifact ID, unsigned APK and provenance digests, build attempt, signing run and attempt, and signed candidate identity to the ledger. The draft contains the APK, `SHA256SUMS.txt`, `release.json`, `build-provenance.json`, and release notes for authorized repository writers. Reviewers obtain the test APK from that draft and compare its SHA-256 to the ledger before installing on an authorized disposable device.
@@ -56,7 +56,7 @@ For a performance-sensitive candidate, production reviewers must verify paired p
 Follow the [production release checklist](PRODUCTION_RELEASE_CHECKLIST.md) to archive the candidate's qualification artifacts and prepare the protected receipts while the candidate commit is the `main` tip. Independently review the source reports before setting `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` and `ANDROID_RELEASE_QUALIFICATION`. Dispatch promotion with the exact staged commit and both `stage_only` and `verify_only` clear. Obtain explicit owner approval for that deployment. The CLI equivalent is below.
 
 ```powershell
-./pro.ps1 -Commit <reviewed-default-branch-sha>
+.\script\pro.ps1 -Commit <reviewed-default-branch-sha>
 ```
 
 Promotion compares the GitHub asset digest to the staged ledger receipt and verifies the original successful staging run. It downloads and verifies every qualification source report and its independent approval before publishing the draft with the historical and qualification receipts. Verify the published APK against its `SHA256SUMS.txt` before distribution. The verified fingerprint, commit, and version are recorded in `release.json`.

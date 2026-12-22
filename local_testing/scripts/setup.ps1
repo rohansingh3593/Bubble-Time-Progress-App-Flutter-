@@ -5,6 +5,7 @@ Use-QaLock {
     Initialize-QaTools
     Assert-AppCheckout
 
+    if (-not $VoiceAssets) { Initialize-QaVoiceModel }
     $dest = Join-Path $AppRoot 'assets/offline_voice'
     $manifest = Get-Content -LiteralPath (Join-Path $dest 'manifest.json') -Raw | ConvertFrom-Json
     foreach ($name in @('encoder.int8.onnx','decoder.int8.onnx','tokens.txt')) {
@@ -26,7 +27,7 @@ Use-QaLock {
     }
 
     if (-not $SkipDependencies) {
-        Invoke-Flutter @('pub','get','--offline','--enforce-lockfile') "pub-get-$(Get-Stamp).log"
+        Initialize-QaFlutterPackages -RefreshDependencies
     }
     if (-not (Test-Path -LiteralPath (Join-Path $FixtureRoot 'manifest.json'))) {
         Invoke-Checked python @((Join-Path $Root 'scripts/generate_test_data.py'))

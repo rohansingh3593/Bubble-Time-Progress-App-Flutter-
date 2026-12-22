@@ -50,7 +50,7 @@ Replace C:\MomentumFonts with an existing Inter font cache directory.
 .\script\capture_screenshots.ps1 -OutputDirectory .\screenshots\phone\review -InventoryOnly
 
 .NOTES
-Run flutter pub get before capturing. See docs/SCREENSHOTS.md for font setup and the
+Restores Flutter packages when the package configuration is missing. See docs/SCREENSHOTS.md for font setup and the
 screen inventory. Capture output includes PNGs, manifests, index.html, and
 screenshot-inventory.md.
 #>
@@ -166,6 +166,7 @@ try {
         @($Palette)
     }
     $captureThemes = if ($Theme -eq 'both') { @('light', 'dark') } else { @($Theme) }
+    $packagesReady = Test-Path -LiteralPath '.dart_tool/package_config.json' -PathType Leaf
     foreach ($capturePalette in $capturePalettes) {
         $paletteOutput = Join-Path $OutputDirectory $capturePalette
         foreach ($captureVariant in $captureThemes) {
@@ -178,6 +179,11 @@ try {
                 }
                 Write-Host "Skipping completed capture: $capturePalette / $captureVariant"
                 continue
+            }
+            if (-not $packagesReady) {
+                Import-Module -Name (Join-Path $PSScriptRoot 'LaunchChecks.psm1')
+                Initialize-MomentumFlutterPackages -ProjectRoot $projectRoot
+                $packagesReady = $true
             }
             $arguments = @(
                 '--no-version-check', '--suppress-analytics', 'test', '--no-pub', 'tool/capture_screenshots_test.dart',

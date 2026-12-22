@@ -14,6 +14,9 @@ Skips virtual environment creation and pip installation.
 .PARAMETER SkipFlutterTest
 Skips the Flutter test suite.
 
+.PARAMETER BackendTestDependencies
+Also installs the locked dependencies needed by the backend test suite.
+
 .EXAMPLE
 .\script\run.ps1
 
@@ -32,7 +35,8 @@ on other hosts.
 [CmdletBinding()]
 param(
     [switch]$SkipDependencyInstall,
-    [switch]$SkipFlutterTest
+    [switch]$SkipFlutterTest,
+    [switch]$BackendTestDependencies
 )
 
 $ErrorActionPreference = "Stop"
@@ -116,6 +120,9 @@ try {
     else {
         Invoke-Check -Label "Create the backend environment and install the dependency lock" -Command {
             $installArguments = @("-m", "pip", "install", "--require-hashes", "--only-binary=:all:", "-r", "backend/requirements.txt")
+            if ($BackendTestDependencies) {
+                $installArguments += @("-r", "backend/requirements-ci.txt")
+            }
             if ($isWindowsHost) {
                 Invoke-Python -Arguments @("-m", "venv", ".venv_backend")
                 Invoke-Native -FilePath .\.venv_backend\Scripts\python.exe -Arguments $installArguments

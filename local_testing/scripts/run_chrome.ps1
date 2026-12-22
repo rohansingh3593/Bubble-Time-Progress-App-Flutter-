@@ -32,8 +32,17 @@ if (-not $BuildOnly -and -not $Chrome) { throw 'Google Chrome is required. Suppl
 
 Use-QaLock {
     Assert-AppCheckout
-    $null = Get-VerifiedBaseline
-    if ($Watch) { Initialize-QaTools; return }
+    $hasBaseline = Test-Path -LiteralPath (Get-BaselineFolder)
+    if ($hasBaseline) {
+        $null = Get-VerifiedBaseline
+    } else {
+        Initialize-QaTools
+        $null = Initialize-QaBaseline
+    }
+    if ($Watch) {
+        if ($hasBaseline) { Initialize-QaTools }
+        return
+    }
     $output = if ($BuildOnly) { $BuildOnly } else { 'chrome-app' }
     $site = Join-Path $Root "workspace/$output"
     $proofName = if ($output -eq 'chrome-app') { 'chrome-web-build.json' } else { "$output.json" }
@@ -43,10 +52,8 @@ Use-QaLock {
     $main = Join-Path $site 'main.dart.js'
     $sourceId = Get-AppSourceId
     if ($Rebuild -or -not (Test-QaBuild $main $proof $sourceId)) {
-        Initialize-QaTools
-        if ($RefreshDependencies) {
-            Invoke-Flutter @('pub','get','--offline','--enforce-lockfile') "chrome-pub-get-$(Get-Stamp).log"
-        }
+        if ($hasBaseline) { Initialize-QaTools }
+        Initialize-QaFlutterPackages -RefreshDependencies:$RefreshDependencies
         Invoke-Flutter (@('build','web','--no-pub','--no-web-resources-cdn','--output',$site) + $Defines) "chrome-build-$(Get-Stamp).log"
         Save-QaBuildProof $main $proof $sourceId
     }

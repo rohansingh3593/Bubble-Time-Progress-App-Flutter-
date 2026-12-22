@@ -8,7 +8,7 @@ $link = Join-Path $fixture 'build/output/nested/junction'
 
 try {
     foreach ($directory in @('script', 'tool', 'build/output/nested', 'build/test-runs',
-            '.dart_tool/voice_model', '.venv_backend', 'screenshots/phone')) {
+            '.dart_tool/voice_model', '.venv_backend', 'screenshots/phone', 'FreshRuns/example')) {
         New-Item -ItemType Directory -Path (Join-Path $fixture $directory) -Force | Out-Null
     }
     New-Item -ItemType Directory -Path $unrelated | Out-Null
@@ -16,6 +16,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $project 'tool/clean_project.py') -Destination (Join-Path $fixture 'tool')
     $generated = Join-Path $fixture 'build/output/nested/generated.txt'
     $report = Join-Path $fixture 'build/test-runs/report.txt'
+    $runnerLog = Join-Path $fixture 'FreshRuns/example/script.log'
     $sample = Join-Path $fixture '.dart_tool/voice_model/sample.pcm'
     $protected = Join-Path $unrelated 'tasks.hive'
     $rootEnv = Join-Path $fixture '.env'
@@ -32,9 +33,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the nested Git fixture.' }
     Set-Content -LiteralPath (Join-Path $fixture 'pubspec.yaml') 'name: cleanup_fixture'
     Set-Content -LiteralPath (Join-Path $fixture '.gitignore') @(
-        '/build/', '/.dart_tool/', '/.venv_backend/', '/screenshots/', '.env', '.env.*', '*.log'
+        '/build/', '/.dart_tool/', '/.venv_backend/', '/screenshots/', '/FreshRuns/', '.env', '.env.*', '*.log'
     )
-    foreach ($file in @($generated, $report, $sample, $protected, $rootEnv, $nestedEnv,
+    foreach ($file in @($generated, $report, $runnerLog, $sample, $protected, $rootEnv, $nestedEnv,
             $virtualenv, $artifact, $tracked, $log, $scratch, $other, $nestedFile)) {
         Set-Content -LiteralPath $file 'synthetic fixture'
     }
@@ -55,7 +56,7 @@ try {
     foreach ($file in @($log, $generated)) {
         if (Test-Path -LiteralPath $file) { throw "Half cleanup left $file" }
     }
-    foreach ($file in @($report, $sample, $protected, $rootEnv, $nestedEnv, $virtualenv,
+    foreach ($file in @($report, $runnerLog, $sample, $protected, $rootEnv, $nestedEnv, $virtualenv,
             $tracked, $scratch, $other, $nestedFile, $artifact, $link)) {
         if (-not (Test-Path -LiteralPath $file)) { throw "Half cleanup removed $file" }
     }
@@ -70,7 +71,7 @@ try {
     if (-not (Test-Path -LiteralPath $rootEnv)) { throw 'Invalid selection removed other files.' }
 
     & $launcher -Mode Full -AdditionalPath 'scratch notes.txt'
-    foreach ($file in @($report, $sample, $rootEnv, $nestedEnv, $virtualenv, $scratch, $artifact, $link)) {
+    foreach ($file in @($report, $runnerLog, $sample, $rootEnv, $nestedEnv, $virtualenv, $scratch, $artifact, $link)) {
         if (Test-Path -LiteralPath $file) { throw "Full cleanup left $file" }
     }
     foreach ($file in @($protected, $tracked, $other, $nestedFile)) {

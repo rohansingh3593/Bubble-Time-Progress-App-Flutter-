@@ -10,13 +10,15 @@ Use-QaLock {
     Assert-WindowsClosed
     Initialize-QaTools
     Assert-AppCheckout
-    $baseline = Get-VerifiedBaseline
+    $baseline = Initialize-QaBaseline
     $runner = Join-Path $AppRoot 'build/windows/x64/runner/Debug'
     $exe = Join-Path $runner $Config.windows.runner
     $build = Join-Path $Root 'workspace/windows-build.json'
     Assert-QaPath $build
     $sourceId = Get-AppSourceId
     if ($Rebuild -or -not (Test-QaBuild $exe $build $sourceId)) {
+        Initialize-QaFlutterPackages
+        Initialize-QaVoiceModel
         Invoke-Flutter (@('build','windows','--debug','--no-pub') + $Defines) "windows-build-$(Get-Stamp).log"
         Save-QaBuildProof $exe $build $sourceId
     }

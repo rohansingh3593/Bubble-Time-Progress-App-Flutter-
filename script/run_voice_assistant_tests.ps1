@@ -4,8 +4,8 @@ Runs the Momentum Voice Assistant verification suite and writes case results.
 
 .DESCRIPTION
 Run the examples from the repository root. Checks Flutter and ADB, runs analysis and
-the host Flutter tests, verifies the model files, and builds and inspects safe debug and
-release APKs when prerequisites are present. Android integration checks require an
+the host Flutter tests, verifies the model files, and inspects safe debug and upgrade
+QA release APKs when prerequisites are present. Android integration checks require an
 explicit disposable emulator and installation approval. Live recording cases
 require an operator. Reports and logs go under examine/voice_assistant/runs/<timestamp>.
 
@@ -17,8 +17,8 @@ Runs the native recording, lifecycle, silence, and repeated-command tests. Wait 
 operator prompts and speak the requested phrases.
 
 .PARAMETER PrepareModel
-Runs tool/prepare_voice_model.py to download and verify the offline speech model and
-prepare the public sample used by the native decoder check.
+Reruns tool/prepare_voice_model.py to verify and prepare the offline model and public
+decoder sample. The runner also prepares these files automatically when missing.
 
 .PARAMETER InstallApks
 Offers to install the verified standalone debug APK on the selected emulator.
@@ -46,7 +46,7 @@ Use the serial of a disposable emulator from adb devices -l.
 
 .NOTES
 Requires Flutter. Android checks use the SDK and ADB. Model preparation requires
-Python 3. See examine/voice_assistant/DEVICE_VERIFICATION.md for the manual checklist.
+Python 3. The test case matrix describes the manual verification steps.
 Exit 0 indicates no recorded automated failures or blockers. Exit 1 indicates an
 automated failure or runner error. Exit 2 indicates blockers without failures.
 #>
@@ -67,11 +67,12 @@ if (($LiveSpeech -or $InstallApks) -and -not $DeviceId) {
     throw '-LiveSpeech and -InstallApks require an explicit emulator -DeviceId.'
 }
 Import-Module (Join-Path $PSScriptRoot 'VoiceAndroidQa.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'LaunchChecks.psm1') -Force
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $qa = Join-Path $project 'examine/voice_assistant'
 $run = Join-Path $qa ('runs/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $run -Force | Out-Null
-$cases = Import-Csv -LiteralPath (Join-Path $qa 'TEST_CASES.csv') -Encoding UTF8
+$cases = Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'voice_assistant_cases.csv') -Encoding UTF8
 $byId = @{}
 foreach ($case in $cases) { $byId[$case.Id] = $case }
 $script:failed = $false
@@ -212,7 +213,7 @@ function Confirm-Deployment($Message) {
 
 function Verify-Apk($Id, $Apk, $Build, $ExpectedPackage) {
     if ($Build.Exit -ne 0 -or -not (Test-Path -LiteralPath $Apk -PathType Leaf)) {
-        Set-Result $Id 'FAIL' 'Build failed or did not produce the expected safe-flavor APK.' $Build.Log $Build.Time 'Windows host' "Build exit $($Build.Exit)"
+        Set-Result $Id 'FAIL' 'Build failed or did not produce the expected APK.' $Build.Log $Build.Time 'Windows host' "Build exit $($Build.Exit)"
         return $false
     }
     try {
@@ -286,11 +287,22 @@ try {
 
     $dependencies = Invoke-Logged 'flutter-pub-get' $flutter @('pub', 'get')
     if ($dependencies.Exit -ne 0) { throw "Dependency resolution failed. See $($dependencies.Log)." }
+    $modelPreparationLog = ''
     if ($PrepareModel) {
         $python = Get-Command python -ErrorAction SilentlyContinue
         if (-not $python) { throw 'Python is required with -PrepareModel.' }
         $prepared = Invoke-Logged 'prepare-voice-model' $python.Source @('tool/prepare_voice_model.py')
         if ($prepared.Exit -ne 0) { throw "Model preparation failed. See $($prepared.Log)." }
+    }
+    else {
+        try {
+            Initialize-MomentumVoiceModel -ProjectRoot $project -IncludeSample
+        }
+        catch {
+            $modelPreparationLog = Join-Path $run 'prepare-voice-model.log'
+            Set-Content -LiteralPath $modelPreparationLog -Value $_.Exception.Message -Encoding UTF8
+            Write-Warning $_.Exception.Message
+        }
     }
     $manifestPath = 'assets/offline_voice/manifest.json'
     $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
@@ -312,14 +324,14 @@ try {
         Run-FlutterTests 'native-decoder' @('--dart-define=RUN_NATIVE_VOICE_TEST=true',
             'test/offline_voice_native_test.dart') 'VA_HOST_004'
     } else {
-        Set-Result 'VA_HOST_004' 'BLOCKED' 'Verified model and bundled public sample are required. Use -PrepareModel.'
+        Set-Result 'VA_HOST_004' 'BLOCKED' 'Verified model and bundled public sample are required. Review model preparation and rerun with -PrepareModel.' $modelPreparationLog
     }
 
     $verifiedApks = @{}
     foreach ($buildMode in @('debug', 'release')) {
         $id = if ($buildMode -eq 'debug') { 'VA_RELEASE_001' } else { 'VA_RELEASE_002' }
         if ($missingModel.Count -gt 0) {
-            Set-Result $id 'BLOCKED' 'Prepare the verified offline model before building.' '' '' 'Windows host' ($missingModel -join ', ')
+            Set-Result $id 'BLOCKED' 'Prepare the verified offline model before building.' $modelPreparationLog '' 'Windows host' ($missingModel -join ', ')
             continue
         }
         if (-not $sdk) {
@@ -345,7 +357,7 @@ try {
 
     if ($device -and $missingModel.Count -gt 0) {
         foreach ($id in $androidIds) {
-            Set-Result $id 'BLOCKED' 'Prepare the verified offline model before running integration tests.' '' '' $script:deviceLabel
+            Set-Result $id 'BLOCKED' 'Prepare the verified offline model before running integration tests.' $modelPreparationLog '' $script:deviceLabel
         }
     } elseif ($device) {
         if (Confirm-Deployment "Run the verified development APK on $($script:deviceLabel)?") {

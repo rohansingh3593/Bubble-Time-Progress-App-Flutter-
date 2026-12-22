@@ -17,7 +17,7 @@ HALF_BUILD_ROOTS = (
     "tools/data_recovery/__pycache__",
 )
 HALF_KEEP_ROOTS = (
-    "build/reports", "build/test-runs", "build/test-dependencies", "graphify-out", "screenshots",
+    "build/reports", "build/test-runs", "build/test-dependencies", "FreshRuns", "graphify-out", "screenshots",
     "examine/voice_assistant", "assets/offline_voice", "test1",
 )
 LOCAL_DIRECTORY = re.compile(r"(?:\.venv.*|venv|\.android|\.idea|\.vscode|\.codex|\.claude|\.copilot|\.cursor)$", re.I)
