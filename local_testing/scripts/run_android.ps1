@@ -6,7 +6,7 @@ Use-QaLock {
     Initialize-AndroidTools
     Assert-AppCheckout
     if ($CaptureOnly) { Save-AndroidEvidence; return }
-    $baseline = Get-VerifiedBaseline
+    $baseline = Initialize-QaBaseline
     $apk = Get-QaApk -Rebuild:$Rebuild
     Start-QaAvd -ShowEmulator:(-not $Headless)
     Register-QaAndroidApp $apk -Reinstall:$Rebuild

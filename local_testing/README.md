@@ -11,16 +11,7 @@ Open Windows PowerShell in `local_testing` inside the app repository. Install Gi
 .\scripts\seed_test_data.ps1
 ```
 
-Setup uses the Flutter package cache and verifies the offline speech files. Supply an existing model-assets folder with `setup.ps1 -VoiceAssets <directory>`. If setup reports missing assets or dependencies on a fresh machine, prepare them in the app checkout and rerun setup.
-
-```powershell
-Push-Location ..
-python .\tool\prepare_voice_model.py
-flutter pub get
-Pop-Location
-.\scripts\setup.ps1
-.\scripts\seed_test_data.ps1
-```
+Setup restores locked Flutter packages from the local cache when available and downloads any missing packages. It also prepares and verifies the pinned offline speech model. Supply an existing model-assets folder with `setup.ps1 -VoiceAssets <directory>`.
 
 ## Launch
 
@@ -30,7 +21,7 @@ Pop-Location
 | Android | `.\scripts\run_android.ps1` | Java, Android SDK, emulator acceleration, and the system image in `artifacts/config/local_test_config.json`. The launcher uses the dedicated emulator and `com.example.momentum.dev`. |
 | Native Windows | `.\scripts\run_windows.ps1` | Windows Sandbox and a Flutter-supported Visual Studio C++ toolchain. Close Momentum inside the sandbox before closing the sandbox window. |
 
-The first launch seeds the platform’s QA database. Later launches retain changes. For Android, `-Headless` captures evidence without opening an emulator window, `-CaptureOnly` captures the current screen, and `stop_android.ps1` shuts down the dedicated emulator. Close the Chrome QA window before taking a headless screenshot or changing its database.
+The first launch rebuilds a missing synthetic Hive baseline and seeds the platform’s QA database. Later launches retain changes. For Android, `-Headless` captures evidence without opening an emulator window, `-CaptureOnly` captures the current screen, and `stop_android.ps1` shuts down the dedicated emulator. Close the Chrome QA window before taking a headless screenshot or changing its database.
 
 From the repository root, `.\local_testing\scripts\android_common.ps1` also starts the Android QA launcher and accepts the same switches as `run_android.ps1`.
 
@@ -75,4 +66,8 @@ The default suite runs fixture, Hive, and Flutter tests. Add `-Windows` on a sup
 
 Use `verify_isolation.ps1 -CaptureBaseline` before a new audit when the application checkout has intentionally changed. The capture archives the prior comparison snapshot when one exists.
 
-Logs, reports, screenshots, build outputs, backups, device images, and browser profiles are generated under local ignored directories. Close the QA app windows and stop the dedicated Android emulator before removing generated data.
+## After cleaning ignored files
+
+Close the QA app windows and stop the dedicated Android emulator before running `git clean -fdX`. That command can delete QA runtime changes, named backups, the browser profile, and the dedicated emulator's files. Copy any QA backups you need outside the checkout first. If cleanup ran while the dedicated QA emulator was open, close that emulator window before running the launcher again.
+
+Rerun the platform launcher or the setup commands above to recreate generated dependencies and the synthetic baseline. Use `verify_isolation.ps1 -CaptureBaseline` to start a new isolation audit if its earlier report was removed.
