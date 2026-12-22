@@ -38,6 +38,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - path: assets/local_web/
+      platforms:
+        - android
     - path: assets/offline_voice/
       platforms:
         - android

@@ -7,6 +7,12 @@ A modern **Flutter-based mobile application** that visualizes **time progress** 
 
 ## 🚀 Features
 
+### Local Web for Android
+
+Open **More → Local Web → Start Local Web** on your phone. On a laptop connected to the same trusted Wi-Fi or phone hotspot, open the displayed HTTP address and enter the eight-digit code. You can plan your week, add tasks and check off tasks or routines. The phone serves the page and saves changes locally. No laptop server or cloud account is needed.
+
+Keep Momentum in the foreground. Use only a private network you trust because the connection is unencrypted. See [setup, data limits and device checks](docs/local-web.md).
+
 ### 📅 Year View
 
 * Displays all **365/366 days** as bubbles

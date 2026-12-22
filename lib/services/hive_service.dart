@@ -34,6 +34,7 @@ import '../services/sync_service.dart';
 import '../utils/task_time_utils.dart';
 
 part 'cloud_conflict_resolution.dart';
+part 'local_web_tasks.dart';
 
 enum CloudSyncState {
   disconnected,
@@ -168,6 +169,7 @@ class HiveService {
     _dailyJournalCategory,
   ];
   late Box<List> _box;
+  bool _localStoreReady = false;
   final _cloudState = ValueNotifier(CloudSyncState.disconnected);
   ValueListenable<CloudSyncState> get cloudSyncState => _cloudState;
   final _cloudCredentialState =
@@ -210,6 +212,7 @@ class HiveService {
   String get _snapshotBoxName => '${boxName}_cloud_snapshot_v2';
 
   Future<void> init({String? storagePath}) async {
+    _localStoreReady = false;
     if (!Hive.isAdapterRegistered(1)) {
       Hive.registerAdapter(TaskStepAdapter());
     }
@@ -269,6 +272,7 @@ class HiveService {
       rethrow;
     }
     _cloudSessionRestoration = _restoreCloudSyncSession(box);
+    _localStoreReady = true;
   }
 
   static const _pendingCloudPrefix = '__cloud_pending__';

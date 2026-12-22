@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" translate="no" spellcheck="false">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Momentum · Local Web</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="mark" viewBox="0 0 36 36">
+        <ellipse cx="19" cy="6" rx="8" ry="5" fill="#ee9663" transform="rotate(9 19 6)"/>
+        <ellipse cx="15" cy="16" rx="12" ry="5.5" fill="#efbd58" transform="rotate(-5 15 16)"/>
+        <ellipse cx="18" cy="27" rx="16" ry="7" fill="#296354"/>
+      </symbol>
+      <symbol id="arrow" viewBox="0 0 24 24">
+        <path d="M5 12h14m-6-6 6 6-6 6"/>
+      </symbol>
+      <symbol id="phone" viewBox="0 0 24 24">
+        <rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>
+      </symbol>
+      <symbol id="landscape" viewBox="0 0 460 345">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1">
+            <stop stop-color="#e2ede3"/><stop offset="1" stop-color="#fff2d2"/>
+          </linearGradient>
+          <linearGradient id="light" x2=".45" y2="1">
+            <stop stop-color="#fff" stop-opacity=".3"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#1d3430" stop-opacity=".12"/>
+          </linearGradient>
+          <pattern id="speckles" width="23" height="17" patternUnits="userSpaceOnUse" fill="#183430">
+            <circle cx="3" cy="4" r=".9"/><circle cx="12" cy="12" r=".7"/><circle cx="20" cy="8" r=".6"/>
+          </pattern>
+          <path id="base" d="M119 261C111 237 164 222 229 218C293 214 348 237 337 259C326 287 134 294 119 261Z"/>
+          <path id="middle" d="M169 197C160 174 208 158 259 159C310 159 333 194 309 209C286 223 179 222 169 197Z"/>
+          <path id="top" d="M176 142C161 121 185 100 213 99C247 96 274 116 260 139C247 160 191 166 176 142Z"/>
+        </defs>
+        <path fill="url(#sky)" d="M0 0h460v345H0z"/>
+        <circle cx="340" cy="86" r="44" fill="#ffce82"/>
+        <path d="M0 175Q89 102 168 155T317 154T460 125V345H0" fill="#cadfc9"/>
+        <path d="M0 198Q71 155 180 189T359 182T460 172V345H0" fill="#9bc1ac"/>
+        <path d="M0 171Q93 161 201 235L0 275M460 192Q405 188 322 246L460 285" fill="#659586"/>
+        <path d="M0 229Q161 255 267 239T460 226V345H0" fill="#ebd6b1"/>
+        <path d="M0 258Q74 235 175 254T325 258T460 257V345H0" fill="#f3e7ce"/>
+        <path d="M63 84q10-2 15 6 5-9 13-10m8-18q7 0 11 5 4-7 11-7" fill="none" stroke="#426655" stroke-width="2.5" stroke-linecap="round"/>
+        <ellipse cx="250" cy="275" rx="128" ry="14" fill="#7e6a47" opacity=".18"/>
+        <use href="#base" fill="#2d695b"/><use href="#base" fill="url(#light)"/>
+        <use href="#middle" fill="#ec9e71"/><use href="#middle" fill="url(#light)"/>
+        <use href="#top" fill="#f4bb48"/><use href="#top" fill="url(#light)"/>
+        <path fill="#567f71" d="M0 321C21 291 56 281 72 298S53 328 0 331M400 292C413 278 448 280 447 294S388 306 400 292"/>
+        <path fill="#d38d69" d="M70 313Q86 298 101 313T70 313"/>
+        <path fill="url(#speckles)" opacity=".14" d="M0 0h460v345H0z"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <header>
+    <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg>Momentum</div>
+    <span id="channel">Local Web</span>
+    <div id="session" hidden>
+      <span class="connected"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#phone"/></svg> Connected</span>
+      <button id="disconnect" class="outline">Disconnect</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="pairing">
+      <div class="art"><svg viewBox="0 0 460 345" aria-hidden="true"><use href="#landscape"/></svg></div>
+      <form id="pair" autocomplete="off">
+        <p class="eyebrow">Local Web</p>
+        <h1>Pair your phone</h1>
+        <p>Open <strong>More → Local Web</strong> in Momentum and enter the code shown on your phone.</p>
+        <label for="code">One-time code</label>
+        <input id="code" type="text" pattern="[0-9]{8}" maxlength="8" inputmode="numeric" placeholder="00000000" title="Enter all 8 digits" required>
+        <p id="pair-error" role="alert"></p>
+        <button class="primary">Connect <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></button>
+        <p class="hint">Use a trusted Wi-Fi network or personal hotspot. This local HTTP connection is unencrypted.</p>
+      </form>
+    </section>
+
+    <section id="planner" hidden>
+      <div class="heading">
+        <div>
+          <p class="eyebrow" id="month"></p>
+          <h1 id="day" tabindex="-1"></h1>
+        </div>
+        <div class="controls">
+          <button id="today" class="outline">Today</button>
+          <button id="previous" class="outline" aria-label="Previous week"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+          <button id="next" class="outline" aria-label="Next week"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>
+        </div>
+      </div>
+      <nav id="week" aria-label="Select a day"></nav>
+      <p id="error" role="alert"></p>
+      <div class="columns">
+        <section class="panel agenda">
+          <div class="controls">
+            <h2>Schedule</h2>
+            <button class="primary" id="add"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add task</button>
+          </div>
+          <div class="filters" aria-label="Filter tasks" role="group">
+            <button aria-pressed="true">All</button>
+            <button aria-pressed="false">Open</button>
+            <button aria-pressed="false">Done</button>
+          </div>
+          <ul id="tasks"></ul>
+          <p id="empty"></p>
+        </section>
+        <aside class="panel summary">
+          <svg class="scene" preserveAspectRatio="xMidYMid slice" aria-hidden="true" viewBox="0 0 460 345"><use href="#landscape"/></svg>
+          <div class="summary-body">
+            <p class="eyebrow">Daily progress</p>
+            <div id="progress" aria-live="polite"><strong id="percent"></strong><span id="total"></span></div>
+            <div id="breakdown"></div>
+          </div>
+        </aside>
+      </div>
+      <p class="hint">Keep Momentum open on your phone. Reloading this page requires a new pairing code.</p>
+    </section>
+  </main>
+
+  <dialog id="editor" aria-labelledby="new-heading">
+    <form id="new-task" autocomplete="off">
+      <h2 id="new-heading">Add task</h2>
+      <p id="for-day"></p>
+      <label for="title">Task name</label>
+      <input id="title" type="text" maxlength="160" pattern=".*\S.*" title="Enter a task name" required autofocus>
+      <label for="hour">Time</label>
+      <select id="hour"><option value="">Any time</option></select>
+      <div class="fields">
+        <label>Category<select id="category"><option>Personal</option><option>Work</option></select></label>
+        <label>Priority<select id="priority"><option>Low</option><option selected>Medium</option><option>High</option></select></label>
+      </div>
+      <p id="save-error" role="alert"></p>
+      <div class="controls"><button class="outline" type="button" id="cancel">Cancel</button><button class="primary">Save task</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

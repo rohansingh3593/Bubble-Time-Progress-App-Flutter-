@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../services/cloud_sync_credentials.dart';
 import '../services/hive_service.dart';
+import '../services/local_web_controller.dart';
 import '../services/offline_voice_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
@@ -26,6 +27,7 @@ import 'reward_money_history_view.dart';
 import 'motivation_motto_dashboard_view.dart';
 import 'voice_tasks_screen.dart';
 import 'cloud_conflicts_screen.dart';
+import 'local_web_view.dart';
 
 const _todayTaskPreviewLimit = 3;
 const _todayMaxWidth = 840.0;
@@ -702,8 +704,9 @@ class _PlanViewState extends State<PlanView> {
 }
 
 class MoreView extends StatefulWidget {
-  const MoreView({super.key, required this.service});
+  const MoreView({super.key, required this.service, this.localWeb});
   final HiveService service;
+  final LocalWebController? localWeb;
   @override
   State<MoreView> createState() => _MoreViewState();
 }
@@ -802,6 +805,13 @@ class _MoreViewState extends State<MoreView> {
         ),
       ],
       'Preferences': [
+        if (widget.localWeb case final controller?)
+          (
+            'Local Web',
+            'Use your laptop on the same Wi-Fi or phone hotspot',
+            Icons.devices_outlined,
+            open(() => LocalWebView(controller: controller))
+          ),
         (
           'Settings',
           'Appearance, text size, start screen and reminders',
@@ -830,6 +840,12 @@ class _MoreViewState extends State<MoreView> {
         () => JournalView(hiveService: service)
       ),
       (commandLabel, commandIcon, () => VoiceTasksScreen(hiveService: service)),
+      if (widget.localWeb case final controller?)
+        (
+          'Local Web',
+          Icons.devices_outlined,
+          () => LocalWebView(controller: controller)
+        ),
       (
         'Settings',
         Icons.settings_outlined,

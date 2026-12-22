@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,8 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'models/motivation_motto.dart';
 import 'services/hive_service.dart';
+import 'services/local_web_controller.dart';
+import 'screens/local_web_view.dart';
 import 'services/hive_migration_backup.dart';
 import 'services/local_recovery.dart';
 import 'services/recovery_diagnostics.dart';
@@ -418,6 +421,9 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
+  late final LocalWebController? _localWeb = !kIsWeb && Platform.isAndroid
+      ? LocalWebController(widget.hiveService)
+      : null;
   int _selectedIndex = 0;
   final _navigators = List.generate(4, (_) => GlobalKey<NavigatorState>());
   final _visited = <int>{};
@@ -444,6 +450,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _localWeb?.dispose();
     _mottoStorageListenable?.removeListener(_handleMottoStorageChanged);
     _mottoTimer?.cancel();
     super.dispose();
@@ -454,6 +461,11 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _localWeb?.stop();
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -558,7 +570,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                           1 => PlanView(service: widget.hiveService),
                           2 => ProductivityTimelineView(
                               hiveService: widget.hiveService),
-                          _ => MoreView(service: widget.hiveService),
+                          _ => MoreView(
+                              service: widget.hiveService, localWeb: _localWeb),
                         },
                       ),
                     ),
@@ -631,12 +644,16 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                 ),
               ),
             ]),
-            bottomNavigationBar: wide
-                ? null
-                : NavigationBar(
-                    selectedIndex: _selectedIndex,
-                    onDestinationSelected: _selectDestination,
-                    destinations: const [
+            bottomNavigationBar: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_localWeb case final controller?)
+                  LocalWebBar(controller: controller),
+                if (!wide)
+                  NavigationBar(
+                      selectedIndex: _selectedIndex,
+                      onDestinationSelected: _selectDestination,
+                      destinations: const [
                         NavigationDestination(
                             icon: Icon(Icons.today_outlined), label: 'Today'),
                         NavigationDestination(
@@ -648,6 +665,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                         NavigationDestination(
                             icon: Icon(Icons.grid_view), label: 'More'),
                       ]),
+              ],
+            ),
           ));
     });
   }
