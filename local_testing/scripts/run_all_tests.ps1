@@ -6,7 +6,7 @@ function Run-Suite([string]$Name, [scriptblock]$Work) {
     try { & $Work; $results[$Name] = 'PASS' }
     catch {
         $results[$Name] = "FAILED OR BLOCKED: $($_.Exception.Message)"
-        Write-Host $results[$Name]
+        Write-Host "[$Name] $($results[$Name])"
     }
 }
 Run-Suite 'Fixture schema and relationships' {
@@ -35,4 +35,9 @@ $report = Join-Path $Root "reports/test-run-$(Get-Stamp).json"
 Assert-QaPath $report
 New-Item -ItemType Directory -Path (Split-Path -Parent $report) -Force | Out-Null
 $results | ConvertTo-Json | Set-Content -LiteralPath $report -Encoding UTF8
-if ($results.Values -match '^FAILED OR BLOCKED') { throw 'One or more QA suites failed or were blocked. See the test-run report.' }
+Write-Host "QA suite report saved to $report"
+$failed = @($results.GetEnumerator() | Where-Object { $_.Value -like 'FAILED OR BLOCKED:*' })
+if ($failed.Count -gt 0) {
+    $details = $failed | ForEach-Object { "$($_.Key) ($($_.Value))" }
+    throw "[ERROR] $($details -join ' | ')"
+}

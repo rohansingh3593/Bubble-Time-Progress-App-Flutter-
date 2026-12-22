@@ -153,10 +153,12 @@ def main():
             pending.replace(path)
         else:
             check(manifest["files"] == records, "Fixture checksums differ. Review edits and use --refresh-manifest.")
+        report = {"result": "PASS", "anchor": str(anchor), "counts": COUNTS, **details}
+        report_path = ROOT / "reports" / "fixture-validation.json"
+        report_path.parent.mkdir(exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise SystemExit(f"FAIL: {error}") from error
-    report = {"result": "PASS", "anchor": str(anchor), "counts": COUNTS, **details}
-    (ROOT / "reports" / "fixture-validation.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
 
 
