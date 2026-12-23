@@ -53,9 +53,9 @@ If the QA emulator is already running, watch its serial directly with `.\script\
 2. Open **More → Local Web → Start Local Web**. Grant local network access if Android asks. If two interfaces appear, choose the address for the laptop's network.
 3. Type the **complete** `http://` address shown on the phone into the laptop's address bar. The port can change each time. Do not use localhost on your laptop.
 4. Enter the eight-digit code within five minutes. One browser can pair. Five wrong guesses end sharing.
-5. Keep Momentum in the foreground. You can navigate between tabs on your phone. The **Stop** button stays visible. A session ends when you tap Stop, disconnect from the laptop, put Momentum in the background, lock your phone or reach the one-hour limit. The app checks the selected interface every five seconds and stops when it disappears or changes address.
+5. Keep Momentum in the foreground. Momentum keeps the phone screen awake while sharing. You can navigate between tabs on your phone. A session ends when you tap Stop, disconnect from the laptop, put Momentum in the background, lock your phone or reach the one-hour limit. The app checks the selected interface every five seconds and stops when it disappears or changes address.
 
-Reloading the page loses the in-memory token. Stop sharing on the phone and start again for a new address and code. If the page will not open, try your own hotspot. Guest networks often prevent devices from reaching each other. The first version supports private IPv4 addresses on recognized Wi-Fi and hotspot interfaces. Some manufacturers use different interface names.
+Enter the code once per session. If sharing ends or you reload the browser tab, start Local Web again for a new address and code. If the page will not open, try your own hotspot. Guest networks often prevent devices from reaching each other. The first version supports private IPv4 addresses on recognized Wi-Fi and hotspot interfaces. Some manufacturers use different interface names.
 
 ## Data and privacy
 

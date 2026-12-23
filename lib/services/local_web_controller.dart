@@ -100,6 +100,7 @@ class LocalWebController extends ChangeNotifier {
         return;
       }
       _server = server;
+      unawaited(_setKeepScreenOn(true));
       _monitor =
           Timer.periodic(const Duration(seconds: 5), (_) => _check(server));
     } catch (_) {
@@ -136,9 +137,17 @@ class LocalWebController extends ChangeNotifier {
     }
   }
 
-  void stop() {
+  Future<void> _setKeepScreenOn(bool keepOn) async {
+    try {
+      await _channel.invokeMethod<void>('setKeepScreenOn', keepOn);
+    } catch (error) {
+      debugPrint('Local Web could not update the screen timeout: $error');
+    }
+  }
+
+  void stop([String message = 'Sharing stopped.']) {
     if (_server != null || _busy || _choices.isNotEmpty) {
-      _reset('Sharing stopped.');
+      _reset(message);
     }
   }
 
@@ -151,7 +160,10 @@ class LocalWebController extends ChangeNotifier {
     _busy = false;
     _message = message;
     _choices = [];
-    if (server != null) unawaited(server.stop());
+    if (server != null) {
+      unawaited(_setKeepScreenOn(false));
+      unawaited(server.stop());
+    }
     if (notify) notifyListeners();
   }
 

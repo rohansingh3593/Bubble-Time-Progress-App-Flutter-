@@ -158,11 +158,16 @@ void main() {
   });
 
   testWidgets(
-      'emulator shows automatic pairing and a launcher fallback without checking Wi-Fi',
+      'emulator shows its launcher fallback and keeps the screen on until sharing stops',
       (tester) async {
     final calls = <String>[];
+    final keepScreenOn = <bool>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
+      if (call.method == 'setKeepScreenOn') {
+        keepScreenOn.add(call.arguments as bool);
+        return null;
+      }
       return call.method == 'isEmulator';
     });
     await tester
@@ -170,7 +175,8 @@ void main() {
     await tester.runAsync(() => controller.start());
     await tester.pumpAndSettle();
     expect(controller.usingAdb, isTrue);
-    expect(calls, ['isEmulator']);
+    expect(calls, ['isEmulator', 'setKeepScreenOn']);
+    expect(keepScreenOn, [true]);
     expect(controller.url, 'http://127.0.0.1:8765');
     expect(find.textContaining('default browser'), findsOneWidget);
     expect(find.textContaining('Local-Web.cmd'), findsOneWidget);
@@ -183,12 +189,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.url, 'http://127.0.0.1:8765');
     expect(controller.code, code);
+    expect(keepScreenOn, [true]);
     await tester.ensureVisible(find.text('Stop sharing'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Stop sharing'));
     await tester.pumpAndSettle();
     expect(controller.url, isNull);
     expect(controller.code, isNull);
+    expect(keepScreenOn, [true, false]);
   });
 
   testWidgets('linked storage has no start button', (tester) async {

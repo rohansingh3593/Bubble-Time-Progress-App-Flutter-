@@ -464,7 +464,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      _localWeb?.stop();
+      _localWeb?.stop(
+          'Sharing stopped because Momentum was hidden or the phone was locked.');
     }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||

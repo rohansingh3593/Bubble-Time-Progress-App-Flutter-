@@ -134,7 +134,7 @@ class LocalWebView extends StatelessWidget {
                             ],
                             const SizedBox(height: 18),
                             const Text(
-                                'Keep Momentum in the foreground. Locking the phone or switching apps ends sharing. Sessions last up to one hour.'),
+                                'Momentum keeps the screen awake while sharing. Locking the phone or switching apps ends sharing. Paired sessions last up to one hour.'),
                             const SizedBox(height: 16),
                             FilledButton.icon(
                               onPressed: controller.stop,
@@ -178,12 +178,12 @@ class _LocalWebInstructions extends StatelessWidget {
                 '1. Open the Connect tab and tap Start Local Web. Allow Nearby devices or Local network access if Android asks.',
                 '2. If two addresses appear, choose the one for the network your laptop joined. For a hotspot, match the Gateway or Router address in your laptop’s Wi-Fi details. Interface names such as wlan0 and swlan0 vary by phone.',
                 '3. On your laptop, open the full http:// address shown on your phone, including the port. Enter the eight-digit code within five minutes.',
-                'Keep Momentum open and the phone unlocked while sharing. Tap Stop sharing when you’re done.',
+                'Momentum keeps the screen awake while sharing. Tap Stop sharing when you’re done.',
               ]),
               _section(context, 'If the page won’t open', const [
                 'Check Android Settings → Apps → Momentum → Permissions. Allow Nearby devices or Local network if listed, then return to Momentum.',
                 'Try your phone’s hotspot if the Wi-Fi blocks connections between devices.',
-                'Restart Local Web after changing the permission or network, locking your phone, or reloading the browser. Use the new address and code.',
+                'The eight-digit code pairs one browser tab for one session. Start Local Web again for a new address and code after sharing ends or you reload the browser.',
               ]),
             ],
           ),

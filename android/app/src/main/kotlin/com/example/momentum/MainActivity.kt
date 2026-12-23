@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -42,6 +43,16 @@ class MainActivity : FlutterActivity() {
                         permissionReply = reply
                         requestPermissions(arrayOf(LAN_PERMISSION), LAN_REQUEST)
                     }
+                }
+                "setKeepScreenOn" -> {
+                    val keepOn = call.arguments as? Boolean
+                    if (keepOn == null) {
+                        reply.error("invalid_argument", "Expected a screen state.", null)
+                        return@setMethodCallHandler
+                    }
+                    val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    if (keepOn) window.addFlags(flag) else window.clearFlags(flag)
+                    reply.success(null)
                 }
                 "interfaces" -> {
                     // Include Wi-Fi client and tethering interfaces only. Never
