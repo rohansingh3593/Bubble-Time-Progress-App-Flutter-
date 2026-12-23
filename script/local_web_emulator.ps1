@@ -40,7 +40,7 @@ function Test-LocalWebForward {
         $fields = $line.Trim() -split '\s+'
         if ($fields.Count -lt 3 -or $fields[1] -ne $port) { continue }
         if ($fields[0] -ne $Serial -or $fields[2] -ne $port) {
-            throw 'ADB port 8765 is already forwarded elsewhere. No forwarding was changed.'
+            throw "ADB port 8765 already belongs to $($fields[0]) and forwards to $($fields[2]). Free that port before using $Serial."
         }
         return $true
     }
@@ -112,7 +112,10 @@ if (-not $Serial) {
     }
     $Serial = $ready[0]
 }
-if ($Serial -cnotin $ready) { throw "Start $Serial and wait for adb devices to show it as device." }
+if ($Serial -cnotin $ready) {
+    $available = if ($ready.Count) { $ready -join ', ' } else { 'none' }
+    throw "Start $Serial and wait for adb devices to show it as device. ADB reports these ready emulators: $available."
+}
 
 $existing = Test-LocalWebForward
 if ($Remove) {

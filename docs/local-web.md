@@ -35,6 +35,18 @@ The helper stays available between sessions. It exits when the emulator disconne
 - Check that the emulator is online and the address shown in the app is `http://127.0.0.1:8765`. Use **Local-Web.cmd** to see any helper errors. An existing ADB mapping belonging to another emulator is never overwritten.
 - For a single manual launch use `.\script\local_web_emulator.ps1 -Serial emulator-5554`. If PowerShell scripts are unavailable, run `adb -s emulator-5554 forward --no-rebind tcp:8765 tcp:8765` and open the local page yourself. The hostname and port must match exactly.
 
+### Use the seeded QA data
+
+Run this from the repository root to seed the dedicated QA emulator and watch it for a Local Web session.
+
+```powershell
+.\local_testing\scripts\run_android.ps1 -LocalWeb
+```
+
+In that emulator, tap **More → Local Web → Start Local Web**, then enter the displayed code in the browser. Use the week around the `anchor` date in `artifacts/test_data/manifest.json` to find the seeded planner entries.
+
+If the QA emulator is already running, watch its serial directly with `.\script\local_web_emulator.ps1 -Watch -Serial emulator-5580`. Its port is set in `artifacts/config/local_test_config.json`. Port 8765 on the PC serves one emulator at a time.
+
 ## Pair a laptop with a physical phone
 
 1. Connect both devices to a trusted private Wi-Fi network, or join your phone's password-protected hotspot from the laptop.

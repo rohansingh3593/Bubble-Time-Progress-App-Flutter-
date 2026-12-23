@@ -62,8 +62,15 @@ void main() {
       await hive.init();
       expect(hive.cloudSyncAvailable, isFalse);
 
+      final expectedCategories = hive.getCategories().toList();
+      final categoryNames = expectedCategories
+          .map((name) => name.toLowerCase())
+          .toSet();
       for (final name in (load('categories') as List).cast<String>()) {
         await hive.addCategory(name);
+        if (categoryNames.add(name.toLowerCase())) {
+          expectedCategories.add(name);
+        }
       }
 
       for (final row in source) {
@@ -314,7 +321,7 @@ void main() {
         savedDays,
         containsAll(rows('productivity').map((row) => date(row, 'date'))),
       );
-      expect(hive.getCategories(), load('categories'));
+      expect(hive.getCategories(), expectedCategories);
       expect(hive.getDashboardPalette().name, settings['palette']);
       expect(hive.getAppFontFamily().name, settings['fontFamily']);
       expect(hive.getUsername(), profile['fullName']);

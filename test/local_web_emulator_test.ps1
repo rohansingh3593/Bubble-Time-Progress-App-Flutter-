@@ -2,6 +2,21 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../script/local_web_emulator.ps1') -Serial emulator-5554
 
+# Keep an existing development forward bound to its own emulator.
+function Invoke-LocalWebAdb {
+    if (($args -join ' ') -ne 'forward --list') { throw 'Unexpected ADB command.' }
+    'emulator-5554 tcp:8765 tcp:8765'
+}
+if (-not (Test-LocalWebForward)) { throw 'Expected to find the existing forward.' }
+$Serial = 'emulator-5580'
+try {
+    Test-LocalWebForward | Out-Null
+    throw 'Accepted a forward owned by a different emulator.'
+} catch {
+    if ($_.Exception.Message -notlike '*belongs to emulator-5554*before using emulator-5580*') { throw }
+}
+$Serial = 'emulator-5554'
+
 $first = 'a' * 32
 $second = 'b' * 32
 $fixture = @{

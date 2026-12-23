@@ -2,7 +2,8 @@
 param(
     [Alias('Rebuild')][switch]$LaunchRebuild,
     [Alias('Headless')][switch]$LaunchHeadless,
-    [Alias('CaptureOnly')][switch]$LaunchCaptureOnly
+    [Alias('CaptureOnly')][switch]$LaunchCaptureOnly,
+    [Alias('LocalWeb')][switch]$LaunchLocalWeb
 )
 
 # The QA scripts dot-source this file to load its functions.
@@ -11,7 +12,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
         throw 'The Android QA launcher is missing. Restore local_testing/scripts/run_android.ps1 and retry.'
     }
-    & $launcher -Rebuild:$LaunchRebuild -Headless:$LaunchHeadless -CaptureOnly:$LaunchCaptureOnly
+    & $launcher -Rebuild:$LaunchRebuild -Headless:$LaunchHeadless -CaptureOnly:$LaunchCaptureOnly -LocalWeb:$LaunchLocalWeb
     return
 }
 
