@@ -7,7 +7,9 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ARTIFACTS = Path(__file__).resolve().parents[2] / "artifacts"
+REPORTS = ARTIFACTS / "reports"
+SCREENSHOTS = ARTIFACTS / "screenshots"
 PACKAGE = "com.example.momentum.dev"
 ACTIVITY = f"{PACKAGE}/com.example.momentum.MainActivity"
 
@@ -38,10 +40,10 @@ class Device:
             raise AssertionError("Momentum is not the foreground app")
         if name:
             evidence = f"android-functional-{self.stamp}-{name}"
-            (ROOT / "reports" / f"{evidence}.xml").write_bytes(data)
+            (REPORTS / f"{evidence}.xml").write_bytes(data)
             screenshot = self.invoke("exec-out", "screencap", "-p")
             if screenshot.startswith(b"\x89PNG\r\n\x1a\n"):
-                (ROOT / "screenshots" / f"{evidence}.png").write_bytes(screenshot)
+                (SCREENSHOTS / f"{evidence}.png").write_bytes(screenshot)
         return self.ui
 
     @staticmethod
@@ -170,7 +172,7 @@ def main():
         print(str(error))
         return 1
     finally:
-        path = ROOT / "reports" / f"android-functional-{device.stamp}.json"
+        path = REPORTS / f"android-functional-{device.stamp}.json"
         path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         print(path)
     return 0

@@ -638,5 +638,165 @@
         "status": "Followed"
       }
     ]
+  },
+  {
+    "id": "qa-rule-20",
+    "name": "Check the refund terms",
+    "description": "Before closing the work block: check the refund terms.",
+    "linkedTask": "Plan the winter rail trip",
+    "linkedPhase": "Compare rail routes",
+    "createdAt": "2026-10-16",
+    "repeatType": "Daily",
+    "enabled": false,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-20-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-20-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-07",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-21",
+    "name": "Share the final head count",
+    "description": "Before closing the work block: share the final head count.",
+    "linkedTask": "Send the reunion reminder",
+    "linkedPhase": "",
+    "createdAt": "2026-10-17",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-21-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-21-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-07",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-22",
+    "name": "Confirm the drop-off address",
+    "description": "Before closing the work block: confirm the drop-off address.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-10-18",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-22-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-22-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-08",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-23",
+    "name": "Keep the reference notes accessible",
+    "description": "Before closing the work block: keep the reference notes accessible.",
+    "linkedTask": "Cancel the duplicate course booking",
+    "linkedPhase": "",
+    "createdAt": "2026-10-19",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-23-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-23-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-08",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-24",
+    "name": "Check the replacement part number",
+    "description": "Before closing the work block: check the replacement part number.",
+    "linkedTask": "Replace the workshop air filter",
+    "linkedPhase": "",
+    "createdAt": "2026-10-20",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": true,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-24-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-24-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-09",
+        "status": "Missed"
+      }
+    ]
   }
 ]

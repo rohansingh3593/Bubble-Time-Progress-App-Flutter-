@@ -44,9 +44,9 @@ Use-QaLock {
         return
     }
     $output = if ($BuildOnly) { $BuildOnly } else { 'chrome-app' }
-    $site = Join-Path $Root "workspace/$output"
+    $site = Join-Path $WorkspaceRoot $output
     $proofName = if ($output -eq 'chrome-app') { 'chrome-web-build.json' } else { "$output.json" }
-    $proof = Join-Path $Root "workspace/$proofName"
+    $proof = Join-Path $WorkspaceRoot $proofName
     Assert-QaPath $site
     Assert-QaPath $proof
     $main = Join-Path $site 'main.dart.js'
@@ -66,8 +66,9 @@ if ($Watch) {
     $launcherArgs += Join-Path $PSHOME $shell
     if ($Rebuild) { $launcherArgs += 'rebuild' }
 } elseif ($Restore) { $launcherArgs += $Restore }
-$qaChromeTemp = Join-Path $Root 'workspace/temp'
+$qaChromeTemp = Join-Path $WorkspaceRoot 'temp'
 Assert-QaPath $qaChromeTemp
+New-Item -ItemType Directory -Path $qaChromeTemp -Force | Out-Null
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
 try {

@@ -52,5 +52,50 @@
     "favorite": false,
     "pinned": false,
     "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-06",
+    "title": "Allow time to change plans",
+    "quote": "Leave room for a delay when the next step depends on it.",
+    "createdAt": "2026-12-09",
+    "favorite": true,
+    "pinned": false,
+    "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-07",
+    "title": "Ask before you book",
+    "quote": "One early question can save a round of changes.",
+    "createdAt": "2026-12-08",
+    "favorite": false,
+    "pinned": false,
+    "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-08",
+    "title": "Record the handoff",
+    "quote": "Write down what changed hands and who received it.",
+    "createdAt": "2026-12-07",
+    "favorite": true,
+    "pinned": false,
+    "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-09",
+    "title": "Keep the useful notes",
+    "quote": "Save the work you can reuse when a plan changes.",
+    "createdAt": "2026-12-06",
+    "favorite": false,
+    "pinned": false,
+    "todaysMotto": false
+  },
+  {
+    "id": "qa-motto-10",
+    "title": "Check the part number",
+    "quote": "Read the label before placing the replacement order.",
+    "createdAt": "2026-12-05",
+    "favorite": true,
+    "pinned": false,
+    "todaysMotto": false
   }
 ]

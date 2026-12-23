@@ -236,7 +236,8 @@ void main() {
           photoHistory: (profile['photoHistory'] as List).cast<String>(),
         ),
       );
-      for (final name in (settings['delegates'] as List).cast<String>()) {
+      final delegates = (settings['delegates'] as List).cast<String>();
+      for (final name in delegates) {
         await hive.addDelegate(name);
       }
       await hive.setStartScreen(settings['startScreen'] as int);
@@ -297,7 +298,13 @@ void main() {
         expect(task.done, row['done']);
         expect(task.category, row['category']);
         expect(task.status, row['status']);
+        expect(task.delegatedTo, row['delegatedTo']);
+        expect(task.hourSlot, row['hourSlot']);
+        expect(task.urgent, row['urgent']);
+        expect(task.repeatTask, row['repeatTask']);
+        expect(task.repeatFrequency, row['repeatFrequency']);
         expect(task.recurringSeriesId, row['recurringSeriesId']);
+        expect(task.routineEnabled, row['routineEnabled']);
         expect(task.magicEstimate?.toMap(), magic[row['id']]?['estimate']);
         expect(
           task.steps!.map((step) => step.toMap()).toList(),
@@ -322,6 +329,7 @@ void main() {
         containsAll(rows('productivity').map((row) => date(row, 'date'))),
       );
       expect(hive.getCategories(), expectedCategories);
+      expect(hive.getDelegates(), delegates);
       expect(hive.getDashboardPalette().name, settings['palette']);
       expect(hive.getAppFontFamily().name, settings['fontFamily']);
       expect(hive.getUsername(), profile['fullName']);
@@ -341,10 +349,18 @@ void main() {
         hive
             .getAllJourneyEntries()
             .where((entry) => !entry.isAutoDailySummary)
-            .length,
-        greaterThanOrEqualTo(rows('journey').length),
+            .map((entry) => (entry.id, entry.relatedTaskName)),
+        containsAll(
+          rows('journey').map((row) => (row['id'], row['relatedTaskName'])),
+        ),
       );
-      expect(hive.getMotivationMottos().length, rows('mottos').length);
+      final mottos = hive.getMotivationMottos();
+      expect(
+        mottos.map((motto) => motto.toMap()),
+        unorderedEquals(
+          rows('mottos').map((row) => MotivationMotto.fromMap(row).toMap()),
+        ),
+      );
       inventory.addAll({
         'anchor': manifest['anchor'] as String,
         'tasks': stored.length,
@@ -369,7 +385,7 @@ void main() {
         'instructions': rules.length,
         'active_instruction_list': hive.getInstructions().length,
         'journey': rows('journey').length,
-        'mottos': hive.getMotivationMottos().length,
+        'mottos': mottos.length,
         'settings': 1,
       });
     },

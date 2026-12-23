@@ -2,6 +2,16 @@
 
 Start with the QA app and a backup of whichever runtime you will exercise. Use the Tasks search and these seed titles. The original dataset was anchored to 15 December 2026. Regenerate fixtures and explicitly reset if you want Today to use a later date.
 
+Search for these five specimens to check different task states and their category and delegate links. With the tracked fixture dates, their matching journal and Journey entries are in December 2026.
+
+| Category | Search title | Expected result |
+| --- | --- | --- |
+| Travel | `Confirm the rail fare quote` | In progress and urgent with no time slot. `Plan the winter rail trip` has nested steps under `Compare rail routes`. |
+| Family | `Send the reunion reminder` | Scheduled at midnight. `Prepare the family reunion` is completed with all five steps finished. |
+| Volunteering | `Log the food bank donation` | Completed with a matching Journey reflection and a monthly routine in the same category. |
+| Learning | `Cancel the duplicate course booking` | Cancelled with a matching Journey reflection and a yearly routine in the same category. |
+| Maintenance | `Replace the workshop air filter` | Open and urgent at 11 p.m. `Inspect the tool cabinet` is disabled. |
+
 | Test ID | Steps | Expected result |
 |---|---|---|
 | T01 | Open More → Tasks, search for `Ship the Python API pagination endpoint`. Use an impossible search string and clear it | One matching title, an empty result, then the task list returns |

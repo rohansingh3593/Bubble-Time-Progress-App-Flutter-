@@ -1,4 +1,4 @@
-# Keep generated QA databases and snapshots local.
+# Keep generated QA data, reports, and build files local.
 *
 !/.gitignore
 !/.gitattributes

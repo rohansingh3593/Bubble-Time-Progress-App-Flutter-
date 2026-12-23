@@ -5,10 +5,10 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-COUNTS = dict(tasks=100, magic_todo=30, subtasks=150, journals=60, rewards=20,
-              productivity=90, categories=12, habits=15, instructions=20,
-              settings=1, journey=12, mottos=6)
+ARTIFACTS = Path(__file__).resolve().parents[2] / "artifacts"
+COUNTS = dict(tasks=115, magic_todo=35, subtasks=175, journals=65, rewards=25,
+              productivity=95, categories=17, habits=20, instructions=25,
+              settings=1, journey=17, mottos=11)
 
 
 def check(condition, message):
@@ -35,6 +35,13 @@ def verify(data, anchor):
     steps = index(data["subtasks"], "id")
     habits = index(data["habits"], "recurringSeriesId")
     categories = data["categories"]
+    settings = data["settings"]
+    delegates = settings["delegates"]
+    check(isinstance(delegates, list) and len(delegates) == 6 and
+          all(isinstance(name, str) and name and name == name.strip() for name in delegates),
+          "Expected six nonempty delegate names")
+    delegate_names = set(map(str.casefold, delegates))
+    check(len(delegate_names) == len(delegates), "Duplicate delegate name")
     check(len(set(map(str.casefold, categories))) == len(categories), "Duplicate category")
     check(set(magic) <= set(tasks), "Magic Todo parent is missing")
     offsets = set()
@@ -44,6 +51,9 @@ def verify(data, anchor):
         check(-90 <= offset <= 30, f"Out-of-range date: {key}")
         offsets.add(offset)
         check(task["category"] in categories, f"Unknown category: {key}")
+        delegate = task["delegatedTo"]
+        check(delegate is None or (isinstance(delegate, str) and delegate.casefold() in delegate_names),
+              f"Unknown delegate: {key}")
         check(task["priority"] in ("High", "Medium", "Low"), f"Invalid priority: {key}")
         check(task["status"] in ("Not Started", "Completed", "Cancelled", "In Progress"), f"Invalid status: {key}")
         check(type(task["done"]) is bool and task["done"] == (task["status"] == "Completed"), f"Completion mismatch: {key}")
@@ -104,8 +114,8 @@ def verify(data, anchor):
               f"Invalid reward balance: {row['id']}")
         achieved = row["savedAmountRupees"] == row["targetAmountRupees"]
         check(achieved == (row["status"] == "Achieved") == bool(row["completedAt"]), f"Reward status mismatch: {row['id']}")
-    check(set(index(data["productivity"], "date")) ==
-          {(anchor-timedelta(days=i)).isoformat() for i in range(90)}, "Productivity window has gaps")
+    productivity_dates = {(anchor - timedelta(days=i)).isoformat() for i in range(COUNTS["productivity"])}
+    check(set(index(data["productivity"], "date")) == productivity_dates, "Productivity window has gaps")
     by_name = {task["task"] for task in tasks.values()}
     phase_names = {(tasks[step["taskId"]]["task"], step["name"]) for step in steps.values()}
     for row in index(data["instructions"], "id").values():
@@ -116,8 +126,11 @@ def verify(data, anchor):
               f"Instruction needs options and one seed history row: {row['id']}")
     for row in index(data["journey"], "id").values():
         check(row["relatedTaskName"] in by_name, f"Unknown Journey task: {row['id']}")
-    index(data["mottos"], "id")
-    settings = data["settings"]
+    mottos = index(data["mottos"], "id")
+    for flag in ("pinned", "todaysMotto"):
+        selected = [row for row in mottos.values() if row[flag] is True]
+        check(len(selected) == 1 and selected[0].get("enabled", True) is True,
+              f"Expected one active motto with {flag}")
     check(settings["cloudSyncEnabled"] is False and settings["profile"]["profilePhotoPath"] == "" and
           settings["profile"]["photoHistory"] == [], "Settings must remain offline and device-independent")
     return {"tasks_by_status": dict(Counter(task["status"] for task in tasks.values())),
@@ -129,7 +142,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--refresh-manifest", action="store_true", help="Validate edits and update recorded file hashes")
     args = parser.parse_args()
-    folder = ROOT.parent / "artifacts" / "test_data"
+    folder = ARTIFACTS / "test_data"
     path = folder / "manifest.json"
     try:
         manifest = json.loads(path.read_bytes())
@@ -154,7 +167,8 @@ def main():
         else:
             check(manifest["files"] == records, "Fixture checksums differ. Review edits and use --refresh-manifest.")
         report = {"result": "PASS", "anchor": str(anchor), "counts": COUNTS, **details}
-        report_path = ROOT / "reports" / "fixture-validation.json"
+        report_path = ARTIFACTS / "reports" / "fixture-validation.json"
+        check(report_path.resolve() == report_path, "Refusing a linked fixture validation report path")
         report_path.parent.mkdir(exist_ok=True)
         report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     except (OSError, KeyError, TypeError, ValueError) as error:

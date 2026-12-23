@@ -20,7 +20,7 @@ def main():
     artifact_paths = {
         "read": (artifacts / "storage" / "android",),
         "write": (artifacts / "baseline", artifacts / "backups"),
-        "screenshot": (),
+        "screenshot": (artifacts / "screenshots",),
     }
     path = args.path.resolve()
     allowed_paths = (root, *artifact_paths[args.operation])

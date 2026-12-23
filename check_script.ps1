@@ -166,7 +166,8 @@ def snapshot(seed):
     listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     excluded = {".git", ".venv", ".venv_backend", "signing", ".android", ".dart_tool", "test1",
                 ".archify", ".claude", ".codex", ".copilot", ".cursor", "graphify-out", "__pycache__"}
-    discard = ("artifacts/backups/", "artifacts/storage/", "artifacts/baseline/", "local_testing/workspace/",
+    discard = ("artifacts/backups/", "artifacts/storage/", "artifacts/baseline/", "artifacts/workspace/",
+               "artifacts/reports/", "artifacts/logs/", "artifacts/screenshots/", "local_testing/workspace/",
                "local_testing/reports/", "local_testing/logs/", "local_testing/storage/", "build/", "ci-results/",
                report_root.name.lower() + "/")
     private = re.compile(r"^\.env(?:\.|$)|^(?:key|local|signing)\.properties$|^keystore\.base64$|"
@@ -561,7 +562,7 @@ class Case:
             print("    Close Momentum inside Windows Sandbox to finish this case.")
             self.ps(qa+"run_windows.ps1")
             self.step = "test"
-            reports = list((self.work/"local_testing/reports").glob("windows-*.exit.json"))
+            reports = list((self.work/"artifacts/reports").glob("windows-*.exit.json"))
             verify(len(reports) == 1 and json.loads(reports[0].read_text(encoding="utf-8-sig"))["exitCode"] == 0,
                    "A successful Sandbox guest exit report is required.")
         elif p == dev+"pro.ps1":
@@ -613,7 +614,7 @@ class Case:
             self.ps(p)
 
 def save_evidence(work, dest):
-    for sub in ("local_testing/reports", "local_testing/logs", "local_testing/screenshots",
+    for sub in ("artifacts/reports", "artifacts/logs", "artifacts/screenshots",
                 "ci-results", "build/test-runs", "examine/voice_assistant/runs", "screenshots/phone"):
         directory = work/sub
         if not directory.is_dir() or directory.resolve() != directory:

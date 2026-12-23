@@ -106,5 +106,50 @@
     "description": "I kept the exercise session short and finished it. A consistent time block helped more than waiting for a free afternoon.",
     "relatedTaskName": "Write the monthly project update",
     "colorValue": 4290910299
+  },
+  {
+    "id": "qa-journey-12",
+    "date": "2026-12-13",
+    "type": "Reflection",
+    "title": "Reflection on confirm the rail fare quote",
+    "description": "The first connection was tight. I found a route with more time to change trains.",
+    "relatedTaskName": "Confirm the rail fare quote",
+    "colorValue": 4280191205
+  },
+  {
+    "id": "qa-journey-13",
+    "date": "2026-12-10",
+    "type": "Reflection",
+    "title": "Reflection on send the reunion reminder",
+    "description": "Everyone confirmed the venue. Collecting meal preferences early simplified the booking.",
+    "relatedTaskName": "Send the reunion reminder",
+    "colorValue": 4278225275
+  },
+  {
+    "id": "qa-journey-14",
+    "date": "2026-12-07",
+    "type": "Reflection",
+    "title": "Reflection on log the food bank donation",
+    "description": "The donated boxes were counted at drop-off. The receipt records the same number.",
+    "relatedTaskName": "Log the food bank donation",
+    "colorValue": 4286470082
+  },
+  {
+    "id": "qa-journey-15",
+    "date": "2026-12-04",
+    "type": "Reflection",
+    "title": "Reflection on cancel the duplicate course booking",
+    "description": "The duplicate course booking was cancelled. I kept the reading notes for the next session.",
+    "relatedTaskName": "Cancel the duplicate course booking",
+    "colorValue": 4293880832
+  },
+  {
+    "id": "qa-journey-16",
+    "date": "2026-12-01",
+    "type": "Reflection",
+    "title": "Reflection on replace the workshop air filter",
+    "description": "The replacement filter was the wrong size. I wrote down the model number before reordering.",
+    "relatedTaskName": "Replace the workshop air filter",
+    "colorValue": 4282622023
   }
 ]

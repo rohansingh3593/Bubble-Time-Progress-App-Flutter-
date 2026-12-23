@@ -11,13 +11,17 @@ const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const [mode = 'run', chrome, option, force] = process.argv.slice(2);
 const appRoot = dirname(root);
 const artifacts = join(appRoot, 'artifacts');
+const logs = join(artifacts, 'logs');
+const reports = join(artifacts, 'reports');
+const screenshots = join(artifacts, 'screenshots');
+const workspace = join(artifacts, 'workspace');
 const cfg = readJson(join(artifacts, 'config', 'local_test_config.json'));
 const backupRoot = join(artifacts, 'backups');
 const state = join(artifacts, 'storage', 'chrome');
 const profile = join(state, 'profile');
 const marks = join(state, 'owner.json');
 const activePort = join(profile, 'DevToolsActivePort');
-let site = join(root, 'workspace', 'chrome-app');
+let site = join(workspace, 'chrome-app');
 const origin = 'http://127.0.0.1:48207';
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '');
 const bootSession = randomUUID();
@@ -124,7 +128,7 @@ async function followSource(cdp, browser, changed) {
       continue;
     }
     if (browser.exitCode !== null || browser.signalCode !== null) return;
-    site = safe(join(root, 'workspace', output));
+    site = safe(join(workspace, output));
     output = output === 'chrome-watch-a' ? 'chrome-watch-b' : 'chrome-watch-a';
     await cdp.send('Page.reload', { ignoreCache: true });
     console.log('Chrome reloaded the updated local build.');
@@ -486,8 +490,9 @@ async function checkApp(cdp, initial, rows) {
   const errors = labels.filter(label => label.includes('Momentum storage') || label.includes('could not open or back up'));
   const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
   const screenshot = 'chrome-' + stamp + '.png';
-  writeFileSync(safe(join(root, 'screenshots', screenshot)), Buffer.from(shot.data, 'base64'), { flag: 'wx' });
-  writeJson(join(root, 'logs', 'chrome-console-' + stamp + '.json'), cdp.messages);
+  mkdirSync(safe(screenshots), { recursive: true });
+  writeFileSync(safe(join(screenshots, screenshot)), Buffer.from(shot.data, 'base64'), { flag: 'wx' });
+  writeJson(join(logs, 'chrome-console-' + stamp + '.json'), cdp.messages);
   const outside = [...new Set(cdp.responses.filter(url => /^https?:/.test(url) && new URL(url).origin !== origin))];
   const pass = errors.length === 0 && observed.length > 0 && outside.length === 0;
   const report = {
@@ -497,7 +502,7 @@ async function checkApp(cdp, initial, rows) {
     visibleSeedTitles: observed, storageErrors: errors, externalHttpResponses: outside,
     screenshot, accessibilityLabels: labels,
   };
-  writeJson(join(root, 'reports', 'chrome-check-' + stamp + '.json'), report);
+  writeJson(join(reports, 'chrome-check-' + stamp + '.json'), report);
   if (!pass) throw new Error('Chrome UI verification did not confirm seeded titles. See the screenshot and report.');
   console.log('Chrome stock UI displayed: ' + observed.join('; '));
 }
@@ -527,7 +532,7 @@ async function auditBuild(baseline) {
       javascriptServedUnmodified: true, loopbackOnly: true, externalContentPolicy: "connect-src 'self'",
       bootPageSessionVerified: true, browserStartupVerified: false,
     };
-    writeJson(join(root, 'reports', 'chrome-audit-' + stamp + '.json'), report);
+    writeJson(join(reports, 'chrome-audit-' + stamp + '.json'), report);
     console.log(JSON.stringify(report, null, 2));
   } finally {
     server.close();
@@ -543,14 +548,16 @@ async function main() {
   }
   const baseline = loadBaseline();
   if (mode !== 'watch' && !existsSync(safe(join(site, 'main.dart.js')))) throw new Error('Build the isolated Flutter web app first.');
+  if (mode === 'audit' || mode === 'check') mkdirSync(safe(reports), { recursive: true });
   if (mode === 'audit') { await auditBuild(baseline); return; }
+  mkdirSync(safe(logs), { recursive: true });
   const owner = profileOwner();
   const server = createServer(serve);
   await new Promise((resolveListen, rejectListen) => {
     server.once('error', rejectListen);
     server.listen(48207, '127.0.0.1', resolveListen);
   });
-  const browserLog = openSync(safe(join(root, 'logs', 'chrome-browser-' + stamp + '.log')), 'wx');
+  const browserLog = openSync(safe(join(logs, 'chrome-browser-' + stamp + '.log')), 'wx');
   let child;
   let cdp;
   let source;
@@ -560,7 +567,7 @@ async function main() {
       source = observeSource();
       const output = 'chrome-watch-a';
       if (!await buildWeb(output, { rebuild: force === 'rebuild' })) throw new Error('The first Chrome watch build failed.');
-      site = safe(join(root, 'workspace', output));
+      site = safe(join(workspace, output));
     }
     const visible = mode === 'run' || mode === 'watch';
     const args = [
