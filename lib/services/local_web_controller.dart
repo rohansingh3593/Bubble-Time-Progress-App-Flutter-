@@ -10,6 +10,8 @@ import 'local_web_server.dart';
 class LocalWebController extends ChangeNotifier {
   LocalWebController(this._store);
   static const _channel = MethodChannel('momentum/local_web');
+  // ADB must preserve this port so the browser's Host and Origin stay exact.
+  static const emulatorPort = 8765;
   final HiveService _store;
   LocalWebServer? _server;
   Timer? _monitor;
@@ -25,6 +27,7 @@ class LocalWebController extends ChangeNotifier {
   String? get url => _server?.url;
   String? get code => _server?.code;
   String? get peer => _server?.peer;
+  bool get usingAdb => _server?.network.ip.isLoopback ?? false;
   List<LocalWebNetwork> get choices => _choices;
 
   Future<List<LocalWebNetwork>> _networks() async {
@@ -54,26 +57,38 @@ class LocalWebController extends ChangeNotifier {
     _message = null;
     _choices = [];
     notifyListeners();
+    var emulator = false;
     try {
-      final granted = await _channel.invokeMethod<bool>('requestAccess');
+      emulator = const bool.fromEnvironment('MOMENTUM_EMULATOR') ||
+          await _channel.invokeMethod<bool>('isEmulator') == true;
       if (_generation != attempt) return;
-      if (granted != true) {
-        _message = 'Allow local network access in Android settings to connect.';
-        return;
-      }
-      final options = await _networks();
-      if (_generation != attempt) return;
-      if (options.isEmpty || (choice != null && !options.any(choice.matches))) {
-        _message =
-            'No supported address found. Connect to Wi-Fi or turn on your hotspot, then retry.';
-        return;
-      }
-      if (choice == null && options.length > 1) {
-        _choices = options;
-        return;
+      final LocalWebNetwork network;
+      if (emulator) {
+        network = LocalWebNetwork.loopback(port: emulatorPort);
+      } else {
+        final granted = await _channel.invokeMethod<bool>('requestAccess');
+        if (_generation != attempt) return;
+        if (granted != true) {
+          _message =
+              'Allow local network access in Android settings to connect.';
+          return;
+        }
+        final options = await _networks();
+        if (_generation != attempt) return;
+        if (options.isEmpty ||
+            (choice != null && !options.any(choice.matches))) {
+          _message =
+              'No supported address found. Connect to Wi-Fi or turn on your hotspot, then retry.';
+          return;
+        }
+        if (choice == null && options.length > 1) {
+          _choices = options;
+          return;
+        }
+        network = choice ?? options.single;
       }
       final server = await LocalWebServer.start(
-        network: choice ?? options.single,
+        network: network,
         store: _store,
         changed: notifyListeners,
         closed: (message) {
@@ -89,8 +104,9 @@ class LocalWebController extends ChangeNotifier {
           Timer.periodic(const Duration(seconds: 5), (_) => _check(server));
     } catch (_) {
       if (_generation == attempt) {
-        _message =
-            'Could not start Local Web. Check Wi-Fi and local network access.';
+        _message = emulator
+            ? 'Could not start Local Web. Check that port $emulatorPort is free inside the emulator.'
+            : 'Could not start Local Web. Check Wi-Fi and local network access.';
       }
     } finally {
       if (_generation == attempt) {
@@ -104,8 +120,13 @@ class LocalWebController extends ChangeNotifier {
     if (_checking) return;
     _checking = true;
     try {
+      if (!allowed) {
+        await server.stop('Your storage changed. Start again.');
+        return;
+      }
+      if (server.network.ip.isLoopback) return;
       final networks = await _networks().timeout(const Duration(seconds: 4));
-      if (!allowed || !networks.any(server.network.matches)) {
+      if (!networks.any(server.network.matches)) {
         await server.stop('Your network or storage changed. Start again.');
       }
     } catch (_) {

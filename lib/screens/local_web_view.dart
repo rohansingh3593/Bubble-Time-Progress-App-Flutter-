@@ -51,7 +51,7 @@ class LocalWebView extends StatelessWidget {
                           else ...[
                             if (url == null) ...[
                               const Text(
-                                  'Connect your laptop to the same private Wi-Fi as this phone or use your phone’s hotspot. Your browser can view your week, add tasks and mark tasks complete.'),
+                                  'Use the same private Wi-Fi or phone hotspot. On the Android Emulator, Local Web uses ADB on your computer.'),
                               const SizedBox(height: 16),
                               const Text(
                                   'Use a trusted network only. This connection uses unencrypted HTTP.'),
@@ -82,8 +82,18 @@ class LocalWebView extends StatelessWidget {
                               ],
                             ] else ...[
                               if (peer == null) ...[
-                                const Text(
-                                    '1. Open this address in your laptop browser.'),
+                                if (controller.usingAdb) ...[
+                                  const Text(
+                                      '1. On your computer, open PowerShell in the project folder and run'),
+                                  const SizedBox(height: 8),
+                                  const SelectableText(
+                                      r'.\script\local_web_emulator.ps1'),
+                                  const SizedBox(height: 12),
+                                  const Text(
+                                      'The script forwards the port and opens this address.'),
+                                ] else
+                                  const Text(
+                                      '1. Open this address in your laptop browser.'),
                                 const SizedBox(height: 8),
                                 SelectableText(url,
                                     style: theme.textTheme.titleMedium),
@@ -101,7 +111,10 @@ class LocalWebView extends StatelessWidget {
                                               fontWeight: FontWeight.bold)),
                                 ),
                               ] else ...[
-                                Text('Connected to $peer',
+                                Text(
+                                    controller.usingAdb
+                                        ? 'Connected through ADB'
+                                        : 'Connected to $peer',
                                     style: theme.textTheme.titleMedium),
                                 const SizedBox(height: 10),
                                 const Text(

@@ -23,6 +23,12 @@ void main() {
   test('network selection requires a private IPv4 address and matching subnet',
       () {
     final home = LocalWebNetwork('wifi', '192.168.1.130', 25);
+    expect(home.port, 0);
+    final emulator = LocalWebNetwork.loopback(port: 8765);
+    expect(emulator.contains(InternetAddress.loopbackIPv4), isTrue);
+    expect(emulator.contains(InternetAddress('10.0.2.16')), isFalse);
+    expect(emulator.contains(InternetAddress('192.168.1.130')), isFalse);
+    expect(LocalWebNetwork('wlan0', '10.0.2.16', 24).ip.isLoopback, isFalse);
     expect(home.contains(InternetAddress('192.168.1.129')), isTrue);
     expect(home.contains(InternetAddress('192.168.1.127')), isFalse);
     expect(home.contains(InternetAddress.loopbackIPv4), isFalse);
@@ -157,6 +163,9 @@ void main() {
         expect(page.headers.value('content-security-policy'),
             contains("frame-ancestors 'none'"));
         expect(page.headers.value('x-content-type-options'), 'nosniff');
+        if (file == 'index.html') {
+          expect(page.headers.value('X-Momentum-Local-Web'), '1');
+        }
       }
       await request('/unknown', status: 404);
       await request('/api/week', status: 401);

@@ -55,7 +55,7 @@ void main() {
     expect(calls, isEmpty);
     await tester.tap(find.text('Start Local Web'));
     await tester.pumpAndSettle();
-    expect(calls, ['requestAccess']);
+    expect(calls, ['isEmulator', 'requestAccess']);
     expect(find.textContaining('Allow local network access'), findsOneWidget);
     expect(controller.url, isNull);
   });
@@ -66,8 +66,13 @@ void main() {
     final networks = <Map<String, Object>>[
       {'name': 'wlan0', 'address': '192.0.2.1', 'prefix': 24},
     ];
-    messenger.setMockMethodCallHandler(channel,
-        (call) async => call.method == 'requestAccess' ? true : networks);
+    messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+              'isEmulator' => false,
+              'requestAccess' => true,
+              _ => networks,
+            });
     await tester
         .pumpWidget(MaterialApp(home: LocalWebView(controller: controller)));
     await tester.tap(find.text('Start Local Web'));
@@ -91,7 +96,7 @@ void main() {
     expect(controller.url, isNull);
   });
 
-  test('cancelling during permission request prevents a late start', () async {
+  test('cancelling during device detection prevents a late start', () async {
     final result = Completer<bool>();
     var calls = 0;
     messenger.setMockMethodCallHandler(channel, (call) {
@@ -107,6 +112,31 @@ void main() {
     expect(calls, 1);
     expect(controller.busy, isFalse);
     expect(controller.url, isNull);
+  });
+
+  testWidgets(
+      'emulator binds only loopback and shows the ADB step without checking Wi-Fi',
+      (tester) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return call.method == 'isEmulator';
+    });
+    await tester
+        .pumpWidget(MaterialApp(home: LocalWebView(controller: controller)));
+    await tester.runAsync(() => controller.start());
+    await tester.pumpAndSettle();
+    expect(controller.usingAdb, isTrue);
+    expect(calls, ['isEmulator']);
+    expect(controller.url, 'http://127.0.0.1:8765');
+    expect(find.textContaining('local_web_emulator.ps1'), findsOneWidget);
+    expect(find.textContaining('10.0.2.'), findsNothing);
+    await tester.ensureVisible(find.text('Stop sharing'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stop sharing'));
+    await tester.pumpAndSettle();
+    expect(controller.url, isNull);
+    expect(controller.code, isNull);
   });
 
   testWidgets('linked storage has no start button', (tester) async {

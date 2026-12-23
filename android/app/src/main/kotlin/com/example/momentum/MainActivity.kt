@@ -24,6 +24,13 @@ class MainActivity : FlutterActivity() {
             "momentum/local_web",
         ).setMethodCallHandler { call, reply ->
             when (call.method) {
+                // An AVD Wi-Fi address belongs to the emulator's virtual router.
+                // A physical device on an identically numbered LAN must still work.
+                "isEmulator" -> reply.success(
+                    Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish" ||
+                        Build.PRODUCT.startsWith("sdk_gphone") ||
+                        Build.MODEL.startsWith("Android SDK built for"),
+                )
                 "requestAccess" -> {
                     if (Build.VERSION.SDK_INT < 37 || applicationInfo.targetSdkVersion < 37 ||
                         checkSelfPermission(LAN_PERMISSION) == PackageManager.PERMISSION_GRANTED

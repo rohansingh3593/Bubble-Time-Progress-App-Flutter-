@@ -8,16 +8,17 @@ import 'package:flutter/services.dart';
 import '../utils/calendar_dates.dart';
 import 'hive_service.dart';
 
-/// A specific private IPv4 interface. Never listen on all interfaces.
+/// A private IPv4 interface or the emulator's IPv4 loopback. Never bind all interfaces.
 class LocalWebNetwork {
   LocalWebNetwork(this.name, String address, this.prefix)
-      : ip = InternetAddress(address) {
+      : ip = InternetAddress(address),
+        port = 0 {
     if (!_private(ip) || prefix < 8 || prefix > 30) {
       throw const FormatException('Invalid local network');
     }
   }
 
-  LocalWebNetwork.loopback()
+  LocalWebNetwork.loopback({this.port = 0})
       : name = 'loopback',
         ip = InternetAddress.loopbackIPv4,
         prefix = 32;
@@ -25,6 +26,7 @@ class LocalWebNetwork {
   final String name;
   final InternetAddress ip;
   final int prefix;
+  final int port;
 
   static bool _private(InternetAddress address) {
     final b = address.rawAddress;
@@ -75,7 +77,7 @@ class LocalWebServer {
       assets[file] =
           await (bundle ?? rootBundle).loadString('assets/local_web/$file');
     }
-    final server = await HttpServer.bind(network.ip, 0, backlog: 8);
+    final server = await HttpServer.bind(network.ip, network.port, backlog: 8);
     return LocalWebServer._(
         server, network, store, assets, changed, closed, pairingTimeout);
   }
@@ -170,6 +172,9 @@ class LocalWebServer {
       final file = path == '/' ? 'index.html' : path.substring(1);
       final asset = _assets[file];
       if (asset == null) throw const _Rejected(404, 'Page not found.');
+      if (network.ip.isLoopback && path == '/') {
+        response.headers.set('X-Momentum-Local-Web', '1');
+      }
       response.headers.contentType = ContentType(
           'text',
           switch (file) {

@@ -1,8 +1,27 @@
 # Local Web
 
-Momentum for Android serves a weekly task planner directly to one browser tab. The APK contains the page, styles and scripts. The feature needs no internet connection, cloud account, laptop software or separate database. No listener starts when the app launches.
+Momentum for Android serves a weekly task planner directly to one browser tab. The APK contains the page, styles and scripts. The feature needs no internet connection, cloud account or separate database. No listener starts when the app launches.
 
-## Pair a laptop
+## Android Studio emulator on Windows
+
+The emulator's Wi-Fi address (for example, `10.0.2.16`) belongs to a virtual network. Use the Android Debug Bridge (ADB) on the computer running the emulator. Local Web binds to the emulator's loopback interface on port 8765. ADB maps the same port on your computer so that the browser's address matches the server.
+
+1. Install the updated debug build. Stop any old Flutter run and rebuild after updating the Android code. Hot reload alone cannot update the native part. See [Run an isolated Android build](#run-an-isolated-android-build) below.
+2. In the emulator, tap **More → Local Web → Start Local Web**. Keep the app visible. It should show `http://127.0.0.1:8765` and an eight-digit code.
+3. Open another PowerShell window in the project folder and run the following command. Use the serial from `adb devices` or omit `-Serial` if only one emulator is connected.
+
+   ```powershell
+   .\script\local_web_emulator.ps1 -Serial emulator-5554
+   ```
+
+4. The helper checks the pairing page and opens your browser. Enter the new code within five minutes. After five failed attempts or a page reload, stop and restart Local Web to pair again.
+5. Tap **Stop** to end the session. To remove the ADB mapping as well, run `.\script\local_web_emulator.ps1 -Serial emulator-5554 -Remove`.
+
+If the emulator still shows a Wi-Fi address, rebuild with `flutter run -d emulator-5554 --debug --flavor safe --dart-define=MOMENTUM_EMULATOR=true`. This override is for development. Physical phones normally use the Wi-Fi path below.
+
+If PowerShell cannot run scripts, use `adb -s emulator-5554 forward --no-rebind tcp:8765 tcp:8765` and open [the local page](http://127.0.0.1:8765/) once forwarding succeeds. Use `adb forward --list` to check for an existing mapping. The app checks the exact address and port. Use `127.0.0.1` in the browser, including port 8765.
+
+## Pair a laptop with a physical phone
 
 1. Connect both devices to a trusted private Wi-Fi network, or join your phone's password-protected hotspot from the laptop.
 2. Open **More → Local Web → Start Local Web**. Grant local network access if Android asks. If two interfaces appear, choose the address for the laptop's network.
@@ -14,7 +33,7 @@ Reloading the page loses the in-memory token. Stop sharing on the phone and star
 
 ## Data and privacy
 
-- **HTTP is unencrypted.** Pairing controls access but cannot protect against traffic interception or modification. Anyone able to intercept traffic could see task data or obtain a session token. Use a trusted laptop and network. Avoid shared Wi-Fi, port forwarding, public tunnels and browser extensions that send page data elsewhere.
+- **HTTP is unencrypted.** Pairing controls access but cannot protect against traffic interception or modification. Anyone able to intercept traffic could see task data or obtain a session token. Use a trusted laptop and network. Avoid shared Wi-Fi, router port forwarding, public tunnels and browser extensions that send page data elsewhere.
 - Sharing requires a build with cloud sync disabled (the default) and a local store with no cloud account link or queued cloud writes. Disconnecting a previously linked account can leave pending edits. The feature preserves those records and refuses to start. Do not clear your database to enable sharing.
 - The browser can browse weeks and see task titles, categories, priorities, schedule times, routine flags and completion status. Journal entries, task descriptions, attachments, account data and instruction contents stay off the page. Task titles themselves can contain sensitive information.
 - Add a Work or Personal task, optionally scheduled on the hour. Mark a task or routine occurrence complete or reopen it. Future dates and tasks with linked instructions are locked in the browser. Use the phone for instruction reviews, detailed edits and deletion.
