@@ -115,7 +115,7 @@ void main() {
   });
 
   testWidgets(
-      'emulator binds only loopback and shows the ADB step without checking Wi-Fi',
+      'emulator shows automatic pairing and a launcher fallback without checking Wi-Fi',
       (tester) async {
     final calls = <String>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -129,7 +129,9 @@ void main() {
     expect(controller.usingAdb, isTrue);
     expect(calls, ['isEmulator']);
     expect(controller.url, 'http://127.0.0.1:8765');
-    expect(find.textContaining('local_web_emulator.ps1'), findsOneWidget);
+    expect(find.textContaining('default browser'), findsOneWidget);
+    expect(find.textContaining('Local-Web.cmd'), findsOneWidget);
+    expect(find.textContaining('PowerShell'), findsNothing);
     expect(find.textContaining('10.0.2.'), findsNothing);
     await tester.ensureVisible(find.text('Stop sharing'));
     await tester.pumpAndSettle();

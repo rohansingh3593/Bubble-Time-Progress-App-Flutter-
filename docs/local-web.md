@@ -4,22 +4,24 @@ Momentum for Android serves a weekly task planner directly to one browser tab. T
 
 ## Android Studio emulator on Windows
 
-The emulator's Wi-Fi address (for example, `10.0.2.16`) belongs to a virtual network. Use the Android Debug Bridge (ADB) on the computer running the emulator. Local Web binds to the emulator's loopback interface on port 8765. ADB maps the same port on your computer so that the browser's address matches the server.
+1. Double-click **Start-Momentum.cmd** in the project root. This runs the safe debug build with Flutter and starts the Windows Local Web helper in a minimized window for the selected emulator. If you already use `script/activate.ps1 -AndroidEmulator` or `script/android_activate.ps1`, those launchers start the same helper.
+2. On the emulator, open **More → Local Web → Start Local Web**. Keep Momentum visible. Your default Windows browser opens the [local pairing page](http://127.0.0.1:8765/) automatically.
+3. Enter the eight-digit code from the emulator within five minutes. The helper never receives the code. Five incorrect attempts end the session.
+4. Tap **Stop** to stop the web server. Tap **Start Local Web** again for a new tab and code. Reloading a paired tab loses its in-memory token.
 
-1. Install the updated debug build. Stop any old Flutter run and rebuild after updating the Android code. Hot reload alone cannot update the native part. See [Run an isolated Android build](#run-an-isolated-android-build) below.
-2. In the emulator, tap **More → Local Web → Start Local Web**. Keep the app visible. It should show `http://127.0.0.1:8765` and an eight-digit code.
-3. Open another PowerShell window in the project folder and run the following command. Use the serial from `adb devices` or omit `-Serial` if only one emulator is connected.
+**Using Android Studio or a direct Flutter command?** Rebuild the updated app first. Double-click **Local-Web.cmd** once with one emulator running, then leave the helper window open or minimized. It works even if you tapped Start before launching the helper. If multiple emulators are running, use `.\script\local_web_emulator.ps1 -Watch -Serial emulator-5554` with the serial from `adb devices`.
 
-   ```powershell
-   .\script\local_web_emulator.ps1 -Serial emulator-5554
-   ```
+### How automatic opening works
 
-4. The helper checks the pairing page and opens your browser. Enter the new code within five minutes. After five failed attempts or a page reload, stop and restart Local Web to pair again.
-5. Tap **Stop** to end the session. To remove the ADB mapping as well, run `.\script\local_web_emulator.ps1 -Serial emulator-5554 -Remove`.
+The Android emulator uses a virtual network. The helper maps port 8765 on the PC to the same loopback port inside the selected emulator through ADB. It checks the local server once a second for a new session identifier. The identifier gives no access to your data. The helper only opens the fixed local address above. It does not follow redirects, open URLs supplied by the emulator or install a Windows startup task.
 
-If the emulator still shows a Wi-Fi address, rebuild with `flutter run -d emulator-5554 --debug --flavor safe --dart-define=MOMENTUM_EMULATOR=true`. This override is for development. Physical phones normally use the Wi-Fi path below.
+The helper stays available between sessions. It exits when the emulator disconnects or its ADB mapping disappears. To stop it earlier, press Ctrl+C in the helper window. To remove an existing mapping, use `.\script\local_web_emulator.ps1 -Serial emulator-5554 -Remove`. Set `MOMENTUM_LOCAL_WEB_AUTO_OPEN=0` before using the project launchers to opt out of automatic opening.
 
-If PowerShell cannot run scripts, use `adb -s emulator-5554 forward --no-rebind tcp:8765 tcp:8765` and open [the local page](http://127.0.0.1:8765/) once forwarding succeeds. Use `adb forward --list` to check for an existing mapping. The app checks the exact address and port. Use `127.0.0.1` in the browser, including port 8765.
+### If the browser does not open
+
+- If the emulator still shows a Wi-Fi address such as `10.0.2.16`, stop the old Flutter run and rebuild with `flutter run -d emulator-5554 --debug --flavor safe --dart-define=MOMENTUM_EMULATOR=true`. Then double-click **Local-Web.cmd**.
+- Check that the emulator is online and the address shown in the app is `http://127.0.0.1:8765`. Use **Local-Web.cmd** to see any helper errors. An existing ADB mapping belonging to another emulator is never overwritten.
+- For a single manual launch use `.\script\local_web_emulator.ps1 -Serial emulator-5554`. If PowerShell scripts are unavailable, run `adb -s emulator-5554 forward --no-rebind tcp:8765 tcp:8765` and open the local page yourself. The hostname and port must match exactly.
 
 ## Pair a laptop with a physical phone
 
@@ -55,6 +57,7 @@ The safe debug package is `com.example.momentum.dev`. It uses its own data and l
 
 ```powershell
 flutter analyze
+.\test\local_web_emulator_test.ps1
 flutter test test/local_web_server_test.dart test/local_web_tasks_test.dart test/local_web_view_test.dart
 ```
 

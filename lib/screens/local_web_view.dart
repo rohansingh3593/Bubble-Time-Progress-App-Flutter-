@@ -84,13 +84,10 @@ class LocalWebView extends StatelessWidget {
                               if (peer == null) ...[
                                 if (controller.usingAdb) ...[
                                   const Text(
-                                      '1. On your computer, open PowerShell in the project folder and run'),
+                                      '1. Look for the pairing page in your computer’s default browser.'),
                                   const SizedBox(height: 8),
-                                  const SelectableText(
-                                      r'.\script\local_web_emulator.ps1'),
-                                  const SizedBox(height: 12),
                                   const Text(
-                                      'The script forwards the port and opens this address.'),
+                                      'If it does not open, double-click Local-Web.cmd in the project folder on Windows.'),
                                 ] else
                                   const Text(
                                       '1. Open this address in your laptop browser.'),

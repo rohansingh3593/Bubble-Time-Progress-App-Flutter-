@@ -88,7 +88,6 @@ void main() {
           HttpOverrides.runWithHttpOverrides(() => HttpClient(), _RealHttp())
             ..connectionTimeout = const Duration(seconds: 3)
             ..findProxy = (_) => 'DIRECT';
-      closed = Completer<String>();
       changes = 0;
     });
 
@@ -99,6 +98,7 @@ void main() {
     });
 
     Future<void> start({Duration timeout = const Duration(minutes: 5)}) async {
+      closed = Completer<String>();
       server = await LocalWebServer.start(
         network: LocalWebNetwork.loopback(),
         store: store,
@@ -107,7 +107,7 @@ void main() {
         closed: closed.complete,
         pairingTimeout: timeout,
       );
-      addTearDown(() => server.stop());
+      addTearDown(server.stop);
     }
 
     Future<({String text, HttpHeaders headers})> request(
@@ -117,10 +117,15 @@ void main() {
       Object? body,
       String? origin,
       String? host,
+      bool head = false,
       bool omitOrigin = false,
       ContentType? contentType,
     }) async {
-      final method = body == null ? 'GET' : 'POST';
+      final method = head
+          ? 'HEAD'
+          : body == null
+              ? 'GET'
+              : 'POST';
       final req = await client.openUrl(method, Uri.parse('${server.url}$path'));
       if (host != null) req.headers.set('Host', host);
       if (!omitOrigin && (origin != null || body != null)) {
@@ -138,6 +143,13 @@ void main() {
       expect(response.statusCode, status, reason: '$method $path');
       expect(response.headers.value('cache-control'), 'no-store');
       expect(response.headers.value('access-control-allow-origin'), isNull);
+      if (head) expect(text, isEmpty);
+      if (!head || status != 200) {
+        expect(response.headers.value('X-Momentum-Open'), isNull);
+      }
+      if (head && status != 200) {
+        expect(response.headers.value('X-Momentum-Local-Web'), isNull);
+      }
       return (text: text, headers: response.headers);
     }
 
@@ -152,6 +164,42 @@ void main() {
       expect(changes, 1);
       return token;
     }
+
+    test('loopback HEAD identifies each start only while awaiting pairing',
+        () async {
+      await start();
+      final code = server.code;
+      final first = await request('/', head: true);
+      expect(first.headers.value('X-Momentum-Local-Web'), '1');
+      final openId = first.headers.value('X-Momentum-Open');
+      expect(openId, matches(RegExp(r'^[a-f0-9]{32}$')));
+      final again = await request('/', head: true);
+      expect(again.headers.value('X-Momentum-Open'), openId);
+      expect(server.code, code);
+      expect(changes, 0);
+      await pair();
+      final paired = await request('/', head: true);
+      expect(paired.headers.value('X-Momentum-Local-Web'), '1');
+      expect(paired.headers.value('X-Momentum-Open'), isNull);
+      await server.stop();
+      await start();
+      final restarted = await request('/', head: true);
+      final nextId = restarted.headers.value('X-Momentum-Open');
+      expect(nextId, matches(RegExp(r'^[a-f0-9]{32}$')));
+      expect(nextId, isNot(openId));
+    });
+
+    test('loopback readiness requires the root path and valid host and origin',
+        () async {
+      await start();
+      await request('/', head: true, host: 'example.invalid', status: 403);
+      await request('/',
+          head: true, origin: 'https://example.invalid', status: 403);
+      await request('/api/week', head: true, status: 401);
+      await request('/index.html', head: true, status: 401);
+      expect(server.peer, isNull);
+      expect(changes, 0);
+    });
 
     test(
         'serves only bundled assets and requires one-time pairing and authorization',
@@ -289,6 +337,7 @@ void main() {
       final box = Hive.box<List>(store.boxName);
       const account = ['https://example.invalid', 'saved-owner'];
       await box.put('__meta_cloud_account__', account);
+      await request('/', head: true, status: 403);
       await request('/api/week', token: token, status: 403);
       await request('/api/tasks', body: draft, token: token, status: 403);
       await server.stop();

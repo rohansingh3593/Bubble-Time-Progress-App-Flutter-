@@ -56,6 +56,11 @@ class LocalWebServer {
   LocalWebServer._(this._http, this.network, this._store, this._assets,
       this._changed, this._closed, Duration pairingTimeout) {
     _code = _random.nextInt(100000000).toString().padLeft(8, '0');
+    // The emulator launcher uses this identifier to open one tab per start.
+    // It grants no access to pairing or task data.
+    _openId = List.generate(
+            16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
     _timer = Timer(pairingTimeout, () => stop('Code expired. Start again.'));
     _http.idleTimeout = const Duration(seconds: 8);
     _http.listen(_serve, onError: (Object error) {
@@ -89,6 +94,7 @@ class LocalWebServer {
   final void Function() _changed;
   final void Function(String) _closed;
   final _random = Random.secure();
+  late final String _openId;
   late Timer _timer;
   late String _code;
   String? _token;
@@ -167,6 +173,12 @@ class LocalWebServer {
         (origin != null && origin != url) ||
         (request.method == 'POST' && origin != url)) {
       throw const _Rejected(403, 'Local access denied.');
+    }
+    if (network.ip.isLoopback && request.method == 'HEAD' && path == '/') {
+      response.headers.set('X-Momentum-Local-Web', '1');
+      if (_code.isNotEmpty) response.headers.set('X-Momentum-Open', _openId);
+      response.contentLength = 0;
+      return null;
     }
     if (request.method == 'GET' && !path.startsWith('/api/')) {
       final file = path == '/' ? 'index.html' : path.substring(1);

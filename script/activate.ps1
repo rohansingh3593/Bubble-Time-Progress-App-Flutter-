@@ -275,6 +275,7 @@ try {
     if ($AndroidEmulator) {
         Set-RequestedFlutterJdk
         $androidDeviceId = Start-AndroidEmulator
+        Start-MomentumLocalWeb -Serial $androidDeviceId
         Write-Host "Running the app on Android device '$androidDeviceId'."
         Invoke-MomentumFlutter @('run', '--flavor', 'safe', '-d', $androidDeviceId) 'Android launch' $androidHelp
         return
@@ -363,6 +364,7 @@ try {
         return
     }
 
+    Start-MomentumLocalWeb -Serial $androidDeviceId
     Write-Host "Running the app on Android device '$androidDeviceId'."
     Invoke-MomentumFlutter @('run', '--flavor', 'safe', '-d', $androidDeviceId) 'Android launch' $androidHelp
 }

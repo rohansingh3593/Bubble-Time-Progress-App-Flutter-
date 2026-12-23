@@ -840,6 +840,7 @@ try {
         Select-Object -First 5 |
         Out-Host
 
+    Start-MomentumLocalWeb -Serial $currentDevice
     Section 'Deployment Summary'
 
     Write-Host "[OK] APK installation and launch command completed." -ForegroundColor Green
