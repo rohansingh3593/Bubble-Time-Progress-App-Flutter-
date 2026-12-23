@@ -9,7 +9,7 @@ A modern **Flutter-based mobile application** that visualizes **time progress** 
 
 ### Local Web for Android
 
-Open **More → Local Web → Start Local Web** on your phone. On a laptop connected to the same trusted Wi-Fi or phone hotspot, open the displayed HTTP address and enter the eight-digit code. You can plan your week, add tasks and check off tasks or routines. The phone serves the page and saves changes locally. No laptop server or cloud account is needed.
+Open **More → Local Web → Start Local Web** on your phone. On a laptop connected to the same trusted Wi-Fi or phone hotspot, open the displayed HTTP address and enter the eight-digit code. The phone serves the dashboard and saves your changes locally. Edit tasks and routines, plan to the minute, and check progress from your laptop. Open **More → Reflect → Daily trackers** on Android for the same water, mood, energy, daily note and focus timer. Your private Journal stays on the phone. No laptop server or cloud account is needed.
 
 Keep Momentum in the foreground. Use only a private network you trust because the connection is unencrypted. On Windows, double-click **Start-Momentum.cmd** to run the emulator build. Each tap on **Start Local Web** opens the pairing page in your default browser. If you launch the app through Android Studio, double-click **Local-Web.cmd** once per emulator session. See [setup, data limits and device checks](docs/local-web.md).
 

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../utils/calendar_dates.dart';
@@ -62,6 +63,7 @@ class LocalWebServer {
             16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
         .join();
     _timer = Timer(pairingTimeout, () => stop('Code expired. Start again.'));
+    _updates = _store.getBoxListenable()..addListener(_markChanged);
     _http.idleTimeout = const Duration(seconds: 8);
     _http.listen(_serve, onError: (Object error) {
       unawaited(stop('Connection interrupted.'));
@@ -77,11 +79,13 @@ class LocalWebServer {
     Duration pairingTimeout = const Duration(minutes: 5),
   }) async {
     if (!store.localWebAllowed) throw StateError('Local storage required');
-    final assets = <String, String>{};
-    for (final file in ['index.html', 'style.css', 'app.js']) {
+    final assets = <String, Uint8List>{};
+    for (final file in _mime.keys) {
+      final bytes = await (bundle ?? rootBundle).load('assets/local_web/$file');
       assets[file] =
-          await (bundle ?? rootBundle).loadString('assets/local_web/$file');
+          bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
     }
+    if (!store.localWebAllowed) throw StateError('Storage changed');
     final server = await HttpServer.bind(network.ip, network.port, backlog: 8);
     return LocalWebServer._(
         server, network, store, assets, changed, closed, pairingTimeout);
@@ -90,7 +94,23 @@ class LocalWebServer {
   final HttpServer _http;
   final LocalWebNetwork network;
   final HiveService _store;
-  final Map<String, String> _assets;
+  // Explicit allowlist, including the offline artwork and typography.
+  static const _mime = {
+    'index.html': 'text/html; charset=utf-8',
+    'style.css': 'text/css; charset=utf-8',
+    'icons.js': 'text/javascript; charset=utf-8',
+    'dashboard.js': 'text/javascript; charset=utf-8',
+    'app.js': 'text/javascript; charset=utf-8',
+    'morning.webp': 'image/webp',
+    'dm.woff2': 'font/woff2',
+    'dm-bold.woff2': 'font/woff2',
+    'lora.woff2': 'font/woff2',
+    'FONT-LICENSES.txt': 'text/plain; charset=utf-8',
+  };
+  final Map<String, Uint8List> _assets;
+  late final Listenable _updates;
+  int _generation = 0;
+  void _markChanged() => _generation++;
   final void Function() _changed;
   final void Function(String) _closed;
   final _random = Random.secure();
@@ -111,6 +131,7 @@ class LocalWebServer {
   Future<void> stop([String message = 'Sharing stopped.']) async {
     if (_stopped) return;
     _stopped = true;
+    _updates.removeListener(_markChanged);
     _code = '';
     _token = null;
     _peer = null;
@@ -127,7 +148,7 @@ class LocalWebServer {
       ..set(
           'Content-Security-Policy',
           "default-src 'none'; script-src 'self'; "
-              "style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; "
+              "style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; "
               "frame-ancestors 'none'; form-action 'none'")
       ..set('Referrer-Policy', 'no-referrer')
       ..set('X-Content-Type-Options', 'nosniff')
@@ -146,8 +167,13 @@ class LocalWebServer {
       } on TimeoutException {
         _json(response, {'error': 'Request timed out.'}, 408);
       } on StateError {
-        _json(response,
-            {'error': 'Check the task on your phone and try again.'}, 409);
+        _json(
+            response,
+            {
+              'error':
+                  'Data changed or unavailable. Check your phone and try again.'
+            },
+            409);
       } catch (_) {
         _json(response, {'error': 'Could not process the request.'}, 500);
       }
@@ -187,15 +213,9 @@ class LocalWebServer {
       if (network.ip.isLoopback && path == '/') {
         response.headers.set('X-Momentum-Local-Web', '1');
       }
-      response.headers.contentType = ContentType(
-          'text',
-          switch (file) {
-            'app.js' => 'javascript',
-            'style.css' => 'css',
-            _ => 'html',
-          },
-          charset: 'utf-8');
-      response.write(asset);
+      response.headers.contentType = ContentType.parse(_mime[file]!);
+      response.contentLength = asset.length;
+      response.add(asset);
       return null;
     }
     if (request.method == 'POST' && path == '/api/pair') {
@@ -229,15 +249,35 @@ class LocalWebServer {
       throw const _Rejected(401, 'Pair with your phone first.');
     }
     if (request.method == 'GET' && path == '/api/week') {
-      final date = request.uri.queryParameters['date'];
-      _json(response,
-          _store.localWebWeek(date == null ? DateTime.now() : _date(date)));
+      final params = request.uri.queryParameters;
+      final now = DateTime.now();
+      final selected = params['date'] == null ? now : _date(params['date']);
+      // Idle polls only read the timer. Rebuild on a Hive event, a day
+      // selection change or a minute boundary (including local midnight).
+      final version = '${selected.year}-${selected.month}-${selected.day}:'
+          '$_generation:${now.millisecondsSinceEpoch ~/ 60000}';
+      if (version == params['version']) {
+        _json(response,
+            {'unchanged': true, 'timer': _store.dashboardFocus.toJson()});
+      } else {
+        _json(response, {
+          ..._store.localWebWeek(selected),
+          'version': version,
+          'hour': now.hour,
+          'summary': _store.localWebSummary(),
+        });
+      }
       return null;
     }
     if (request.method != 'POST') {
       throw const _Rejected(405, 'Unsupported method.');
     }
-    final body = await _body(request);
+    final body = await _body(request,
+        maxBytes: switch (path) {
+          '/api/wellness' => 24576, // Previous and new notes with JSON escapes.
+          '/api/tasks/edit' || '/api/complete' => 12288,
+          _ => 4096,
+        });
     if (!authorized()) throw const _Rejected(401, 'Session ended.');
     switch (path) {
       case '/api/disconnect':
@@ -245,36 +285,83 @@ class LocalWebServer {
         _json(response, {'ok': true});
         return 'Laptop disconnected.';
       case '/api/tasks':
+      case '/api/tasks/edit':
         final title = body['title'];
         final category = body['category'];
         final priority = body['priority'];
         final minute = body['minute'];
+        final routine = body['routine'] ?? false;
         if (title is! String ||
             title.trim().isEmpty ||
             title.length > 160 ||
             title.contains(RegExp(r'[\x00-\x1f\x7f]')) ||
             category is! String ||
-            !const {'Work', 'Personal'}.contains(category) ||
+            routine is! bool ||
             priority is! String ||
-            !const {'High', 'Medium', 'Low'}.contains(priority) ||
+            (path == '/api/tasks' &&
+                !LocalWebTasks.priorities.contains(priority)) ||
             (minute != null &&
-                (minute is! int ||
-                    minute < 0 ||
-                    minute > 1380 ||
-                    minute % 60 != 0))) {
-          throw const _Rejected(
-              400, 'Check your task title, time and priority.');
+                (minute is! int || minute < 0 || minute >= 1440))) {
+          throw const _Rejected(400, 'Check the title, time and priority.');
         }
-        await _store.localWebAdd(_date(body['date']), title, category, priority,
-            minute as int?, authorized);
+        final date = _date(body['date']);
+        if (path == '/api/tasks') {
+          if (!_store.localWebCategories.contains(category)) {
+            throw const _Rejected(400, 'Choose a task category.');
+          }
+          await _store.localWebAdd(
+              date, title, category, priority, minute as int?, authorized,
+              routine: routine);
+        } else {
+          final id = body['id'];
+          final revision = body['revision'];
+          if (id is! String ||
+              id.isEmpty ||
+              revision is! String ||
+              revision.isEmpty ||
+              !body.containsKey('minute')) {
+            throw const _Rejected(400, 'Invalid task edit.');
+          }
+          await _store.localWebEdit(_date(body['from']), id, revision, date,
+              title, category, priority, minute as int?, authorized);
+        }
       case '/api/complete':
         final id = body['id'];
         final done = body['done'];
-        if (id is! String || id.isEmpty || done is! bool) {
+        final revision = body['revision'];
+        if (id is! String ||
+            id.isEmpty ||
+            done is! bool ||
+            (revision != null && revision is! String)) {
           throw const _Rejected(400, 'Invalid task.');
         }
-        await _store.localWebComplete(
-            _date(body['date']), id, done, authorized);
+        await _store.localWebComplete(_date(body['date']), id, done, authorized,
+            revision: revision as String?);
+      case '/api/wellness':
+        final field = body['field'];
+        if (field is! String ||
+            !const {'water', 'energy', 'mood', 'note'}.contains(field) ||
+            !body.containsKey('value') ||
+            !body.containsKey('expected')) {
+          throw const _Rejected(400, 'Invalid tracker update.');
+        }
+        await _store.localWebUpdateWellness(_date(body['date']), field,
+            body['value'], body['expected'], authorized);
+      case '/api/timer':
+        final action = body['action'];
+        final revision = body['revision'];
+        final seconds = body['seconds'];
+        if (action is! String ||
+            !const {'start', 'pause', 'reset'}.contains(action) ||
+            revision is! int ||
+            (seconds != null &&
+                (action != 'reset' ||
+                    seconds is! int ||
+                    !DashboardFocus.presets.contains(seconds)))) {
+          throw const _Rejected(400, 'Invalid timer update.');
+        }
+        await _store.localWebTimer(
+            action, revision, seconds as int?, authorized);
       default:
         throw const _Rejected(404, 'Unknown action.');
     }
@@ -294,11 +381,12 @@ class LocalWebServer {
     return date;
   }
 
-  static Future<Map<String, dynamic>> _body(HttpRequest request) async {
+  static Future<Map<String, dynamic>> _body(HttpRequest request,
+      {int maxBytes = 4096}) async {
     if (request.headers.contentType?.mimeType != 'application/json') {
       throw const _Rejected(415, 'JSON required.');
     }
-    if (request.contentLength < 0 || request.contentLength > 4096) {
+    if (request.contentLength < 0 || request.contentLength > maxBytes) {
       throw const _Rejected(413, 'Invalid request size.');
     }
     final value = jsonDecode(await utf8.decoder.bind(request).join().timeout(

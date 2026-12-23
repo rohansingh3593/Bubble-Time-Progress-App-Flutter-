@@ -54,6 +54,9 @@ class LocalWebView extends StatelessWidget {
                                   'Use the same private Wi-Fi or phone hotspot. On the Android Emulator, Local Web uses ADB on your computer.'),
                               const SizedBox(height: 16),
                               const Text(
+                                  'The laptop can see and edit your planner, daily trackers, daily notes and focus timer. It also sees your first name and progress totals. Journal entries stay on this phone.'),
+                              const SizedBox(height: 12),
+                              const Text(
                                   'Use a trusted network only. This connection uses unencrypted HTTP.'),
                               const SizedBox(height: 16),
                               if (controller.message case final message?)

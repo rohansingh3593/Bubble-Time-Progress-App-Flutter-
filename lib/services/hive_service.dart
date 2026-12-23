@@ -34,7 +34,9 @@ import '../services/sync_service.dart';
 import '../utils/task_time_utils.dart';
 
 part 'cloud_conflict_resolution.dart';
+part 'local_web_focus.dart';
 part 'local_web_tasks.dart';
+part 'local_web_wellness.dart';
 
 enum CloudSyncState {
   disconnected,
@@ -165,6 +167,8 @@ class HiveService {
     'Personal',
     'Study',
     'Health',
+    'Fitness',
+    'Self-care',
     'Finance',
     _dailyJournalCategory,
   ];
@@ -2664,7 +2668,10 @@ class HiveService {
           () => _updateRecurringTaskSeriesByReference(original, updated));
 
   Future<bool> _updateRecurringTaskSeriesByReference(
-      Task original, Task updated) async {
+    Task original,
+    Task updated, {
+    Task Function(Task)? patchOccurrence,
+  }) async {
     if (!original.repeatTask || !updated.repeatTask) return false;
 
     final normalizedUpdated =
@@ -2685,16 +2692,18 @@ class HiveService {
       for (int i = 0; i < tasks.length; i++) {
         final candidate = tasks[i];
         if (_isSameRecurringSeriesIdentity(candidate, original)) {
-          tasks[i] =
+          // Partial editors only own the fields they display. Preserve the
+          // other metadata of each individual occurrence, including its ID.
+          tasks[i] = patchOccurrence?.call(candidate) ??
               _withOccurrenceIdentity(normalizedUpdated, candidate).copyWith(
-            dueDate: candidate.dueDate,
-            done: candidate.done,
-            status: candidate.status,
-            hourSlot: candidate.hourSlot,
-            routineEnabled: enabledChanged
-                ? normalizedUpdated.routineEnabled
-                : candidate.routineEnabled,
-          );
+                dueDate: candidate.dueDate,
+                done: candidate.done,
+                status: candidate.status,
+                hourSlot: candidate.hourSlot,
+                routineEnabled: enabledChanged
+                    ? normalizedUpdated.routineEnabled
+                    : candidate.routineEnabled,
+              );
           changedIds.add(tasks[i].id);
           listChanged = true;
         }

@@ -65,7 +65,7 @@ void main() {
       'title': 'Plan review ✓',
       'category': 'Work',
       'priority': 'High',
-      'minute': 540,
+      'minute': 541,
     };
     late Directory directory;
     late HiveService store;
@@ -139,7 +139,13 @@ void main() {
         req.add(bytes);
       }
       final response = await req.close();
-      final text = await utf8.decoder.bind(response).join();
+      final content = response.headers.contentType?.primaryType;
+      String text = '';
+      if (content == 'image' || content == 'font') {
+        await response.drain<void>();
+      } else {
+        text = await utf8.decoder.bind(response).join();
+      }
       expect(response.statusCode, status, reason: '$method $path');
       expect(response.headers.value('cache-control'), 'no-store');
       expect(response.headers.value('access-control-allow-origin'), isNull);
@@ -163,6 +169,16 @@ void main() {
       expect(server.code, isEmpty);
       expect(changes, 1);
       return token;
+    }
+
+    Future<Map<String, dynamic>> week(String token,
+        {String date = day, String? version}) async {
+      final uri = Uri(path: '/api/week', queryParameters: {
+        'date': date,
+        if (version != null) 'version': version,
+      });
+      final response = await request(uri.toString(), token: token);
+      return jsonDecode(response.text) as Map<String, dynamic>;
     }
 
     test('loopback HEAD identifies each start only while awaiting pairing',
@@ -205,7 +221,14 @@ void main() {
         'serves only bundled assets and requires one-time pairing and authorization',
         () async {
       await start();
-      for (final file in ['index.html', 'style.css', 'app.js']) {
+      for (final file in [
+        'index.html',
+        'style.css',
+        'app.js',
+        'dashboard.js',
+        'icons.js',
+        'FONT-LICENSES.txt'
+      ]) {
         final page = await request(file == 'index.html' ? '/' : '/$file');
         expect(page.text, await File('assets/local_web/$file').readAsString());
         expect(page.headers.value('content-security-policy'),
@@ -214,6 +237,18 @@ void main() {
         if (file == 'index.html') {
           expect(page.headers.value('X-Momentum-Local-Web'), '1');
         }
+      }
+      for (final file in [
+        'morning.webp',
+        'dm.woff2',
+        'dm-bold.woff2',
+        'lora.woff2'
+      ]) {
+        final asset = await request('/$file');
+        expect(asset.headers.contentType?.mimeType,
+            file.endsWith('.webp') ? 'image/webp' : 'font/woff2');
+        expect(asset.headers.contentLength,
+            await File('assets/local_web/$file').length());
       }
       await request('/unknown', status: 404);
       await request('/api/week', status: 401);
@@ -277,6 +312,242 @@ void main() {
       expect(store.findStoredTask(task.id), isNotNull);
     });
 
+    test('new write routes require pairing, bearer token and same origin',
+        () async {
+      await start();
+      const routes = ['/api/tasks/edit', '/api/wellness', '/api/timer'];
+      for (final route in routes) {
+        await request(route, body: {}, status: 401);
+      }
+      final token = await pair();
+      for (final route in routes) {
+        await request(route, body: {}, token: 'expired', status: 401);
+        await request(route,
+            body: {},
+            token: token,
+            origin: 'https://example.invalid',
+            status: 403);
+      }
+    });
+
+    test('idle polls return only the timer until a phone edit or day change',
+        () async {
+      await start();
+      final token = await pair();
+      var full = await week(token);
+      expect(full['hour'], inInclusiveRange(0, 23));
+      expect(full['categories'], contains('Work'));
+      expect(full['summary']['xp'], 0);
+      expect(full['version'], isNotEmpty);
+      // A minute rollover between requests may legitimately refresh the week.
+      var idle = await week(token, version: full['version']);
+      if (idle['version'] != null) {
+        expect(idle['version'], isNot(full['version']));
+        full = idle;
+        idle = await week(token, version: full['version']);
+      }
+      expect(idle, {'unchanged': true, 'timer': full['summary']['timer']});
+      final selected =
+          await week(token, date: '2025-01-01', version: full['version']);
+      expect(selected['selected'], '2025-01-01');
+      expect(selected['version'], isNot(full['version']));
+      await store.setUsername('Rohan Example');
+      final changed = await week(token, version: full['version']);
+      expect(changed['version'], isNot(full['version']));
+      expect(changed['summary']['firstName'], 'Rohan');
+      expect(jsonEncode(changed), isNot(contains('Example')));
+    });
+
+    test('minute-precision edit moves one record and rejects stale writes',
+        () async {
+      await start();
+      final token = await pair();
+      await request('/api/tasks', token: token, body: draft);
+      final before = await week(token);
+      final task = before['days'][1]['tasks'].single;
+      expect(task['minute'], 541);
+      final edit = {
+        ...draft,
+        'from': day,
+        'id': task['id'],
+        'revision': task['revision'],
+        'title': 'Rescheduled',
+        'minute': 1439,
+        'date': '2025-01-01',
+      };
+      await request('/api/tasks/edit', token: token, body: edit);
+      final after = await week(token, version: before['version']);
+      expect(after['days'][1]['tasks'], isEmpty);
+      final moved = after['days'][2]['tasks'].single;
+      expect(moved['id'], task['id']);
+      expect(moved['minute'], 1439);
+      expect(moved['revision'], isNot(task['revision']));
+      final saved = store.findStoredTask(task['id'])!;
+      expect(saved.task, 'Rescheduled');
+      expect(saved.dueDate, DateTime(2025, 1, 1, 23, 59));
+
+      await store.setTaskOccurrenceCompleted(saved, DateTime(2025, 1, 1), true);
+      await request('/api/tasks/edit', token: token, status: 409, body: {
+        ...edit,
+        'from': edit['date'],
+        'revision': moved['revision'],
+        'title': 'Outdated',
+      });
+      await request('/api/complete', token: token, status: 409, body: {
+        'date': edit['date'],
+        'id': moved['id'],
+        'revision': moved['revision'],
+        'done': false,
+      });
+      final fresh = (await week(token))['days'][2]['tasks'].single;
+      expect(fresh['done'], isTrue);
+      expect(fresh['title'], 'Rescheduled');
+      await request('/api/complete', token: token, body: {
+        'date': edit['date'],
+        'id': fresh['id'],
+        'revision': fresh['revision'],
+        'done': false,
+      });
+      expect(store.findStoredTask(task['id'])!.done, isFalse);
+    });
+
+    test('dashboard creates a daily habit shared across dates', () async {
+      await start();
+      final token = await pair();
+      await request('/api/tasks', token: token, body: {
+        ...draft,
+        'routine': true,
+        'minute': null,
+      });
+      final days = (await week(token))['days'];
+      final habit = days[1]['tasks'].single;
+      expect(habit['routine'], isTrue);
+      expect(habit['frequency'], 'daily');
+      expect(habit['minute'], isNull);
+      expect(days[2]['tasks'].single['title'], draft['title']);
+      await request('/api/complete', token: token, body: {
+        'id': habit['id'],
+        'date': day,
+        'revision': habit['revision'],
+        'done': true,
+      });
+      final updated = (await week(token))['days'];
+      expect(updated[1]['tasks'].single['done'], isTrue);
+      expect(updated[2]['tasks'].single['done'], isFalse);
+    });
+
+    test('phone and dashboard merge separate fields and reject stale notes',
+        () async {
+      await start();
+      final token = await pair();
+      final date = DateTime.parse(day);
+      final before = await week(token);
+      final longNote = '✍' * 1800;
+      final note = {
+        'date': day,
+        'field': 'note',
+        'expected': '',
+        'value': longNote
+      };
+      await request('/api/wellness', token: token, body: note);
+      expect(store.localWebWellness(date)['note'], longNote);
+      await store.localWebUpdateWellness(
+          date, 'note', 'From phone', longNote, () => true);
+      await request('/api/wellness', token: token, status: 409, body: {
+        ...note,
+        'expected': longNote,
+        'value': 'Unsaved draft',
+      });
+      for (final update in [
+        ('water', 0, 6),
+        ('mood', null, 2),
+        ('energy', 0, 3)
+      ]) {
+        await request('/api/wellness', token: token, body: {
+          'date': day,
+          'field': update.$1,
+          'expected': update.$2,
+          'value': update.$3,
+        });
+      }
+      final after = await week(token, version: before['version']);
+      expect(after['days'][1]['wellness'],
+          {'water': 6, 'mood': 2, 'energy': 3, 'note': 'From phone'});
+      expect(after['days'][2]['wellness']['note'], isEmpty);
+    });
+
+    test(
+        'paired timer controls follow phone changes and reject stale revisions',
+        () async {
+      await start();
+      final token = await pair();
+      await request('/api/timer', token: token, body: {
+        'action': 'reset',
+        'revision': 0,
+        'seconds': 300,
+      });
+      await request('/api/timer',
+          token: token, body: {'action': 'start', 'revision': 1});
+      expect(store.dashboardFocus.duration, 300);
+      expect(store.dashboardFocus.running, isTrue);
+      final before = await week(token);
+      await store.localWebTimer('pause', 2, null, () => true);
+      await request('/api/timer',
+          token: token,
+          status: 409,
+          body: {'action': 'reset', 'revision': 2, 'seconds': 3000});
+      final after = await week(token, version: before['version']);
+      expect(after['summary']['timer'], store.dashboardFocus.toJson());
+      expect(after['summary']['timer']['running'], isFalse);
+      expect(after['summary']['timer']['duration'], 300);
+    });
+
+    test('invalid edit, tracker and timer payloads leave data unchanged',
+        () async {
+      await start();
+      final token = await pair();
+      for (final body in [
+        {...draft, 'id': 'a', 'from': day},
+        {...draft, 'from': day, 'id': 'a', 'revision': ''},
+        {...draft, 'id': 'a', 'revision': 'a'},
+      ]) {
+        await request('/api/tasks/edit', token: token, status: 400, body: body);
+      }
+      await request('/api/complete', token: token, status: 400, body: {
+        'id': 'a',
+        'date': day,
+        'revision': 123,
+        'done': true,
+      });
+      for (final body in [
+        {'action': 'reset', 'seconds': 60, 'revision': 0},
+        {'action': 'start', 'seconds': 300, 'revision': 0},
+        {'action': 'start', 'revision': '0'},
+        {'action': 'invalid', 'revision': 0},
+      ]) {
+        await request('/api/timer', token: token, status: 400, body: body);
+      }
+      await request('/api/wellness',
+          token: token, status: 413, body: {'note': 'a' * 24576});
+      await request('/api/wellness',
+          token: token,
+          status: 400,
+          body: {'date': day, 'field': 'water', 'value': 8});
+      await request('/api/wellness', token: token, status: 400, body: {
+        'date': day,
+        'field': 'journal',
+        'expected': '',
+        'value': 'x'
+      });
+      await request('/api/wellness',
+          token: token,
+          status: 409,
+          body: {'date': day, 'field': 'water', 'expected': 0, 'value': 9});
+      expect(store.localWebWellness(DateTime.parse(day))['water'], 0);
+      expect(store.dashboardFocus.revision, 0);
+      expect(store.getAllTasksByDate(includeJournal: false), isEmpty);
+    });
+
     test('rejects malformed requests before saving a task', () async {
       await start();
       final token = await pair();
@@ -291,7 +562,10 @@ void main() {
         [draft],
         {...draft, 'title': 'one\ntwo'},
         {...draft, 'date': '2024-02-30'},
-        {...draft, 'minute': 541},
+        {...draft, 'minute': -1},
+        {...draft, 'minute': 1440},
+        {...draft, 'minute': 30.5},
+        {...draft, 'routine': 'daily'},
         {...draft, 'category': 'Journal'},
       ]) {
         await request('/api/tasks', token: token, body: body, status: 400);

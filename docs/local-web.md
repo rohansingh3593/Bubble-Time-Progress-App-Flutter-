@@ -1,6 +1,18 @@
 # Local Web
 
-Momentum for Android serves a weekly task planner directly to one browser tab. The APK contains the page, styles and scripts. The feature needs no internet connection, cloud account or separate database. No listener starts when the app launches.
+Momentum for Android serves the dashboard directly to one paired browser tab. The APK contains the page, artwork, fonts and scripts. The dashboard reads the same on-device Hive store as the app. The feature needs no internet connection, cloud account or separate database. No listener starts when the app launches.
+
+## Update an existing installation
+
+Rebuild the **same** app you already use, with its existing package and signing identity. Updating the Git branch alone cannot change the page embedded in an installed APK. Keep the existing app installed and do not clear storage. The emulator launcher runs the safe debug flavor, which has a database separate from the release app. Pairing with the emulator shows the emulator's data. To work on a physical phone's records, start Local Web on that phone.
+
+## Using the dashboard
+
+- Select a date in the week strip or choose **Plan → All activities** to filter by completion. **Today** returns to the phone's current date. Use the category cards or **Progress** for a breakdown. A scheduled habit appears in both Schedule and Habits and counts once.
+- Use **Quick add** for a task, a scheduled activity or a daily habit. Click a title to change the title, category, priority or start time. An open, non-repeating task can move to another date. Editing a routine changes its series. Checking it off or reopening it affects only that date. Use the phone for deleting, changing recurrence rules, and reviewing linked instructions. Future activities cannot be completed early.
+- On Android, **More → Reflect → Daily trackers** works even when Local Web is off. The dashboard shares the same daily water count, mood, energy and daily note. Select a water drop to set the count, or tap the last filled drop to remove one. Tap the selected mood or energy level again to clear it. Choose **Save note** to send a note to the phone. Notes here are separate from the private Journal.
+- The focus timer runs from a deadline on your phone. Start, pause, resume or reset it from either screen. It is separate from Magic ToDo's step timer. XP, streak and focus hours in the banner come from Momentum's overall Progress totals. Running a countdown does not award extra XP.
+- Search, the selected date, browser light/dark mode and generated ambient sounds are local to that tab. The sparkle button shows open activities without contacting a remote assistant.
 
 ## Android Studio emulator on Windows
 
@@ -37,9 +49,9 @@ Reloading the page loses the in-memory token. Stop sharing on the phone and star
 
 - **HTTP is unencrypted.** Pairing controls access but cannot protect against traffic interception or modification. Anyone able to intercept traffic could see task data or obtain a session token. Use a trusted laptop and network. Avoid shared Wi-Fi, router port forwarding, public tunnels and browser extensions that send page data elsewhere.
 - Sharing requires a build with cloud sync disabled (the default) and a local store with no cloud account link or queued cloud writes. Disconnecting a previously linked account can leave pending edits. The feature preserves those records and refuses to start. Do not clear your database to enable sharing.
-- The browser can browse weeks and see task titles, categories, priorities, schedule times, routine flags and completion status. Journal entries, task descriptions, attachments, account data and instruction contents stay off the page. Task titles themselves can contain sensitive information.
-- Add a Work or Personal task, optionally scheduled on the hour. Mark a task or routine occurrence complete or reopen it. Future dates and tasks with linked instructions are locked in the browser. Use the phone for instruction reviews, detailed edits and deletion.
-- The browser reads the selected week every four seconds. The dashboard shows the share of scheduled items completed that day. It does not change the app's points formula. Edits use the same Hive task operations as the phone. The page does not persist a task cache or queue offline writes.
+- The paired tab can browse dates and see task titles, categories, priorities, schedule times, routine frequency and streaks, completion and edit restrictions. The shared fields also include daily trackers and daily notes, the focus timer, aggregate progress and a short first name when available. Task titles and daily notes may include sensitive information. Journal entries, task descriptions, attachments, full account records and instruction contents stay off the page.
+- Browser writes go directly to the app. Its Hive listeners refresh open phone views. While the tab is active it checks the phone about every two seconds. Idle checks transfer only the timer. The phone sends the selected week again when storage changes, on navigation or at a minute boundary. The browser also checks on returning to the tab.
+- Editors compare with the original version before writing. A phone change to the same field can cause the laptop to reject a stale save. Review the newer value before trying again. No browser task cache or offline write queue is kept. After an interrupted save check the phone before retrying.
 
 ## Run an isolated Android build
 
@@ -58,7 +70,7 @@ The safe debug package is `com.example.momentum.dev`. It uses its own data and l
 ```powershell
 flutter analyze
 .\test\local_web_emulator_test.ps1
-flutter test test/local_web_server_test.dart test/local_web_tasks_test.dart test/local_web_view_test.dart
+flutter test test/local_web_server_test.dart test/local_web_tasks_test.dart test/local_web_view_test.dart test/local_web_wellness_test.dart test/local_web_focus_test.dart
 ```
 
 For a device check, use synthetic tasks in the debug app and turn off mobile data and router internet access while leaving the LAN on.
@@ -66,4 +78,6 @@ For a device check, use synthetic tasks in the debug app and turn off mobile dat
 1. Check that the page displays the pairing form and no tasks before pairing. Try an incorrect code once, then the displayed code. Verify the phone shows the laptop's address. A second tab cannot reuse the code.
 2. Add a Work task for today from the laptop. Verify it appears only once on the phone. Complete it on the phone and check the browser after one refresh interval. Reopen it from the laptop and check the phone again.
 3. Create a task for tomorrow. Confirm that it cannot be completed early. Confirm that journal text and task descriptions do not appear.
-4. Stop sharing on the phone. Check that the laptop clears the planner on its next connection attempt and cannot save edits. Repeat with a phone lock and a network switch. Reopen the app and verify saved tasks remain.
+4. Edit a start time to 10:13, move an open task to another date, and verify one record remains. Create a daily habit and confirm checking it off does not change the following day.
+5. Edit a tracker and the focus timer from each device. Start editing the same daily note on both. Save on the phone first and verify the browser refuses to overwrite the new note.
+6. Stop sharing on the phone. Check that the laptop clears the planner on its next connection attempt and cannot save edits. Repeat with a phone lock and a network switch. Reopen the app and verify saved tasks remain.

@@ -28,6 +28,7 @@ import 'motivation_motto_dashboard_view.dart';
 import 'voice_tasks_screen.dart';
 import 'cloud_conflicts_screen.dart';
 import 'local_web_view.dart';
+import 'daily_trackers_view.dart';
 
 const _todayTaskPreviewLimit = 3;
 const _todayMaxWidth = 840.0;
@@ -765,6 +766,12 @@ class _MoreViewState extends State<MoreView> {
         ),
       ],
       'Reflect': [
+        (
+          'Daily trackers',
+          'Water, mood, energy, daily note and focus timer',
+          Icons.monitor_heart_outlined,
+          open(() => DailyTrackersView(store: service))
+        ),
         (
           'Journal',
           'Write and revisit daily reflections',
