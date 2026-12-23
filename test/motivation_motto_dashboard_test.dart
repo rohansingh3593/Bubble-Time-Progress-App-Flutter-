@@ -180,7 +180,6 @@ void main() {
         ));
     await _mount(tester, store);
     await tapVisible(tester, find.text('Reminder settings'));
-    final frequency = find.byType(DropdownButtonFormField<int>);
     final dropdown = find.byType(DropdownButton<int>);
     final reminders = find.widgetWithText(SwitchListTile, 'Quote reminders');
     expect(find.byType(SwitchListTile), findsOneWidget);
@@ -191,12 +190,13 @@ void main() {
     await tapAndWaitForHive(
       tester,
       reminders,
-      () =>
-          store.getMottoReminderSettings().popupEnabled &&
-          tester.widget<DropdownButton<int>>(dropdown).onChanged != null,
-      expected: 'Reminders are saved and the frequency picker is enabled',
+      () => store.getMottoReminderSettings().popupEnabled,
+      expected: 'Reminders become enabled',
     );
-    await tapVisible(tester, frequency);
+    await tester.runAsync(() => store.reminderSettingsWrite!);
+    await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButton<int>>(dropdown).onChanged, isNotNull);
+    await tapVisible(tester, dropdown);
     expect(find.text('1 hour').hitTestable(), findsOneWidget);
     await tapAndWaitForHive(
       tester,
