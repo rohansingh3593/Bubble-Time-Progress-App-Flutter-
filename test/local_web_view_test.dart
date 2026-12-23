@@ -60,6 +60,49 @@ void main() {
     expect(controller.url, isNull);
   });
 
+  testWidgets('Instructions scroll on a small screen before sharing',
+      (tester) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return false;
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(MaterialApp(
+      home: LocalWebView(controller: controller),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: const TextScaler.linear(1.5),
+        ),
+        child: child!,
+      ),
+    ));
+    await tester.tap(find.text('Instructions'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Same Wi-Fi').hitTestable(), findsOneWidget);
+    expect(find.text('Phone hotspot').hitTestable(), findsOneWidget);
+    final scrollable = find.descendant(
+      of: find.byKey(const PageStorageKey('local-web-instructions')),
+      matching: find.byType(Scrollable),
+    );
+    final permissionHelp = find.textContaining('Android Settings');
+    await tester.scrollUntilVisible(permissionHelp, 250,
+        scrollable: scrollable);
+    await tester.pumpAndSettle();
+    expect(permissionHelp.hitTestable(), findsOneWidget);
+
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start Local Web'), findsOneWidget);
+    expect(calls, isEmpty);
+    expect(controller.url, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'reject unsupported addresses and ask which private network to share',
       (tester) async {
@@ -133,6 +176,13 @@ void main() {
     expect(find.textContaining('Local-Web.cmd'), findsOneWidget);
     expect(find.textContaining('PowerShell'), findsNothing);
     expect(find.textContaining('10.0.2.'), findsNothing);
+    final code = controller.code;
+    await tester.tap(find.text('Instructions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(controller.url, 'http://127.0.0.1:8765');
+    expect(controller.code, code);
     await tester.ensureVisible(find.text('Stop sharing'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Stop sharing'));
