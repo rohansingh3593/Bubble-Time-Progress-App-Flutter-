@@ -40,7 +40,26 @@ Store `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDR
 
 For the cutover, disable the legacy **Verify Production Signing** workflow through GitHub administration and audit its prior runs with secret redaction. Populate the canonical names from the same original key and approved signing inventory, confirm they are scoped only to the protected environment, and remove the four legacy `ANDROID_KEYSTORE_*` / `ANDROID_KEY_*` secrets and the superseded `MOMENTUM_SIGNING_CERT_SHA256` / `MOMENTUM_KEYSTORE_TYPE` variables once the new configuration is verified. Record the shipped APK fingerprint and complete a reviewer-approved `verify_only` dispatch before the first release. The verification uses the same key checks as release builds and does not reserve a version or publish an APK.
 
-## Release from a new computer
+## Stage a draft automatically from a merge to main
+
+Create the repository labels `release:patch`, `release:minor`, and `release:major` once. Apply exactly one to a pull request targeting `main` when the merge should produce a new APK. For example, from `1.4.2`, patch selects `1.4.3`, minor selects `1.5.0`, and major selects `2.0.0`. The production ledger allocates that version and increases the Android version code after approval. The labels are optional for changes that do not need a draft.
+
+After **Repository checks** succeeds for the merged commit, **Request Android production draft** requests staging for that exact commit. A configured `production` reviewer other than the pull request author and merger must approve. The existing Android upgrade and release checks still apply. Staging creates a signed GitHub draft with the new version. Publication remains a separate approval and promotion.
+
+GitHub skips automatic staging if `main` has advanced past the checked commit, a production run is active, or a draft already reserves a version. The request job reports the reason. Resolve the outstanding release through the normal review process before staging another. To request staging after a skip, rerun **Request Android production draft** while the checked commit is still the tip of `main`, or use the reviewed manual command below for the current tip.
+
+### Keep the local APK folder current
+
+On the laptop, run the following from the repository root with a GitHub account that can view the private draft. The command uses the Android SDK Build-Tools and a JDK. It finds the SDK through `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or the default Windows SDK location. Pass `--build-tools` to point to a different Build-Tools folder.
+
+```powershell
+gh auth login
+python tool/ci/sync_production_apk.py --watch
+```
+
+While this command runs, it checks every minute for a completed, approved production draft and verifies the APK and its release receipts before saving `artifacts/apk/android-v<version>/momentum.apk`. Earlier downloads stay in their versioned folders. Omit `--watch` to check once. Press Ctrl+C to stop watching. Git ignores the downloaded files.
+
+## Stage a draft manually
 
 An authorized operator needs GitHub access and either a browser or an authenticated GitHub CLI. In **Actions → Android production release → Run workflow**, select the default branch, enter its reviewed full commit SHA, select `stage_only`, and choose the semantic version bump. Dispatch only after approval to sign and make the draft available to authorized compatibility reviewers. The CLI equivalent is below.
 

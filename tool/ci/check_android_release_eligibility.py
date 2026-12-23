@@ -1,9 +1,12 @@
 """Authorize the selected ref and confirm GitHub's production environment gates."""
 
+import json
 import os
+import re
 from http.client import HTTPException
+from pathlib import Path
 
-from production_release import BRANCH, GitHub, require, valid_hash
+from production_release import BRANCH, GitHub, positive_id, require, valid_hash
 
 
 GITHUB_ACTIONS_APP_ID = 15368
@@ -21,6 +24,22 @@ def validate_selection(env):
         and (commit == env.get("GITHUB_SHA") or (env.get("STAGE_ONLY") == "false" and env.get("VERIFY_ONLY") == "false")),
         "Dispatch from protected main and enter the full reviewed commit SHA.",
     )
+    actor = env.get("GITHUB_ACTOR", "").lower()
+    merge_pr = env.get("RELEASE_MERGE_PR", "")
+    require(
+        merge_pr or (actor != "github-actions" and not actor.endswith("[bot]")),
+        "Automated production dispatch requires a verified merged main PR.",
+    )
+    if merge_pr:
+        require(
+            env.get("STAGE_ONLY") == "true" and env.get("VERIFY_ONLY") == "false"
+            and not env.get("SUPERSEDE_COMMIT"),
+            "A merged PR can only request initial draft staging.",
+        )
+        require(
+            re.fullmatch(r"[1-9][0-9]{0,18}", merge_pr) and positive_id(int(merge_pr)),
+            "Automated staging requires a valid merged PR number.",
+        )
 
 
 def validate_protections(github):
@@ -86,7 +105,15 @@ def validate_tag_protections(github):
 if __name__ == "__main__":
     try:
         validate_selection(os.environ)
-        validate_protections(GitHub())
+        github = GitHub()
+        validate_protections(github)
+        if os.environ.get("RELEASE_MERGE_PR"):
+            from request_production_draft import validate_merge_request
+
+            excluded = validate_merge_request(github, os.environ["REQUESTED_COMMIT"],
+                                              int(os.environ["RELEASE_MERGE_PR"]), os.environ["RELEASE_BUMP"])
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                print(f"excluded_reviewer_ids={json.dumps(excluded)}", file=output)
     except ValueError as error:
         raise SystemExit(str(error)) from None
     except (HTTPException, OSError, TypeError, KeyError):

@@ -1,4 +1,5 @@
 name: Android production release
+run-name: ${{ inputs.merge_pr != '' && format('Stage production draft {0}', inputs.commit) || '' }}
 
 on:
   workflow_dispatch:
@@ -24,6 +25,10 @@ on:
         description: Full SHA of an unpublished reservation explicitly approved for abandonment
         type: string
         required: false
+      merge_pr:
+        description: Merged main PR number verified for automated draft staging
+        type: string
+        required: false
 
 permissions: {}
 
@@ -41,6 +46,7 @@ env:
   ANDROID_BUILD_TOOLS: '36.0.0'
   RELEASE_COMMIT: ${{ inputs.commit }}
   RELEASE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  RELEASE_MERGE_PR: ${{ inputs.merge_pr }}
 
 jobs:
   validate-selection:
@@ -48,12 +54,16 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
+    outputs:
+      excluded_reviewer_ids: ${{ steps.selection.outputs.excluded_reviewer_ids }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Require the reviewed ref and production deployment protections
+        id: selection
         env:
           REQUESTED_COMMIT: ${{ inputs.commit }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -61,6 +71,7 @@ jobs:
           VERIFY_ONLY: ${{ inputs.verify_only }}
           STAGE_ONLY: ${{ inputs.stage_only }}
           SUPERSEDE_COMMIT: ${{ inputs.supersede_commit }}
+          RELEASE_BUMP: ${{ inputs.bump }}
         run: |
           if [[ $STAGE_ONLY == true && $VERIFY_ONLY == true ]]; then
             echo 'Choose signing verification or candidate staging for this dispatch.' >&2
@@ -122,6 +133,7 @@ jobs:
       - name: Verify independent GitHub approval for this run
         env:
           GH_TOKEN: ${{ github.token }}
+          EXCLUDED_REVIEWER_IDS: ${{ needs.validate-selection.outputs.excluded_reviewer_ids }}
         run: python tool/ci/production_release.py check-approval
       - name: Require the verified distributed APK baseline
         run: python tool/ci/production_release.py check-baseline
@@ -342,6 +354,7 @@ jobs:
       - name: Verify independent GitHub approval for this run
         env:
           GH_TOKEN: ${{ github.token }}
+          EXCLUDED_REVIEWER_IDS: ${{ needs.validate-selection.outputs.excluded_reviewer_ids }}
         run: python tool/ci/production_release.py check-approval
       - name: Require the verified distributed APK baseline
         run: python tool/ci/production_release.py check-baseline
