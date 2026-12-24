@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hive/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:momentum/constants/dashboard_themes.dart';
@@ -52,7 +51,6 @@ void main() {
   final hive = HiveService.instance;
   final inventory = <String, Object>{};
   TestWidgetsFlutterBinding.ensureInitialized();
-  GoogleFonts.config.allowRuntimeFetching = false;
 
   test(
     'seed with branch services, close Hive and verify reopened records',
@@ -60,7 +58,7 @@ void main() {
       Hive.init(staging.path);
       addTearDown(Hive.close);
       await hive.init();
-      expect(hive.cloudSyncAvailable, isFalse);
+      expect(hive.localWebAllowed, isTrue);
 
       final expectedCategories = hive.getCategories().toList();
       final categoryNames = expectedCategories
@@ -643,7 +641,7 @@ void main() {
       await hive.init();
       expect(hive.getStartScreen(), 2);
       expect(hive.getDashboardPalette(), DashboardPaletteType.arcticBlue);
-      expect(hive.cloudSyncAvailable, isFalse);
+      expect(hive.localWebAllowed, isTrue);
       inventory['independent_crud_check'] = 'Task and Journal CRUD, instruction choices, routines, Journey, mottos, settings and reopen verified';
       File('${staging.path}/inventory.json').writeAsStringSync(
         const JsonEncoder.withIndent('  ').convert(inventory),

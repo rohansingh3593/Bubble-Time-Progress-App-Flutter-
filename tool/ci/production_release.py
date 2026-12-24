@@ -234,11 +234,9 @@ def build_provenance(metadata, env):
                  "assets/offline_voice/manifest.json", RELEASE_WORKFLOW):
         with Path(name).open("rb") as source:
             inputs[name] = hashlib.file_digest(source, "sha256").hexdigest()
-    defines = {name: env[name] for name in ("CLOUD_SYNC_ENABLED", "CLOUD_API_URL")}
-    require(defines["CLOUD_SYNC_ENABLED"] in {"true", "false"}, "Build provenance requires an explicit sync setting")
     return {"schema": 1, "candidate": metadata, "workflow": RELEASE_WORKFLOW, "run_id": run_id,
             "run_attempt": run_attempt, "toolchain": toolchain, "inputs_sha256": inputs,
-            "build_defines_sha256": hashlib.sha256(json_bytes(defines)).hexdigest()}
+            "build_defines_sha256": hashlib.sha256(json_bytes({})).hexdigest()}
 
 
 def unsigned_build_provenance(apk_hash, env, *, attempt=None):

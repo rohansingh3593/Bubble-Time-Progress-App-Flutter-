@@ -31,7 +31,6 @@ class AndroidUpgradeReceiptTests(unittest.TestCase):
                 "attachments": 3,
                 "pending_sync": 2,
             },
-            "secure_credential_verified": True,
             **(extra or {}),
         }
         with patch("sys.stdin", io.StringIO(json.dumps(payload))):
@@ -69,9 +68,9 @@ class AndroidUpgradeReceiptTests(unittest.TestCase):
             self.finish_direct()
         self.assertFalse(self.report.exists())
 
-    def test_payload_must_not_include_raw_credentials(self):
+    def test_payload_must_not_include_raw_records(self):
         with self.assertRaisesRegex(ValueError, "Unexpected fixture payload"):
-            self.add_launch("A", 1, extra={"credential": "synthetic-secret"})
+            self.add_launch("A", 1, extra={"records": ["synthetic record"]})
         self.assertFalse(self.records.exists())
 
     def test_incompatible_signer_case_requires_readback_after_rejection(self):

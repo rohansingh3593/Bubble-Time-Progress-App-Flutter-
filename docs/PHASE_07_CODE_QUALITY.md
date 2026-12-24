@@ -190,7 +190,7 @@ For backend work, use Python 3.12 and install both hashed requirement files into
 an isolated environment. Run `python -m pip check`. Use standalone and replica
 set test databases for the integration command from `checks.yml`. The lifecycle
 tests use injected collections and the database suites use disposable database
-names. See the [backend deployment guide](BACKEND_DEPLOYMENT.md).
+names. See the backend deployment guide (archived on `feature/future-backend`).
 
 Use per-test Hive directories and awaited cleanup for storage tests. Widget
 tests should wait on observable UI or durable write outcomes. View state owns

@@ -54,7 +54,7 @@ Use-QaLock {
     if ($Rebuild -or -not (Test-QaBuild $main $proof $sourceId)) {
         if ($hasBaseline) { Initialize-QaTools }
         Initialize-QaFlutterPackages -RefreshDependencies:$RefreshDependencies
-        Invoke-Flutter (@('build','web','--no-pub','--no-web-resources-cdn','--output',$site) + $Defines) "chrome-build-$(Get-Stamp).log"
+        Invoke-Flutter @('build','web','--no-pub','--no-web-resources-cdn','--output',$site) "chrome-build-$(Get-Stamp).log"
         Save-QaBuildProof $main $proof $sourceId
     }
 }

@@ -1,5 +1,9 @@
 # Momentum implementation roadmap
 
+> Historical reference. Backend procedures and cloud-sync results describe the
+> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
+> and [repository checks](CI.md) for the local-only branch.
+
 Task extraction follow-up: implemented conversational creation prefixes, selected
 offline natural-date parsing with chrono_dart, duration idioms and start delays.
 Review notes expose date assumptions and conflicting recognized fields require

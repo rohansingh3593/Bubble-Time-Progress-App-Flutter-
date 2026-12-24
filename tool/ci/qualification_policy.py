@@ -8,7 +8,6 @@ from datetime import timedelta
 # junit_root caps UTF-8 input and nesting and excludes DTDs and entity declarations.
 from xml.etree import ElementTree  # nosec B405
 
-from check_test_results import BACKEND_COVERAGE_FLOORS
 from production_release import json_bytes, require, valid_hash
 
 
@@ -27,33 +26,22 @@ MANUAL_ROLES = {
     "rollback": "operations",
 }
 CHECKS = {
-    "staging": {"tls-and-readiness", "existing-client", "offline-reconnect", "staging-migration"},
+    "staging": {"offline-startup", "lan-pair-and-edit", "lan-reconnect", "local-data-upgrade"},
     "physical-device": {"release-device-journey", "offline-sync", "native-runtime", "permissions"},
     "minimum-api": {"release-installation", "release-journey"},
     "recent-api": {"release-installation", "release-journey"},
     "constrained-memory": {"release-journey", "restart-and-data-integrity"},
     "performance": {"paired-median-and-p95", "budget", "result-correctness"},
     "recovery": {"backup-restore", "data-integrity", "measured-rpo-rto"},
-    "monitoring-alerts": {"controlled-failure", "delivered-alert", "privacy-review"},
-    "rollback": {"backend-recovery", "android-forward-release", "data-integrity"},
+    "monitoring-alerts": {"controlled-failure", "local-error-reported", "privacy-review"},
+    "rollback": {"local-backup-recovery", "android-forward-release", "data-integrity"},
 }
-BACKEND_COVERAGE_FORMAT = 3
-BACKEND_COVERAGE_FILES = {
-    f"backend/{module}.py" for module in (
-        "check_mongo", "database", "health", "main", "models", "request_errors", "security", "serve",
-        "task_owner_migration", "task_schedule", "task_snapshot", "websocket_manager",
-    )
-}
-
 # The hybrid gates require raw execution reports and independent review.
 HYBRID_REQUIREMENTS = {
     "staging": {
-        "runner": "isolated-staging",
-        "files": ("staging-results.xml", "backend-coverage.json"),
+        "runner": "isolated-local-staging",
+        "files": ("staging-results.xml",),
         "test_cases": tuple(sorted(CHECKS["staging"])),
-        "coverage_floors": BACKEND_COVERAGE_FLOORS,
-        "coverage_format": BACKEND_COVERAGE_FORMAT,
-        "coverage_files": tuple(sorted(BACKEND_COVERAGE_FILES)),
     },
     "performance": {
         "runner": "physical-android-release-60hz",
@@ -152,51 +140,6 @@ def passing_cases(data, required):
     return list(required)
 
 
-def coverage_items(entries, metric):
-    require(isinstance(entries, list), "Invalid backend coverage entries")
-    if metric == "line":
-        require(all(type(entry) is int and entry > 0 for entry in entries), "Invalid backend coverage lines")
-        items = set(entries)
-    else:
-        require(all(isinstance(entry, list) and len(entry) == 2
-                    and all(type(line) is int and line != 0 for line in entry) for entry in entries),
-                "Invalid backend coverage branches")
-        items = {tuple(entry) for entry in entries}
-    require(len(items) == len(entries), "Duplicate backend coverage entries")
-    return items
-
-
-def staging_coverage(report, requirements):
-    require(isinstance(report, dict) and isinstance(report.get("totals"), dict)
-            and isinstance(report.get("meta"), dict) and report["meta"].get("branch_coverage") is True
-            and report["meta"].get("format") == requirements["coverage_format"]
-            and isinstance(report.get("files"), dict),
-            "Invalid backend coverage report")
-    files = {path.replace("\\", "/"): records for path, records in report["files"].items()}
-    require(len(files) == len(report["files"]) and files.keys() == set(requirements["coverage_files"])
-            and all(isinstance(row, dict) for row in files.values()), "Backend coverage omits required source files")
-    coverage = {}
-    for name, hits_key, total_key, executed_field, missing_field in (
-        ("line", "covered_lines", "num_statements", "executed_lines", "missing_lines"),
-        ("branch", "covered_branches", "num_branches", "executed_branches", "missing_branches"),
-    ):
-        hits, misses = 0, 0
-        for records in files.values():
-            executed = coverage_items(records.get(executed_field), name)
-            missing = coverage_items(records.get(missing_field), name)
-            require(executed.isdisjoint(missing), "Backend coverage contains conflicting entries")
-            hits += len(executed)
-            misses += len(missing)
-        total = hits + misses
-        require(total > 0 and json_bytes([hits, total]) == json_bytes([
-            report["totals"].get(hits_key), report["totals"].get(total_key),
-        ]), "Backend coverage totals disagree with per-file execution records")
-        require(100 * hits >= total * requirements["coverage_floors"][name],
-                f"Backend {name} coverage falls below trusted policy")
-        coverage[name] = {"covered": hits, "total": total}
-    return coverage
-
-
 def frame_measurements(report, candidate, requirements, approved_baseline):
     require(isinstance(report, dict) and report.keys() == {"baseline", "candidate"},
             "Expected paired frame samples")
@@ -246,7 +189,6 @@ def verify_raw(gate, raw, candidate, read_json, approved_baseline):
     require(raw.keys() == set(names), "Missing or unexpected raw runner artifacts")
     cases = passing_cases(raw[names[0]], requirements["test_cases"])
     if gate == "staging":
-        return {"test_cases": cases,
-                "coverage": staging_coverage(read_json(raw[names[1]]), requirements)}
+        return {"test_cases": cases}
     return {"test_cases": cases,
             "frames": frame_measurements(read_json(raw[names[1]]), candidate, requirements, approved_baseline)}

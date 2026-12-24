@@ -207,7 +207,7 @@ try {
     if ($StaticBuild) {
         if (-not $SkipBuild) {
             Write-Host "[run] building Flutter web"
-            Invoke-Native -FilePath flutter -Arguments @("build", "web", "--no-pub")
+            Invoke-Native -FilePath flutter -Arguments @("build", "web", "--no-pub", "--no-web-resources-cdn")
         }
         else {
             Write-Host "[warn] skipped flutter build web"
@@ -252,6 +252,7 @@ try {
         "--no-pub",
         "-d",
         "web-server",
+        "--no-web-resources-cdn",
         "--web-hostname",
         $HostAddress,
         "--web-port",

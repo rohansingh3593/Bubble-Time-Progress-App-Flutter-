@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import production_release as release
 import release_evidence as evidence
-from qualification_policy import BACKEND_COVERAGE_FILES, passing_cases, policy_bytes
+from qualification_policy import passing_cases, policy_bytes
 
 
 NOW = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
@@ -34,20 +34,6 @@ def zip_files(files):
 def junit(cases, result=None):
     children = "".join(f'<testcase name="{case}">{result or ""}</testcase>' for case in cases)
     return f'<testsuite tests="{len(cases)}">{children}</testsuite>'.encode()
-
-
-def coverage_report(lines=95, branches=92):
-    count = len(BACKEND_COVERAGE_FILES)
-    return {
-        "meta": {"format": 3, "branch_coverage": True},
-        "files": {path: {
-            "executed_lines": list(range(1, lines + 1)), "missing_lines": list(range(lines + 1, 101)),
-            "executed_branches": [[line, line + 1] for line in range(1, branches + 1)],
-            "missing_branches": [[line, line + 1] for line in range(branches + 1, 101)],
-        } for path in BACKEND_COVERAGE_FILES},
-        "totals": {"covered_lines": count * lines, "num_statements": count * 100,
-                   "covered_branches": count * branches, "num_branches": count * 100},
-    }
 
 
 def frames(value=9000):
@@ -116,11 +102,7 @@ class EvidenceFixture:
                            "candidate": {"median_us": 9000, "p95_us": 9000}},
             }
         cases = sorted(evidence.CHECKS["staging"])
-        count = len(BACKEND_COVERAGE_FILES)
-        return {"staging-results.xml": junit(cases), "backend-coverage.json": release.json_bytes(coverage_report())}, {
-            "test_cases": cases, "coverage": {"line": {"covered": 95 * count, "total": 100 * count},
-                                              "branch": {"covered": 92 * count, "total": 100 * count}},
-        }
+        return {"staging-results.xml": junit(cases)}, {"test_cases": cases}
 
     def prepare(self, *, automated=False, legacy_automated=False, source_checksum=None, records=None,
                 raw_changes=None, report_changes=None, receipt_changes=None):
@@ -134,7 +116,7 @@ class EvidenceFixture:
             raw = {name: data for name, data in raw.items() if data is not None}
             execution = {"workflow": SOURCE_WORKFLOW, "run_id": 56, "attempt": 1}
             raw_sha = {name: evidence.sha256(data) for name, data in raw.items()}
-            runner = "physical-android-release-60hz" if self.gate == "performance" else "isolated-staging"
+            runner = evidence.HYBRID_REQUIREMENTS.get(self.gate, {}).get("runner", "unexpected-manual-runner")
             report = {"schema": 3, "gate": self.gate, "candidate": self.candidate,
                       "started_at": self.report["started_at"], "finished_at": self.report["finished_at"],
                       "runner": runner, "execution": execution, "policy_sha256": policy_sha,
@@ -208,10 +190,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixture.verify()
 
-    def test_rel01_producer_expectation_is_not_automated_coverage_policy(self):
+    def test_rel01_producer_expectation_does_not_replace_required_executed_test(self):
         fixture = EvidenceFixture()
-        fixture.report["cases"]["existing-client"]["assertions"] = [
-            {"name": "line_coverage_percent", "operator": "gte", "actual": 70, "expected": 50},
+        fixture.report["cases"]["lan-pair-and-edit"]["assertions"] = [
+            {"name": "saved_tasks", "operator": "eq", "actual": 1, "expected": 1},
         ]
         fixture.prepare(automated=True, legacy_automated=True)
         with self.assertRaises(ValueError):
@@ -222,14 +204,6 @@ class ReleaseEvidenceTests(unittest.TestCase):
             fixture = EvidenceFixture(gate)
             fixture.prepare(automated=True)
             with self.subTest(gate=gate):
-                fixture.verify()
-
-    def test_rel_t02_runner_coverage_below_either_fixed_floor_is_rejected(self):
-        for lines, branches, metric in ((93, 92, "line"), (95, 90, "branch")):
-            fixture = EvidenceFixture()
-            raw = {"backend-coverage.json": release.json_bytes(coverage_report(lines, branches))}
-            fixture.prepare(automated=True, raw_changes=raw)
-            with self.subTest(metric=metric), self.assertRaisesRegex(ValueError, f"{metric} coverage falls below"):
                 fixture.verify()
 
     def test_rel_t03_arbitrary_passing_assertion_is_rejected(self):
@@ -254,12 +228,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
 
     def test_rel_t08_report_claims_disagree_with_authenticated_raw_execution(self):
         fixture = EvidenceFixture()
-        report = coverage_report()
-        report["totals"]["covered_lines"] += 1
-        fixture.prepare(automated=True, raw_changes={"backend-coverage.json": release.json_bytes(report)})
-        with self.assertRaisesRegex(ValueError, "totals disagree with per-file"):
-            fixture.verify()
-        fixture.prepare(automated=True, raw_changes={"backend-coverage.json": release.json_bytes(coverage_report(94, 92))})
+        fixture.prepare(automated=True, report_changes={"summary": {"test_cases": ["offline-startup"]}})
         with self.assertRaisesRegex(ValueError, "summary disagrees with raw"):
             fixture.verify()
 

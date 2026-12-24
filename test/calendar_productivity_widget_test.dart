@@ -35,8 +35,7 @@ void main() {
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('calendar_scores_');
     Hive.init(directory.path);
-    storage = HiveService.forTesting(
-        boxName: 'calendar', apiBaseUrl: '', webSocketUrl: '');
+    storage = HiveService.forTesting(boxName: 'calendar');
     await storage.init();
     final january = DateTime(2025, 1, 1);
     final box = Hive.box<List>(storage.boxName);

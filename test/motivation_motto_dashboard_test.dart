@@ -478,9 +478,7 @@ Future<void> _restart(WidgetTester tester, HiveService store) async {
 }
 
 class _MottoStore extends HiveService {
-  _MottoStore()
-      : super.forTesting(
-            boxName: 'motto_widget_qa', apiBaseUrl: '', webSocketUrl: '');
+  _MottoStore() : super.forTesting(boxName: 'motto_widget_qa');
 
   bool failNextSave = false;
   bool failNextReminderSettings = false;

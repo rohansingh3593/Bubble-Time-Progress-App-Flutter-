@@ -27,8 +27,7 @@ OLDEST_APK = "2" * 64
 def unsigned_environment(version="1.4.9", code=258):
     return {"GITHUB_RUN_ID": "170", "GITHUB_RUN_ATTEMPT": "2", "FLUTTER_VERSION": "3.50.3",
             "ANDROID_BUILD_TOOLS": "36.0.0", "PYTHON_VERSION": "3.12", "RELEASE_COMMIT": COMMIT_A,
-            "MOMENTUM_RELEASE_VERSION_NAME": version, "MOMENTUM_RELEASE_VERSION_CODE": str(code),
-            "CLOUD_SYNC_ENABLED": "false", "CLOUD_API_URL": "https://example.invalid"}
+            "MOMENTUM_RELEASE_VERSION_NAME": version, "MOMENTUM_RELEASE_VERSION_CODE": str(code)}
 
 
 class UnsignedBuildTests(unittest.TestCase):
@@ -91,7 +90,7 @@ def historical_fixture(candidate):
         "consecutive": [OLDEST_APK, BASELINE_APK], "skipped": [OLDEST_APK],
         "offline": [BASELINE_APK], "pending-sync": [BASELINE_APK],
         "large-with-attachments": [BASELINE_APK], "interrupted-restart": [BASELINE_APK],
-        "staging-sync": [BASELINE_APK], "low-storage": [BASELINE_APK],
+        "local-web-reconnect": [BASELINE_APK], "low-storage": [BASELINE_APK],
         "incompatible-signing": [BASELINE_APK], "incompatible-package": [BASELINE_APK],
     }
     return {"schema": 1, "kind": "historical-production", "candidate": candidate,

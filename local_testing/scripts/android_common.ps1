@@ -288,8 +288,7 @@ function Get-QaApk([switch]$Rebuild) {
         Write-Host 'Building the safe debug APK for Android QA. The first build may take several minutes.'
         Initialize-QaFlutterPackages
         Initialize-QaVoiceModel
-        Invoke-Flutter (@('build','apk','--debug','--no-pub','--flavor','safe','--target','lib/main.dart') +
-            $Defines) "android-build-$(Get-Stamp).log" | Out-Host
+        Invoke-Flutter @('build','apk','--debug','--no-pub','--flavor','safe','--target','lib/main.dart') "android-build-$(Get-Stamp).log" | Out-Host
         Save-QaBuildProof $artifact $marker $sourceId
     }
     $aapt = Get-ChildItem -LiteralPath (Join-Path $Sdk 'build-tools') -Directory |

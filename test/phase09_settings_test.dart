@@ -14,12 +14,7 @@ void main() {
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('momentum_settings_');
     Hive.init(directory.path);
-    service = HiveService.forTesting(
-      boxName: 'phase09_settings',
-      apiBaseUrl: 'https://sync.invalid',
-      webSocketUrl: 'wss://sync.invalid/ws',
-      cloudSyncAvailable: true,
-    );
+    service = HiveService.forTesting(boxName: 'phase09_settings');
     await service.init();
   });
 
@@ -94,10 +89,10 @@ void main() {
         expect(find.text('Appearance'), findsOneWidget);
         expect(
             find.text('Use system appearance').hitTestable(), findsOneWidget);
-        final sync = find.text('Cloud sync').hitTestable();
-        await tester.scrollUntilVisible(sync, 180);
+        final reminders = find.text('Motivation and reminders').hitTestable();
+        await tester.scrollUntilVisible(reminders, 180);
         await tester.pumpAndSettle();
-        expect(sync, findsOneWidget, reason: '$width px at $scale×');
+        expect(reminders, findsOneWidget, reason: '$width px at $scale×');
         expect(tester.takeException(), isNull, reason: '$width px at $scale×');
       }
     }
@@ -147,29 +142,5 @@ void main() {
     } finally {
       semantics.dispose();
     }
-  });
-
-  testWidgets('blank sync token keeps the accessible dialog open',
-      (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 600);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await show(tester, SettingsView(service: service), 2);
-
-    await tester.scrollUntilVisible(find.text('Cloud sync'), 180);
-    await tester.tap(find.text('Cloud sync'));
-    await tester.pumpAndSettle();
-    expect(find.text('Connect cloud sync'), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField), '   ');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
-    expect(find.text('Enter a sync token.'), findsOneWidget);
-    expect(find.text('Connect cloud sync'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(find.text('Connect cloud sync'), findsNothing);
-    expect(service.cloudSyncState.value, CloudSyncState.disconnected);
-    expect(tester.takeException(), isNull);
   });
 }

@@ -4,7 +4,6 @@ import '../models/task_model.dart';
 import '../models/task_step.dart';
 import '../utils/entity_id.dart';
 import '../utils/task_time_utils.dart';
-import 'api_client.dart';
 import 'hive_migration_backup.dart';
 import 'recovery_import_journal.dart';
 
@@ -71,7 +70,7 @@ Future<void> _migrateTaskIdentityAndSteps(Box<List> box,
   final originalStepIds = <String>{};
   String? aliasFor(Task task) =>
       task.legacyCloudId ??
-      (generateLegacyAlias ? ApiClient.legacyTaskCloudId(task) : null);
+      (generateLegacyAlias ? _legacyTaskAlias(task) : null);
   for (final key in dateKeys) {
     for (final task in box.get(key)!.cast<Task>()) {
       originalIds.add(task.id);
@@ -142,6 +141,22 @@ Future<void> _migrateTaskIdentityAndSteps(Box<List> box,
     await box.put(key, migrated);
   }
   await box.flush();
+}
+
+// Older databases used title-based aliases. Preserve the same mappings during
+// their existing schema upgrade so stored tasks and archived metadata agree.
+String _legacyTaskAlias(Task task) {
+  String slug(String value) {
+    final normalized = value
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    return normalized.isEmpty ? 'task' : normalized;
+  }
+
+  final date = task.dueDate.toIso8601String().split('T').first;
+  return '$date-${slug(task.category)}-${slug(task.task)}';
 }
 
 int _readStoredSchemaVersion(Box<List> box) {

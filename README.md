@@ -9,7 +9,7 @@ A modern **Flutter-based mobile application** that visualizes **time progress** 
 
 ### Local Web for Android
 
-Open **More → Local Web → Start Local Web** on your phone. On a laptop connected to the same trusted Wi-Fi or phone hotspot, open the displayed HTTP address and enter the eight-digit code. The phone serves the dashboard and saves your changes locally. Edit tasks and routines, plan to the minute, and check progress from your laptop. Open **More → Reflect → Daily trackers** on Android for the same water, mood, energy, daily note and focus timer. Your private Journal stays on the phone. No laptop server or cloud account is needed.
+Open **More → Local Web → Start Local Web** on your phone. On a laptop connected to the same trusted Wi-Fi or phone hotspot, open the displayed HTTP address and enter the eight-digit code. The phone serves the dashboard and saves your changes locally. Edit tasks and routines, plan to the minute, and check progress from your laptop. Open **More → Reflect → Daily trackers** on Android for the same water, mood, energy, daily note and focus timer. Your private Journal stays on the phone.
 
 Keep Momentum in the foreground. Use only a private network you trust because the connection is unencrypted. On Windows, double-click **Start-Momentum.cmd** to run the emulator build. Each tap on **Start Local Web** opens the pairing page in your default browser. If you launch the app through Android Studio, double-click **Local-Web.cmd** once per emulator session. See [setup, data limits and device checks](docs/local-web.md).
 
@@ -170,7 +170,7 @@ lib/
 git clone <your-repo-url>
 cd your-project
 flutter pub get
-flutter run -d chrome
+flutter run -d chrome --no-web-resources-cdn
 ```
 
 ---
@@ -189,60 +189,24 @@ the note about labels and color swatches present in the supplied images.
 
 ---
 
-## 🔄 Working Sync Starter
+## Offline operation
 
-This repository includes a FastAPI and MongoDB backend. Flutter writes tasks
-through the REST API and listens for changes over WebSocket.
+Momentum stores data on the device. The installed app and the phone's Local Web
+dashboard work on a private Wi-Fi network or on the phone's hotspot with mobile
+data turned off. Open the complete address shown on the phone and pair from the
+laptop. See [Local Web setup and troubleshooting](docs/local-web.md).
 
-Generate a separate random token for each sync owner with
-`python -c "import secrets; print(secrets.token_urlsafe(32))"`. Deliver each
-token privately and configure `MOMENTUM_SYNC_TOKEN_DIGESTS` on the server as a
-JSON object mapping owner IDs to lowercase SHA-256 digests of those tokens.
-REST accepts `Authorization: Bearer <token>`. The first WebSocket message is
-`{"event":"authenticate","token":"<token>"}`. Use HTTPS and WSS outside debug
-builds. Enter the token in **Settings → Connect cloud sync**. Android can
-restore the linked session from encrypted app-private storage after it checks
-the token with the server. A rejected token or explicit disconnect requires
-sign-in again. Other platforms use session-only tokens.
+The Flutter toolchain, build dependencies and any speech model downloads are
+development setup. For the standalone Chrome app, use
+`flutter run -d chrome --no-web-resources-cdn` or serve a
+`flutter build web --no-web-resources-cdn` build from a local web server. Chrome
+stores the standalone app's data in its own browser profile. Use the phone's
+displayed address to edit the phone's data from Chrome.
 
-See [backend deployment](docs/BACKEND_DEPLOYMENT.md) for the development origin
-allowlist, production TLS configuration, token expiry, and staging checks.
-
-For a legacy single-owner collection, set `MOMENTUM_LEGACY_TASK_OWNER` to its
-verified owner ID before starting the updated service. Startup backfills tasks
-with missing or null ownership. It leaves existing owners intact and stops on
-duplicate task IDs within that owner. Reconcile collisions before retrying.
-For a collection with several legacy owners, establish ownership from records
-or backups before migration.
-
-```bash
-cd backend
-python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
-python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-On Windows/PowerShell, run the repository checks with:
-
-```powershell
-.\script\run.ps1
-```
-
-- Backend health check: `http://localhost:8000`
-- REST API endpoint: `http://<your-windows-ip>:8000/tasks`
-- WebSocket endpoint: `ws://<your-windows-ip>:8000/ws`
-- Production API endpoint: `https://api.momentum.com`
-- Production WebSocket endpoint: `wss://api.momentum.com/ws`
-- Flutter REST client: `lib/services/api_client.dart`
-- Flutter sync helper: `lib/services/sync_service.dart`
-
-Working flow:
-
-```text
-Flutter → Hive → REST API → FastAPI → MongoDB
-FastAPI → WebSocket notification → other Flutter clients refresh via REST
-```
+The earlier backend and cloud client are preserved in `feature/future-backend`.
 
 ---
+
 ## 🐛 Troubleshooting
 
 ### Windows plugin symlink error
@@ -281,30 +245,6 @@ Preview either mode before running it:
 
 Git-visible untracked files stay in both modes unless named explicitly with `-AdditionalPath`. For example, preview removal of one scratch file with `.\script\clean_up.ps1 -AdditionalPath 'scratch.txt' -WhatIf`.
 
-### Test mobile/laptop API sync locally
-
-Start the API:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\script\server_run.ps1
-```
-
-Start a local MongoDB instance on port 27017, or supply a development connection via
-`-MongoUrl` or `MONGO_URL`. The launcher also reads `MONGO_URL` and `MONGO_DATABASE`
-from the backend's `.env`, with explicit command-line values taking precedence.
-
-Run the Flutter app with cloud sync pointed at your laptop LAN IP:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId 'YOUR_ADB_SERIAL' -Flavor safe
-```
-
-When enabled, task add/edit/complete/delete changes save to Hive first, then sync to FastAPI/MongoDB. Other clients pull `/tasks` and refresh when FastAPI broadcasts task WebSocket events.
-
-Current clients request `/tasks?snapshot=true` to reconcile deletions. They remove a previously synchronized task only after receiving a complete snapshot for the authenticated owner with every record validated. Pending local edits stay on the device and appear as unresolved if their server task was deleted. Older servers can still supply updates through the original list response.
-
-Sparse legacy records preserve fields omitted from the response. An explicit empty string clears notes, an empty list clears steps, and null clears nullable fields. A legacy time-only record can reuse a date from an existing task with the same verified identity. Unresolved records stay on the server and appear in the sync status, while valid records still download. For scheduled records, `due_date` carries the calendar date, time and any supplied UTC offset. The app displays that instant in its local time zone. Offset-free legacy timestamps keep their local wall-clock time.
-
 ### Build an Android update
 
 Use the protected GitHub Actions workflow in the [Android release runbook](docs/ANDROID_RELEASE.md).
@@ -315,7 +255,7 @@ and production approval, promote the tested candidate and download the APK and
 checksum from GitHub Releases.
 
 See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
-database snapshots, schema compatibility, and legacy cloud identity conflicts.
+database snapshots, schema compatibility, and recovery.
 
 ---
 
@@ -408,15 +348,15 @@ Container(
 * 🔄 Auto-refresh UI
 * 📱 Live wallpaper integration
 * ✨ Animations
-* ☁️ Cloud sync (Firebase)
 
 ---
 
 
 ## Project documentation
 
-Project analysis and plans live in [docs/](docs/). Consult them when investigating
-or extending the app, and check the implementation-status notes against current code.
+Current architecture, setup, and recovery guides are in [docs/](docs/). Earlier
+audit reports and plans describe the branch they tested. On this branch, use
+the Local Web guide for connectivity and the CI guide for runnable checks.
 
 - [Repository analysis and verified changes](docs/details.md)
 - [Product requirements](docs/PRD.md)

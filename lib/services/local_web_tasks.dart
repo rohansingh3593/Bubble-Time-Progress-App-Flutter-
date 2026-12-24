@@ -11,18 +11,11 @@ extension LocalWebTasks on HiveService {
     'Urgent (Now)'
   ];
 
-  // Disconnecting an account doesn't unlink its box. A disconnected box can
-  // still enqueue cloud mutations, even in a build with sync disabled.
-  bool get localWebAllowed =>
-      _localStoreReady &&
-      _box.isOpen &&
-      !cloudSyncAvailable &&
-      !_queuesCloudWrites &&
-      _pendingCloudKeys.isEmpty;
+  bool get localWebAllowed => _localStoreReady && _box.isOpen;
 
   void _requireLocalWeb() {
     if (!localWebAllowed) {
-      throw StateError('Desktop access requires local-only storage.');
+      throw StateError('The local task database is unavailable.');
     }
   }
 

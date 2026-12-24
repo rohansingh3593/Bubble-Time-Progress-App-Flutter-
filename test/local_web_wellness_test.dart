@@ -20,9 +20,6 @@ void main() {
 
   HiveService service() => HiveService.forTesting(
         boxName: 'local_wellness',
-        cloudSyncAvailable: false,
-        apiBaseUrl: '',
-        webSocketUrl: '',
       );
 
   setUp(() async {
@@ -87,7 +84,7 @@ void main() {
     expect(store.localWebWellness(day)['water'], 5);
   });
 
-  test('enforces bounds, session and local-only access before writing',
+  test('enforces bounds, session and storage readiness before writing',
       () async {
     for (final entry in <(String, Object?, Object?)>[
       ('water', 9, 0),
@@ -116,14 +113,13 @@ void main() {
       throwsStateError,
     );
     expect(store.localWebWellness(day)['water'], 0);
-    final box = Hive.box<List>(store.boxName);
-    await box.put('__meta_cloud_account__', ['locked']);
+    await Hive.box<List>(store.boxName).close();
     expect(() => store.localWebWellness(day), throwsStateError);
     await expectLater(
       store.localWebUpdateWellness(day, 'note', 'leak', '', active),
       throwsStateError,
     );
-    await box.delete('__meta_cloud_account__');
+    await store.init();
     expect(store.localWebWellness(day)['note'], '');
   });
 

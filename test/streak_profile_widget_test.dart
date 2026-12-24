@@ -15,8 +15,7 @@ import 'package:momentum/widgets/profile_avatar.dart';
 import 'support/hive_widget_interaction.dart';
 
 class _ProfileStorage extends HiveService {
-  _ProfileStorage()
-      : super.forTesting(boxName: 'profile', apiBaseUrl: '', webSocketUrl: '');
+  _ProfileStorage() : super.forTesting(boxName: 'profile');
 
   Future<void>? usernameWrite;
 

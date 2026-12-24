@@ -13,7 +13,7 @@ import sys
 HALF_BUILD_ROOTS = (
     "build", "coverage", ".dart_tool/flutter_build", ".dart_tool/hooks_runner",
     "android/.gradle", "android/.kotlin", "android/build", "android/app/build",
-    "android/app/.cxx", "backend/__pycache__", "tool/__pycache__",
+    "android/app/.cxx", "tool/__pycache__",
     "tools/data_recovery/__pycache__",
 )
 HALF_KEEP_ROOTS = (

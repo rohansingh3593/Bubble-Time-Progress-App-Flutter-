@@ -8,7 +8,6 @@ import 'package:momentum/models/productivity_snapshot.dart';
 import 'package:momentum/models/reward_money.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
-import 'package:momentum/services/api_client.dart';
 import 'package:momentum/services/hive_migration_backup.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/utils/task_time_utils.dart';
@@ -97,30 +96,6 @@ void main() {
     expect(task.description, legacyDescription);
   });
 
-  test(
-      'cloud payload round trips IDs, typed steps, durations and frozen remote keys',
-      () {
-    for (final remoteAlias in [null, '2026-10-28-personal-old-name']) {
-      final task = Task(
-          task: 'Original',
-          dueDate: day,
-          estimatedMinutes: 5,
-          legacyCloudId: remoteAlias,
-          steps: [
-            TaskStep(name: 'Test | ü', description: 'a\nb', minutes: 10)
-          ]);
-      final edited = task.copyWith(
-          task: 'Renamed', dueDate: day.add(const Duration(days: 1)));
-      final payload = jsonDecode(jsonEncode(ApiClient.taskToPayload(edited)))
-          as Map<String, dynamic>;
-      final restored = ApiClient.taskFromPayload(payload);
-      expect(restored.id, task.id);
-      expect(ApiClient.taskCloudId(restored), remoteAlias ?? task.id);
-      expect(restored.steps!.single.toMap(), task.steps!.single.toMap());
-      expect(restored.estimatedMinutes, 5);
-    }
-  });
-
   group('persisted migration and identity operations', () {
     late Directory directory;
     final service = HiveService.instance;
@@ -185,7 +160,7 @@ void main() {
       expect(migrated.steps!.first.actualMinutes, 0);
       expect(tasks.last.estimatedMinutes, 10);
       expect(tasks.last.steps, isEmpty);
-      expect(migrated.legacyCloudId, ApiClient.legacyTaskCloudId(original));
+      expect(migrated.legacyCloudId, '2026-10-28-work-legacy-project');
       expect(migratedBox.get('__meta_schema_version__'), [5]);
       expect(migratedBox.get('__meta_username__'), ['Existing user']);
       expect(migratedBox.get('__unrelated_metadata__'), ['untouched', 42]);
@@ -269,7 +244,7 @@ void main() {
       expect(await file.readAsBytes(), previous);
     });
 
-    test('interrupted cloud move removes all prior copies on restart',
+    test('interrupted date move removes all prior copies on restart',
         () async {
       await service.init();
       final box = Hive.box<List>('tasksBox');

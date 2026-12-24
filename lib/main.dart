@@ -3,7 +3,6 @@ import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'models/motivation_motto.dart';
@@ -179,29 +178,6 @@ class MyApp extends StatelessWidget {
 
   const MyApp({super.key, required this.hiveService, this.fontFamilyOverride});
 
-  TextTheme _googleFontTextTheme(AppFontFamily fontFamily, TextTheme base) {
-    TextStyle font(TextStyle? style) =>
-        GoogleFonts.getFont(fontFamily.familyName, textStyle: style);
-
-    return TextTheme(
-      displayLarge: font(base.displayLarge),
-      displayMedium: font(base.displayMedium),
-      displaySmall: font(base.displaySmall),
-      headlineLarge: font(base.headlineLarge),
-      headlineMedium: font(base.headlineMedium),
-      headlineSmall: font(base.headlineSmall),
-      titleLarge: font(base.titleLarge),
-      titleMedium: font(base.titleMedium),
-      titleSmall: font(base.titleSmall),
-      bodyLarge: font(base.bodyLarge),
-      bodyMedium: font(base.bodyMedium),
-      bodySmall: font(base.bodySmall),
-      labelLarge: font(base.labelLarge),
-      labelMedium: font(base.labelMedium),
-      labelSmall: font(base.labelSmall),
-    );
-  }
-
   TextTheme _textThemeFor(
     DashboardThemeStyle style, {
     required AppFontFamily fontFamily,
@@ -210,10 +186,10 @@ class MyApp extends StatelessWidget {
     final baseMaterial =
         ThemeData(brightness: style.dark ? Brightness.dark : Brightness.light)
             .textTheme;
-    final base = fontFamilyOverride == null
-        ? _googleFontTextTheme(fontFamily, baseMaterial)
-        : baseMaterial.apply(fontFamily: fontFamilyOverride);
-    final initial = base.apply(
+    final initial = baseMaterial.apply(
+      fontFamily: fontFamilyOverride ?? fontFamily.familyName,
+      // Poppins includes Devanagari for Hindi text and voice transcripts.
+      fontFamilyFallback: const ['Poppins'],
       bodyColor: style.textPrimary,
       displayColor: style.textPrimary,
     );

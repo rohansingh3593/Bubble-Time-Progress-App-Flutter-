@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:momentum/main.dart';
 import 'package:momentum/models/task_model.dart';
@@ -20,7 +19,6 @@ void main() {
   final service = HiveService.instance;
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    GoogleFonts.config.allowRuntimeFetching = false;
     directory = await Directory.systemTemp.createTemp('momentum_ux_');
     Hive.init(directory.path);
     await service.init();

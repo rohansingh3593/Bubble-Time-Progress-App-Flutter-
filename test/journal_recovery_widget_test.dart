@@ -10,9 +10,7 @@ import 'package:momentum/screens/journal_view.dart';
 import 'package:momentum/services/hive_service.dart';
 
 class _JournalStorage extends HiveService {
-  _JournalStorage()
-      : super.forTesting(
-            boxName: 'journal_test', apiBaseUrl: '', webSocketUrl: '');
+  _JournalStorage() : super.forTesting(boxName: 'journal_test');
 
   bool blockDrafts = false;
   bool blockDraftClears = false;

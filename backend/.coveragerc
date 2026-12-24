@@ -1,6 +1,0 @@
-[run]
-branch = True
-source = backend
-omit =
-    */backend/test_*.py
-    */backend/sync_test_support.py

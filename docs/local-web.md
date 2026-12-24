@@ -60,7 +60,7 @@ Enter the code once per session. If sharing ends or you reload the browser tab, 
 ## Data and privacy
 
 - **HTTP is unencrypted.** Pairing controls access but cannot protect against traffic interception or modification. Anyone able to intercept traffic could see task data or obtain a session token. Use a trusted laptop and network. Avoid shared Wi-Fi, router port forwarding, public tunnels and browser extensions that send page data elsewhere.
-- Sharing requires a build with cloud sync disabled (the default) and a local store with no cloud account link or queued cloud writes. Disconnecting a previously linked account can leave pending edits. The feature preserves those records and refuses to start. Do not clear your database to enable sharing.
+- Local Web uses your existing on-device database, including data saved by older Momentum versions. The dashboard is served by the phone and works with mobile data and internet access turned off. Keep the phone and laptop on the same private network.
 - The paired tab can browse dates and see task titles, categories, priorities, schedule times, routine frequency and streaks, completion and edit restrictions. The shared fields also include daily trackers and daily notes, the focus timer, aggregate progress and a short first name when available. Task titles and daily notes may include sensitive information. Journal entries, task descriptions, attachments, full account records and instruction contents stay off the page.
 - Browser writes go directly to the app. Its Hive listeners refresh open phone views. While the tab is active it checks the phone about every two seconds. Idle checks transfer only the timer. The phone sends the selected week again when storage changes, on navigation or at a minute boundary. The browser also checks on returning to the tab.
 - Editors compare with the original version before writing. A phone change to the same field can cause the laptop to reject a stale save. Review the newer value before trying again. No browser task cache or offline write queue is kept. After an interrupted save check the phone before retrying.
@@ -72,7 +72,7 @@ Use the repository's Flutter and Android toolchain in a fresh checkout. The offl
 ```powershell
 flutter pub get
 python tool/prepare_voice_model.py
-flutter run --debug --flavor safe --dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=false
+flutter run --debug --flavor safe
 ```
 
 The safe debug package is `com.example.momentum.dev`. It uses its own data and leaves the release app installed. A fresh debug app starts with no production tasks.

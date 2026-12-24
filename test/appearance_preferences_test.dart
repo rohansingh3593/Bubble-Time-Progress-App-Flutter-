@@ -145,8 +145,6 @@ void main() {
       Hive.init(directory.path);
       final store = HiveService.forTesting(
         boxName: 'appearance_preferences',
-        apiBaseUrl: '',
-        webSocketUrl: '',
       );
       await store.init();
       await Hive.box<List>(store.boxName)

@@ -19,7 +19,7 @@ Use-QaLock {
     if ($Rebuild -or -not (Test-QaBuild $exe $build $sourceId)) {
         Initialize-QaFlutterPackages
         Initialize-QaVoiceModel
-        Invoke-Flutter (@('build','windows','--debug','--no-pub') + $Defines) "windows-build-$(Get-Stamp).log"
+        Invoke-Flutter @('build','windows','--debug','--no-pub') "windows-build-$(Get-Stamp).log"
         Save-QaBuildProof $exe $build $sourceId
     }
     Set-WindowsDb $baseline

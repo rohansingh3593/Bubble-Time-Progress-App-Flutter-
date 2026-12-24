@@ -1,5 +1,9 @@
 # Phase 08 performance qualification
 
+> Historical reference. Backend procedures and cloud-sync results describe the
+> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
+> and [repository checks](CI.md) for the local-only branch.
+
 The implementation is on `feature/performance_optimization`, based on the freshly fetched `develop` commit `76e359e5df6ac357a56888c2c1da658913d5e13c`. Candidate measurements identify the working-tree build or source digest. All benchmarks use synthetic records or a fresh empty store.
 
 The host is Windows 11 build 26300, x64, with an Intel Core i5-12500H, 16 logical CPUs, and 16.85 GB of RAM. Local Flutter builds use Flutter 3.50.2 and Dart 3.14.2. Chrome 159.0.8154.112 runs release JavaScript on loopback. The storage benchmark takes 25 samples after 3 warmups per volume. The full-app Chrome launch benchmark takes 10 pairs after 2 warmup pairs, with a fresh isolated context followed by a reload in that context. The FastAPI benchmark uses Python 3.12, MongoDB 9.0.9 and loopback, with 25 samples after 5 warmups. The local host ran builds and tests concurrently during some captures. The raw distributions preserve that variance.

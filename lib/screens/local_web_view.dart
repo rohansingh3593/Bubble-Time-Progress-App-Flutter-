@@ -63,7 +63,7 @@ class LocalWebView extends StatelessWidget {
                         const SizedBox(height: 12),
                         if (!controller.allowed)
                           const Text(
-                              'Local Web needs a local-only build and an unlinked task database with no pending cloud changes. Your existing data is unchanged.')
+                              'Open your task database before starting Local Web.')
                         else ...[
                           if (url == null) ...[
                             const Text(

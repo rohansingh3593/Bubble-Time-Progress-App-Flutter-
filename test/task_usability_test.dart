@@ -17,8 +17,7 @@ import 'package:momentum/widgets/task_row.dart';
 import 'support/hive_widget_interaction.dart';
 
 class _ObservedTaskStorage extends HiveService {
-  _ObservedTaskStorage()
-      : super.forTesting(boxName: 'tasksBox', apiBaseUrl: '', webSocketUrl: '');
+  _ObservedTaskStorage() : super.forTesting(boxName: 'tasksBox');
 
   final saved = Completer<void>();
 

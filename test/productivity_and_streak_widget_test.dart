@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:momentum/models/instruction.dart';
@@ -18,7 +17,6 @@ import 'support/hive_widget_interaction.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  GoogleFonts.config.allowRuntimeFetching = false;
   late _ObservedHiveService service;
   late Directory directory;
   late DateTime today;
@@ -556,12 +554,7 @@ void main() {
 
 // The stored row becomes visible before Hive finishes refreshing derived data.
 class _ObservedHiveService extends HiveService {
-  _ObservedHiveService()
-      : super.forTesting(
-          boxName: 'progress_qa',
-          apiBaseUrl: 'https://example.invalid',
-          webSocketUrl: 'wss://example.invalid/ws',
-        );
+  _ObservedHiveService() : super.forTesting(boxName: 'progress_qa');
 
   int taskUpdates = 0;
   int journeySaves = 0;

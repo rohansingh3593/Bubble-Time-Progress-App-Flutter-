@@ -355,7 +355,9 @@ try {
         Invoke-MomentumFlutter @('test', '--no-pub') 'Flutter tests' 'Fix the first failed test before launching Momentum.'
     }
     $device = if ($Windows) { 'windows' } else { 'chrome' }
-    Invoke-MomentumFlutter @('run', '-d', $device, '--no-pub') "$device launch" 'Run flutter doctor -v and flutter devices. Check the toolchain and selected device.'
+    $launchArguments = @('run', '-d', $device, '--no-pub')
+    if ($device -eq 'chrome') { $launchArguments += '--no-web-resources-cdn' }
+    Invoke-MomentumFlutter $launchArguments "$device launch" 'Run flutter doctor -v and flutter devices. Check the toolchain and selected device.'
     if ($Chrome -or $Windows) { return }
 
     try {

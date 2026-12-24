@@ -4,7 +4,6 @@ import 'dart:isolate';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hive/hive.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,7 +18,6 @@ import 'task_workload.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  GoogleFonts.config.allowRuntimeFetching = false;
   const selectedCount = int.fromEnvironment('MAGIC_PERF_TASK_COUNT');
   for (final count
       in volumes.where((n) => selectedCount == 0 || n == selectedCount)) {

@@ -19,9 +19,6 @@ $script:BackupRoot = Join-Path $ArtifactRoot 'backups'
 $script:WinState = Join-Path $StorageRoot 'windows'
 $script:AndroidState = Join-Path $StorageRoot 'android'
 $script:HiveName = 'tasksbox.hive'
-$script:Defines = @('--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=false',
-    '--dart-define=MOMENTUM_API_BASE_URL=http://127.0.0.1:9',
-    '--dart-define=MOMENTUM_WS_URL=ws://127.0.0.1:9')
 
 function Assert-QaPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
@@ -170,7 +167,7 @@ function Get-AppSourceId {
     $newHashes = foreach ($name in $newFiles) {
         if ($name) { "$name $((Get-FileHash -LiteralPath (Join-Path $AppRoot $name)).Hash)" }
     }
-    $parts = @($head) + @($changes) + @($newHashes) + $Defines
+    $parts = @($head) + @($changes) + @($newHashes)
     return ($parts | git -C $AppRoot hash-object --stdin)
 }
 
@@ -233,8 +230,8 @@ function Initialize-QaBaseline {
     try {
         $env:MOMENTUM_QA_ARTIFACTS = $ArtifactRoot
         $env:MOMENTUM_QA_STAGE = $stage
-        Invoke-Flutter (@('test', '--no-pub', '--reporter', 'expanded') + $Defines +
-            @((Join-Path $Root 'scripts/seed_fixture_test.dart'))) "seed-$(Get-Stamp).log" | Out-Host
+        Invoke-Flutter @('test', '--no-pub', '--reporter', 'expanded',
+            (Join-Path $Root 'scripts/seed_fixture_test.dart')) "seed-$(Get-Stamp).log" | Out-Host
     } finally {
         $env:MOMENTUM_QA_ARTIFACTS = $previousArtifacts
         $env:MOMENTUM_QA_STAGE = $previousStage

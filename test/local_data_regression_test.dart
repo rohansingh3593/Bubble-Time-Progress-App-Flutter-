@@ -30,8 +30,6 @@ void main() {
     Hive.init(directory.path);
     store = HiveService.forTesting(
       boxName: _boxName,
-      apiBaseUrl: '',
-      webSocketUrl: '',
     );
     addTearDown(() async {
       await Hive.close();

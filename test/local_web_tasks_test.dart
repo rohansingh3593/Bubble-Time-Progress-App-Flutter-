@@ -16,12 +16,7 @@ void main() {
   late Directory directory;
   late HiveService store;
 
-  HiveService service({bool cloud = false}) => HiveService.forTesting(
-        boxName: cloud ? 'cloud_planner' : 'local_planner',
-        cloudSyncAvailable: cloud,
-        apiBaseUrl: 'https://example.invalid',
-        webSocketUrl: 'wss://example.invalid/ws',
-      );
+  HiveService service() => HiveService.forTesting(boxName: 'local_planner');
   bool active() => true;
   List<Map<String, dynamic>> rows(DateTime date) =>
       store.localWebWeek(date)['days'][date.weekday - 1]['tasks']
@@ -41,26 +36,51 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  test('only a ready, unlinked, local store can be read or edited', () async {
-    final cloud = service(cloud: true);
-    await cloud.init();
-    expect(cloud.localWebAllowed, isFalse);
-    expect(() => cloud.localWebWeek(day), throwsStateError);
+  test('desktop access follows local storage readiness', () async {
     final box = Hive.box<List>(store.boxName);
-    for (final key in ['__meta_cloud_account__', '__cloud_pending__queued']) {
-      await box.put(key, ['preserve']);
-      expect(store.localWebAllowed, isFalse);
-      expect(() => store.localWebWeek(day), throwsStateError);
-      await expectLater(
-        store.localWebAdd(day, 'Blocked', 'Work', 'High', 0, active),
-        throwsStateError,
-      );
-      expect(box.get(key), ['preserve']);
-      await box.delete(key);
-    }
     expect(rows(day), isEmpty);
     await box.close();
     expect(store.localWebAllowed, isFalse);
+    expect(() => store.localWebWeek(day), throwsStateError);
+    await expectLater(
+      store.localWebAdd(day, 'Blocked', 'Work', 'High', 0, active),
+      throwsStateError,
+    );
+  });
+
+  test('legacy sync data survives a local reopen and desktop edits', () async {
+    final oldTask = Task(id: 'existing', task: 'Existing task', dueDate: day);
+    await store.addTask(day, oldTask);
+    final box = Hive.box<List>(store.boxName);
+    const accountKey = '__meta_cloud_account__';
+    const pendingKey = '__cloud_pending__existing';
+    const account = ['https://example.invalid', 'previous-owner'];
+    await box.putAll({
+      '__meta_schema_version__': [4],
+      accountKey: account,
+      pendingKey: [false, oldTask],
+    });
+    await box.close();
+
+    store = service();
+    await store.init();
+    expect(store.localWebAllowed, isTrue);
+    expect(rows(day).single['id'], oldTask.id);
+    await store.localWebAdd(day, 'New local task', 'Work', 'High', 600, active);
+    expect(rows(day).map((row) => row['title']),
+        unorderedEquals(['Existing task', 'New local task']));
+
+    final reopened = Hive.box<List>(store.boxName);
+    expect(reopened.get('__meta_schema_version__'), [5]);
+    expect(reopened.get(accountKey), account);
+    final pending = reopened.get(pendingKey)!;
+    expect(pending.first, isFalse);
+    expect((pending[1] as Task).task, oldTask.task);
+    expect(
+        reopened.keys
+            .whereType<String>()
+            .where((key) => key.startsWith('__cloud_pending__')),
+        [pendingKey]);
   });
 
   test(

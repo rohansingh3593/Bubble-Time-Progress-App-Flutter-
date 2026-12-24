@@ -19,7 +19,6 @@ CATEGORIES = {
 }
 PAYLOAD_FIELDS = {
     "schema", "before_schema", "content_sha256", "counts",
-    "secure_credential_verified",
 }
 
 
@@ -35,7 +34,6 @@ def record(path, stage, boot, apk):
     if (
         payload["schema"] != (4 if stage == "A" else 5)
         or payload["before_schema"] != 4
-        or payload["secure_credential_verified"] is not True
         or not sha256_string(payload["content_sha256"])
         or not isinstance(counts, dict)
         or counts.keys() != CATEGORIES

@@ -35,9 +35,6 @@ Future<void> main() async {
       // ignore: invalid_use_of_visible_for_testing_member
       final storage = HiveService.forTesting(
         boxName: 'momentum_phase08_fixture_$count',
-        apiBaseUrl: '',
-        webSocketUrl: '',
-        cloudSyncAvailable: false,
       );
       final workload = TaskWorkload(count, null, storage: storage);
       try {

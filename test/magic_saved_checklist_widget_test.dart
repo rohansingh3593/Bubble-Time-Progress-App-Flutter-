@@ -322,12 +322,7 @@ void main() {
 }
 
 class _ChecklistStorage extends HiveService {
-  _ChecklistStorage()
-      : super.forTesting(
-          boxName: 'magic_checklist_test',
-          apiBaseUrl: 'http://localhost:1',
-          webSocketUrl: 'ws://localhost:1',
-        );
+  _ChecklistStorage() : super.forTesting(boxName: 'magic_checklist_test');
 
   bool failNextStep = false;
 

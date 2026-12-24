@@ -13,8 +13,7 @@ void main() {
     Hive.init(dir.path);
     if (!Hive.isAdapterRegistered(0)) Hive.registerAdapter(TaskAdapter());
     if (!Hive.isAdapterRegistered(1)) Hive.registerAdapter(TaskStepAdapter());
-    final storage = HiveService.forTesting(
-        boxName: 'recovery_test', apiBaseUrl: '', webSocketUrl: '');
+    final storage = HiveService.forTesting(boxName: 'recovery_test');
     await storage.init();
     final box = Hive.box<List>('recovery_test');
     try {

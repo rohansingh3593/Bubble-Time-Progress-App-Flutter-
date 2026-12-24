@@ -68,7 +68,6 @@ async function measureLaunch(page, load, errors) {
     firstFrameMs: window.momentumFirstFrame,
     todayReadyMs: performance.now(),
     usedJSHeapBytes: performance.memory?.usedJSHeapSize ?? null,
-    blockedFontErrors: window.momentumBlockedFontErrors,
   }));
 }
 
@@ -108,8 +107,13 @@ try {
     });
     // Route interception also disables HTTP cache. A reload still reuses the
     // browser context and its newly-created IndexedDB storage.
-    await context.route('**/*', route => new URL(route.request().url()).origin === origin
-      ? route.continue() : route.abort());
+    const externalOrigins = new Set();
+    await context.route('**/*', route => {
+      const requestOrigin = new URL(route.request().url()).origin;
+      if (requestOrigin === origin) return route.continue();
+      externalOrigins.add(requestOrigin);
+      return route.abort();
+    });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.name || 'unknown error'));
@@ -120,17 +124,6 @@ try {
       }
     });
     await page.addInitScript(() => {
-      window.momentumBlockedFontErrors = 0;
-      window.addEventListener('error', event => {
-        // The offline fixture intentionally blocks Google Fonts. Record the
-        // known fallback error and leave unrelated browser errors visible.
-        const message = String(event.error);
-        if (message.startsWith('Exception: Failed to load font with url https://fonts.gstatic.com/') &&
-            message.includes('ClientException: Failed to fetch')) {
-          window.momentumBlockedFontErrors++;
-          event.preventDefault();
-        }
-      });
       window.addEventListener('flutter-first-frame', () => { window.momentumFirstFrame = performance.now(); },
         { once: true });
     });
@@ -139,12 +132,15 @@ try {
       if (navigationSoak) {
         freshContext.push(fresh);
         navigation = await measureNavigation(context, page, errors, { cycles, cyclePeriodMs, summarize });
-        continue;
+      } else {
+        const reload = await measureLaunch(page, () => page.reload({ timeout: 15000 }), errors);
+        if (trial >= 0) {
+          freshContext.push(fresh);
+          sameContextReload.push(reload);
+        }
       }
-      const reload = await measureLaunch(page, () => page.reload({ timeout: 15000 }), errors);
-      if (trial >= 0) {
-        freshContext.push(fresh);
-        sameContextReload.push(reload);
+      if (externalOrigins.size) {
+        throw new Error(`Web app requested external origins (${Array.from(externalOrigins).join(', ')})`);
       }
     } catch (error) {
       await mkdir('ci-results/web', { recursive: true });

@@ -24,9 +24,6 @@ void main() {
     Hive.init(directory.path);
     store = HiveService.forTesting(
       boxName: 'local_web_view',
-      cloudSyncAvailable: false,
-      apiBaseUrl: 'https://example.invalid',
-      webSocketUrl: 'wss://example.invalid/ws',
     );
     await store.init();
     controller = LocalWebController(store);
@@ -199,12 +196,12 @@ void main() {
     expect(keepScreenOn, [true, false]);
   });
 
-  testWidgets('linked storage has no start button', (tester) async {
-    await tester.runAsync(() => Hive.box<List>(store.boxName)
-        .put('__meta_cloud_account__', ['linked']));
+  testWidgets('closed storage has no start button', (tester) async {
+    await tester.runAsync(() => Hive.box<List>(store.boxName).close());
     await tester
         .pumpWidget(MaterialApp(home: LocalWebView(controller: controller)));
     expect(find.text('Start Local Web'), findsNothing);
-    expect(find.textContaining('unlinked task database'), findsOneWidget);
+    expect(find.text('Open your task database before starting Local Web.'),
+        findsOneWidget);
   });
 }

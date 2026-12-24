@@ -106,9 +106,7 @@ void main() {
 }
 
 class _ProfileStorage extends HiveService {
-  _ProfileStorage()
-      : super.forTesting(
-            boxName: 'progress_profile_qa', apiBaseUrl: '', webSocketUrl: '');
+  _ProfileStorage() : super.forTesting(boxName: 'progress_profile_qa');
 
   var profileWrites = 0;
 

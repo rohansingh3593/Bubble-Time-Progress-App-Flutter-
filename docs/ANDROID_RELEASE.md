@@ -34,7 +34,6 @@ Configure the following in the protected `production` environment.
 | `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` | Sanitized, independently reviewed JSON receipt for the exact staged candidate. Required at promotion. |
 | `ANDROID_RELEASE_QUALIFICATION` | Reviewed promotion JSON identifying the signed candidate, original build run and all required qualification artifacts. Required at promotion. |
 | `ANDROID_RELEASE_KEYSTORE_TYPE` | `PKCS12` by default, or `JKS` |
-| `ANDROID_CLOUD_SYNC_ENABLED`, `ANDROID_API_BASE_URL` | Explicitly choose `true` or `false` based on the distributed app's sync configuration. When enabled, supply the approved HTTPS base URL. WebSocket auth uses `/ws` on the same origin and base path. |
 
 Store `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, and `ANDROID_RELEASE_KEY_PASSWORD` exclusively as `production` environment secrets. Base64 is an encoding for transport into the encrypted secret store. Keep passwords, keystores and GitHub App private keys out of Git, release assets, shell history, and chat. Use an approved secret-management setup procedure to load the credentials directly.
 
@@ -132,7 +131,7 @@ Compute the data hashes over complete canonical user-data manifests, including a
 | `pending-sync` | Most recent release seeded with pending changes |
 | `large-with-attachments` | Most recent release seeded with a large fixture and attachments |
 | `interrupted-restart` | Most recent release followed by a candidate migration interruption and verified recovery |
-| `staging-sync` | Most recent release with verified compatibility against the isolated staging backend |
+| `local-web-reconnect` | Most recent release, then pair and reconnect Local Web with the candidate on a private network |
 | `low-storage` | Most recent release with a controlled storage failure and verified retry |
 | `incompatible-signing` | Most recent release with a disposable wrong-signer update attempt and verified rejection |
 | `incompatible-package` | Most recent release with a disposable incompatible package and verified sandbox isolation |

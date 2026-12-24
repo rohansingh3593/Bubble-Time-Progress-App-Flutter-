@@ -84,10 +84,6 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "momentum/cloud_sync_credentials",
-        ).setMethodCallHandler(CloudSyncCredentialStore(applicationContext))
-        MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
             "momentum/checklist_export",
         ).setMethodCallHandler { call, reply ->
             if (call.method != "save") {

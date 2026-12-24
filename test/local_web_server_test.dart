@@ -79,9 +79,6 @@ void main() {
       Hive.init(directory.path);
       store = HiveService.forTesting(
         boxName: 'http_planner',
-        cloudSyncAvailable: false,
-        apiBaseUrl: 'https://example.invalid',
-        webSocketUrl: 'wss://example.invalid/ws',
       );
       await store.init();
       client =
@@ -160,6 +157,7 @@ void main() {
     }
 
     Future<String> pair() async {
+      final originalChanges = changes;
       final code = server.code;
       expect(code, matches(RegExp(r'^\d{8}$')));
       final result = await request('/api/pair', body: {'code': code});
@@ -167,7 +165,7 @@ void main() {
       expect(token, isNotEmpty);
       expect(server.peer, InternetAddress.loopbackIPv4.address);
       expect(server.code, isEmpty);
-      expect(changes, 1);
+      expect(changes, originalChanges + 1);
       return token;
     }
 
@@ -603,21 +601,22 @@ void main() {
       expect(changes, 0);
     });
 
-    test(
-        'a cloud link blocks both existing and new sessions without losing data',
+    test('legacy account metadata survives browser pairing and edits',
         () async {
       await start();
       final token = await pair();
       final box = Hive.box<List>(store.boxName);
       const account = ['https://example.invalid', 'saved-owner'];
       await box.put('__meta_cloud_account__', account);
-      await request('/', head: true, status: 403);
-      await request('/api/week', token: token, status: 403);
-      await request('/api/tasks', body: draft, token: token, status: 403);
+      await request('/api/week', token: token);
+      await request('/api/tasks', body: draft, token: token);
       await server.stop();
-      await expectLater(start(), throwsStateError);
+      await start();
+      final nextToken = await pair();
+      final saved = await week(nextToken);
+      final task = saved['days'][1]['tasks'].single;
+      expect(task['title'], draft['title']);
       expect(box.get('__meta_cloud_account__'), account);
-      expect(store.getAllTasksByDate(includeJournal: false), isEmpty);
     });
   });
 }

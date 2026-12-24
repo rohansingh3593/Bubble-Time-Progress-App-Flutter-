@@ -20,7 +20,7 @@ Run-Suite 'Branch Flutter test suite' {
         Initialize-QaTools
         Assert-AppCheckout
         Initialize-QaFlutterPackages
-        Invoke-Flutter (@('test','--no-pub','--reporter','expanded') + $Defines) "flutter-regressions-$(Get-Stamp).log"
+        Invoke-Flutter @('test','--no-pub','--reporter','expanded') "flutter-regressions-$(Get-Stamp).log"
     }
 }
 if ($NativeVoice) {

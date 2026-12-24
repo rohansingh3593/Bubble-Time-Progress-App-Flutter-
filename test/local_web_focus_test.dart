@@ -20,9 +20,6 @@ void main() {
     Hive.init(directory.path);
     store = HiveService.forTesting(
       boxName: 'focus',
-      cloudSyncAvailable: false,
-      apiBaseUrl: 'https://example.invalid',
-      webSocketUrl: 'wss://example.invalid/ws',
     );
     await store.init();
   });
@@ -88,8 +85,7 @@ void main() {
     await expectLater(
         store.localWebTimer('invalid', 3, null, active), throwsStateError);
     expect(store.dashboardFocus.duration, 300);
-    await Hive.box<List>(store.boxName)
-        .put('__meta_cloud_account__', ['linked']);
+    await Hive.box<List>(store.boxName).close();
     expect(store.localWebSummary, throwsStateError);
     await expectLater(
         store.localWebTimer('start', 3, null, active), throwsStateError);
