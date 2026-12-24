@@ -321,6 +321,10 @@ database snapshots, schema compatibility, and legacy cloud identity conflicts.
 
 ## 📱 Build APK
 
+Run `.\script\activate.ps1 -AndroidApks` to build Safe debug and profile APKs from the current checkout for local testing. The script prints the APK paths in `artifacts/apk/`, which Git ignores.
+
+To build directly with Flutter, run these commands.
+
 ```bash
 python tool/prepare_voice_model.py
 flutter pub get

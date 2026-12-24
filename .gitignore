@@ -91,6 +91,7 @@ app.*.symbols
 app.*.map.json
 
 # Local Android signing files and packaged apps
+/artifacts/apk/
 /.android/
 key.properties
 *.keystore

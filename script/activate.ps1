@@ -18,8 +18,8 @@ Opens an independent PowerShell window, selects an AVD through Flutter, waits fo
 to boot, and runs the safe flavor in debug mode.
 
 .PARAMETER AndroidApks
-Cleans generated outputs before each safe APK build. Writes the fresh debug and profile
-APKs to build/app/outputs/flutter-apk and keeps local test reports.
+Cleans generated outputs before each safe APK build. Saves the fresh debug and profile
+APKs for local testing in artifacts/apk and keeps local test reports.
 
 .PARAMETER AndroidDebugKeystore
 Path to the existing keystore for the safe debug APK.
@@ -341,6 +341,14 @@ try {
                 Move-Item -LiteralPath $stagedDebugApk -Destination (Join-Path $outputDirectory $debugApkName) -ErrorAction Stop
             }
             Remove-Item -LiteralPath $stagingPath -ErrorAction Stop
+        }
+
+        $localApkDirectory = Join-Path $projectRoot 'artifacts\apk'
+        New-Item -ItemType Directory -Path $localApkDirectory -Force -ErrorAction Stop | Out-Null
+        foreach ($apkName in @($debugApkName, 'app-safe-profile.apk')) {
+            $localApkPath = Join-Path $localApkDirectory $apkName
+            Copy-Item -LiteralPath (Join-Path $outputDirectory $apkName) -Destination $localApkPath -Force -ErrorAction Stop
+            Write-Host "[OK] Local testing APK: $localApkPath"
         }
         return
     }
