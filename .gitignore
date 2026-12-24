@@ -1,28 +1,22 @@
-# Miscellaneous
-*.class
+# OS files, logs, and temporary files
 *.log
-*.swp
+*.dmp
+*.tmp
+*.bak
+*.sw[o-p]
+*~
 .DS_Store
 Thumbs.db
 Desktop.ini
-.atom/
-.build/
-.buildlog/
 .history
 .svn/
-.swiftpm/
-migrate_working_dir/
 
-# IntelliJ related
+# Local IDE state. Shared .vscode files and .cursor/rules remain trackable.
 *.iml
 *.ipr
 *.iws
 .idea/
-
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+.vs/
 
 # Local coding tools and generated graph files
 /.copilot/
@@ -40,18 +34,23 @@ migrate_working_dir/
 # Local environment settings and credentials
 .env
 .env.*
+.envrc
+.direnv/
 !.env.example
 !.env.sample
 !.env.template
 !.env.*.example
 !.env.*.sample
 !.env.*.template
+local.properties
+/secrets/
 
 # Python development tools
 __pycache__/
 *.py[cod]
 .venv/
-/.venv_backend/
+.venv_*/
+/venv/
 /test1/
 .pytest_cache/
 .mypy_cache/
@@ -59,7 +58,10 @@ __pycache__/
 .coverage
 .coverage.*
 
-# Flutter and Dart build and dependency caches
+# JavaScript dependencies
+node_modules/
+
+# Flutter, Dart, and Swift package build caches
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
@@ -70,42 +72,63 @@ __pycache__/
 .pub/
 /build/
 /coverage/
+.build/
+.buildlog/
+.swiftpm/
+migrate_working_dir/
 
-# Local screenshot captures and generated galleries/reports.
+# Local captures, QA workspaces, and generated reports
+# The artifacts and local_testing directories have their own ignore files.
 /screenshots/phone/
 /screenshots/manual/
 /examine/
 /ci-results/
 /FreshRuns/
-/tool/ci/web/node_modules/
-/docs/ui_ux/phase09/**/*.jpg
+/qa/
+/qa-apks/
+/signed-qa-apks/
+/upgrade-reports/
+/docs/ui_ux/phase09/**/android-*.jpg
+/docs/ui_ux/phase09/**/chrome-*.jpg
+/docs/ui_ux/phase09/**/widget-*.jpg
 
 # Recreated and verified by tool/prepare_voice_model.py before packaging.
 /assets/offline_voice/*.onnx
 /assets/offline_voice/tokens.txt
+/assets/offline_voice/tmp*/
 
-# Symbolication related
+# Imported on-device models
+*.gguf
+
+# Symbolication and obfuscation output
 app.*.symbols
-
-# Obfuscation related
 app.*.map.json
 
-# Local Android signing files and packaged apps
-/artifacts/apk/
-/.android/
+# Local signing inputs and private keys
+/signing/
 key.properties
+signing.properties
+keystore.base64
 *.keystore
 *.keystore.*
 *.jks
 *.jks.*
 *.p12
+*.p12.*
 *.pfx
+*.pfx.*
+*.key
+*.private.pem
+private-key.pem
+
+# Android build output and local tool state
 *.apk
 *.aab
 *.apks
 *.idsig
-
-# Android build output when running Gradle directly
+*.class
+/.android/
+/.gradle/
 /android/.kotlin/
 /android/build/
 /android/app/build/
@@ -113,22 +136,14 @@ key.properties
 /android/app/profile/
 /android/app/release/
 
-
-# Android signing credentials
-*.keystore
-*.jks
-*.p12
-*.pfx
-*.keystore.backup*
-**/key.properties
-**/signing.properties
-**/keystore.base64
-
-# Local credentials
-.env
-.env.*
-!.env.example
-
-# Private application data
+# Private databases, sidecars, and recovery snapshots
 *.hive
-*.hive.lock
+*.hive.*
+*.db
+*.db[.-]*
+*.sqlite
+*.sqlite[.-]*
+*.sqlite3
+*.sqlite3[.-]*
+*.isar
+*.isar[.-]*

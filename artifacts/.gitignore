@@ -8,4 +8,4 @@
 !/config/local_test_config.json
 !/test_data/
 /test_data/*
-!/test_data/*.json
+!/test_data/[!.]*.json

@@ -159,7 +159,7 @@ lib/
 ## 📚 Documentation
 
 - [Complete Task Management Guide](docs/COMPLETE_TASK_MANAGEMENT_GUIDE.md)
-- [Production Architecture Roadmap](docs/PRODUCTION_ARCHITECTURE.md)
+- [Local Web architecture](docs/architecture.md#local-web)
 - [Dashboard theme palettes and color codes](docs/THEME_PALETTES.md)
 
 ---
