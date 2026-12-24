@@ -4,16 +4,15 @@
 Builds, verifies, installs, and launches Momentum's safe debug APK on an Android emulator.
 
 .DESCRIPTION
-Run the examples from the repository root. Resolves the Flutter project and Android SDK,
-selects Java 17 or 21, and waits for the requested Android virtual device (AVD) to boot.
-Creates a missing AVD using an installed system image for the host architecture and backs up
-orphaned AVD files before recovery. Every run clears the Android and Flutter build outputs, fetches
+Run the examples from the repository root. Resolves the Flutter project and Android SDK
+and selects Java 17 or 21. Every run clears the Android and Flutter build outputs, fetches
 dependencies, runs tests unless skipped, and builds a fresh APK. Test run reports and
 local test dependencies are kept.
 
-The script checks the APK size and timestamp, calculates its SHA256 and reads its
-package ID. The script installs the verified APK while
-preserving app data, and launches it on the selected emulator.
+The script checks the APK size, timestamp, SHA256 and package ID, then saves a copy to
+artifacts/apk. It creates a missing Android virtual device (AVD) using an image for the
+host architecture and backs up orphaned AVD files before recovery. Once the requested
+AVD is ready, the script installs the APK while preserving app data and launches it.
 Use activate.ps1 -AndroidEmulator for an interactive run with hot reload.
 
 .PARAMETER EmulatorId
@@ -459,8 +458,17 @@ function Get-SelectedEmulator {
         [string]$AvdName
     )
 
-    $deviceLines = @(& $AdbExe devices)
-    Check-Exit 'Listing ADB devices'
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $deviceLines = @(& $AdbExe devices 2>$null)
+        $deviceExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+
+    if ($deviceExit -ne 0) { return $null }
 
     foreach ($line in $deviceLines) {
         if ($line -match '^(emulator-\d+)\s+device(?:\s|$)') {
@@ -489,7 +497,7 @@ function Get-SelectedEmulator {
             )
 
             if ($actualNames.Count -gt 0 -and
-                $actualNames[0] -eq $AvdName) {
+                $actualNames[0] -ceq $AvdName) {
                 return $serial
             }
         }
@@ -524,6 +532,55 @@ function Test-AndroidBoot {
         $exitCode -eq 0 -and
         ($result -join '').Trim() -eq '1'
     )
+}
+
+function Wait-ReadyAndroidEmulator {
+    param(
+        [string]$AdbExe,
+        [string]$EmulatorExe,
+        [string]$AvdName
+    )
+
+    $deadline = (Get-Date).AddMinutes(5)
+    $started = $null
+    $launchAttempts = 0
+    while ((Get-Date) -lt $deadline) {
+        $serial = Get-SelectedEmulator $AdbExe $AvdName
+        if ($serial -and (Test-AndroidBoot $AdbExe $serial)) {
+            return $serial
+        }
+
+        # During a transport outage the AVD may still run. Wait for that process
+        # before starting a new instance of the same AVD.
+        if (-not $serial -and (-not $started -or $started.HasExited) -and
+            @(Get-AvdProcesses $AvdName).Count -eq 0) {
+            if ($launchAttempts -eq 2) { break }
+            if ($started) {
+                Write-Warning "Emulator '$AvdName' exited with code $($started.ExitCode). Starting it once more."
+            }
+            Write-Host "[RUN] Starting $AvdName"
+            $started = Start-Process -FilePath $EmulatorExe `
+                -ArgumentList @('-avd', $AvdName, '-no-snapshot-load') `
+                -WindowStyle Normal -PassThru
+            $launchAttempts++
+        }
+
+        Write-Host "[WAIT] Waiting for '$AvdName' to boot and connect to ADB..."
+        Start-Sleep -Seconds 5
+    }
+
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $AdbExe devices -l | Out-Host
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($started -and $started.HasExited) {
+        throw "Emulator '$AvdName' exited before becoming ready (exit $($started.ExitCode))."
+    }
+    throw "Emulator '$AvdName' did not boot and connect to ADB within five minutes."
 }
 
 # ---------------- FLUTTER BUILD ----------------
@@ -572,66 +629,7 @@ try {
 
     # -------- STEP 3 --------
 
-    Section '3. Verify Android Virtual Device'
-
-    Ensure-AndroidAvd $emulatorExe $desiredAvd $sdk
-
-    # -------- STEP 4 --------
-
-    Section '4. Start and Verify Android Emulator'
-
-    $deviceId = Get-SelectedEmulator $adb $desiredAvd
-
-    if (-not $deviceId) {
-        $running = @(Get-AvdProcesses $desiredAvd)
-
-        if ($running.Count -eq 0) {
-            Write-Host "[RUN] Starting $desiredAvd"
-
-            $process = Start-Process `
-                -FilePath $emulatorExe `
-                -ArgumentList @('-avd', $desiredAvd, '-no-snapshot-load') `
-                -WindowStyle Normal `
-                -PassThru
-
-            Start-Sleep -Seconds 3
-
-            if ($process.HasExited) {
-                throw "Emulator exited during startup."
-            }
-        }
-        else {
-            Write-Host '[INFO] Emulator process already exists.'
-        }
-    }
-
-    $deadline = (Get-Date).AddMinutes(5)
-    $ready = $false
-
-    while ((Get-Date) -lt $deadline) {
-        if (-not $deviceId) {
-            $deviceId = Get-SelectedEmulator $adb $desiredAvd
-        }
-
-        if ($deviceId -and (Test-AndroidBoot $adb $deviceId)) {
-            $ready = $true
-            break
-        }
-
-        Write-Host "[WAIT] $desiredAvd booting..."
-        Start-Sleep -Seconds 5
-    }
-
-    if (-not $ready) {
-        & $adb devices -l | Out-Host
-        throw "Emulator '$desiredAvd' failed to boot."
-    }
-
-    Write-Host "[OK] Boot completed: $deviceId" -ForegroundColor Green
-
-    # -------- STEP 5 --------
-
-    Section '5. Verify Flutter Source and Git Branch'
+    Section '3. Verify Flutter Source and Git Branch'
 
     Write-Host "[INFO] Source: $mainFile"
 
@@ -649,9 +647,9 @@ try {
         Format-Table -AutoSize |
         Out-Host
 
-    # -------- STEP 6 --------
+    # -------- STEP 4 --------
 
-    Section '6. Clean Build Outputs and Refresh Flutter Dependencies'
+    Section '4. Clean Build Outputs and Refresh Flutter Dependencies'
 
     if ($SkipFlutterClean) {
         Write-Warning 'SkipFlutterClean is deprecated. Every APK build starts clean.'
@@ -667,15 +665,15 @@ try {
         Invoke-MomentumFlutter @('test', '--no-pub') 'Flutter tests' 'Fix the first failed test before installing Momentum.'
     }
 
-    # -------- STEP 7 --------
+    # -------- STEP 5 --------
 
     $buildStartedUtc = [DateTime]::UtcNow
 
     Build-SafeApk $entryPoint
 
-    # -------- STEP 8 --------
+    # -------- STEP 6 --------
 
-    Section '8. Validate Generated APK'
+    Section '6. Validate Generated APK'
 
     $apkPath = Join-Path $projectRoot `
         'build\app\outputs\flutter-apk\app-safe-debug.apk'
@@ -710,9 +708,9 @@ try {
     Write-Host "[OK] Size: $([math]::Round($apkInfo.Length / 1MB, 2)) MB"
     Write-Host "[OK] SHA256: $($apkHash.Hash)"
 
-    # -------- STEP 9 --------
+    # -------- STEP 7 --------
 
-    Section '9. Identify Android Package'
+    Section '7. Identify and Save the Local Testing APK'
 
     $buildToolsRoot = Join-Path $sdk 'build-tools'
 
@@ -755,20 +753,20 @@ try {
     }
 
     Write-Host "[OK] Package: $packageName" -ForegroundColor Green
+    $localApkPath = Publish-MomentumLocalApk -ProjectRoot $projectRoot -ApkPath $apkPath
+    Write-Host "[OK] Local testing APK: $localApkPath" -ForegroundColor Green
 
-    # -------- STEP 10 --------
+    # -------- STEP 8 --------
 
-    Section '10. Install Updated APK on Emulator'
+    Section '8. Prepare and Boot the Selected Emulator'
 
-    $currentDevice = Get-SelectedEmulator $adb $desiredAvd
+    Ensure-AndroidAvd $emulatorExe $desiredAvd $sdk
+    $currentDevice = Wait-ReadyAndroidEmulator $adb $emulatorExe $desiredAvd
+    Write-Host "[OK] Boot completed: $currentDevice" -ForegroundColor Green
 
-    if (-not $currentDevice) {
-        throw 'Android emulator disconnected during build.'
-    }
+    # -------- STEP 9 --------
 
-    if (-not (Test-AndroidBoot $adb $currentDevice)) {
-        throw 'Android emulator is no longer fully booted.'
-    }
+    Section '9. Install Updated APK on Emulator'
 
     $device = Get-VoiceEmulatorIdentity $adb $currentDevice
     if ($device.Name -cne $desiredAvd) { throw 'The selected emulator changed before installation.' }
@@ -791,9 +789,9 @@ try {
 
     Write-Host '[OK] Updated APK installed.' -ForegroundColor Green
 
-    # -------- STEP 11 --------
+    # -------- STEP 10 --------
 
-    Section '11. Launch Updated Flutter App'
+    Section '10. Launch Updated Flutter App'
     $currentIdentity = Get-VoiceEmulatorIdentity $adb $currentDevice
     if ($currentIdentity.Name -cne $device.Name -or $currentIdentity.Transport -cne $device.Transport) {
         throw 'The selected emulator changed before app launch.'
@@ -848,7 +846,7 @@ try {
     Write-Host "[INFO] Flavor: safe"
     Write-Host "[INFO] Emulator: $currentDevice"
     Write-Host "[INFO] Package: $packageName"
-    Write-Host "[INFO] APK: $apkPath"
+    Write-Host "[INFO] APK: $localApkPath"
     Write-Host "[INFO] SHA256: $($apkHash.Hash)"
 
     Write-Host ""

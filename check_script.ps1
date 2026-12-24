@@ -15,6 +15,7 @@
     -Only matches a path or filename. Both run_all_tests.ps1 files are separate.
     Each case gets a snapshot of your local files in its own temporary Git repo.
     Ignored files, signing data, old QA state and local .env files are excluded.
+    Local testing APKs produced by activate and android_activate are saved under artifacts/apk.
     Local changes are included. Only run scripts you trust. A temp copy is not a VM.
     The host SDKs and their caches are shared. Build scripts may download dependencies.
     The Android activation script can change Flutter's configured JDK.
@@ -167,7 +168,7 @@ def snapshot(seed):
     excluded = {".git", ".venv", ".venv_backend", "signing", ".android", ".dart_tool", "test1",
                 ".archify", ".claude", ".codex", ".copilot", ".cursor", "graphify-out", "__pycache__"}
     discard = ("artifacts/backups/", "artifacts/storage/", "artifacts/baseline/", "artifacts/workspace/",
-               "artifacts/reports/", "artifacts/logs/", "artifacts/screenshots/", "local_testing/workspace/",
+               "artifacts/reports/", "artifacts/logs/", "artifacts/screenshots/", "artifacts/apk/", "local_testing/workspace/",
                "local_testing/reports/", "local_testing/logs/", "local_testing/storage/", "build/", "ci-results/",
                report_root.name.lower() + "/")
     private = re.compile(r"^\.env(?:\.|$)|^(?:key|local|signing)\.properties$|^keystore\.base64$|"
@@ -635,6 +636,33 @@ def save_evidence(work, dest):
                 out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, out)
 
+def save_local_apks(case, slug, passed):
+    names = {
+        dev+"activate.ps1": ("app-safe-debug.apk", "app-safe-profile.apk"),
+        dev+"android_activate.ps1": ("app-safe-debug.apk",),
+    }.get(case.path, ())
+    source = case.work/"artifacts/apk"
+    files = []
+    for name in names:
+        apk = source/name
+        if apk.resolve() == apk and apk.is_file() and apk.stat().st_size:
+            files.append(apk)
+        elif passed:
+            raise Failed(f"The local APK was not published: {name}")
+    if not files:
+        return None
+    destination = root/"artifacts/apk"/results.name/slug
+    verify(destination.resolve() == destination, "The local APK output directory is redirected.")
+    destination.mkdir(parents=True)
+    for apk in files:
+        partial = destination/(apk.name + ".part")
+        try:
+            shutil.copyfile(apk, partial)
+            partial.replace(destination/apk.name)
+        finally:
+            partial.unlink(missing_ok=True)
+    return destination
+
 def retry_unlink(func, name, error):
     # Windows marks loose Git objects read-only. Never chmod through a link.
     file = Path(name)
@@ -719,6 +747,9 @@ def run_one(index, path):
                     step, code = case.step, case.code
                     try:
                         case.children.close()
+                        apk_directory = save_local_apks(case, slug, status == "PASS")
+                        if apk_directory:
+                            detail = " | ".join(filter(None, (detail, f"Local APKs: {apk_directory}")))
                         save_evidence(case.work, results/slug)
                     except Exception as exc:
                         status, detail = "ERROR", detail + " | Teardown or evidence: " + str(exc)

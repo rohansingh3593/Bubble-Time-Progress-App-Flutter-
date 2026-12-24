@@ -328,6 +328,9 @@ try {
                     throw "Safe $buildMode build did not generate a fresh APK."
                 }
 
+                $localApkPath = Publish-MomentumLocalApk -ProjectRoot $projectRoot -ApkPath $apk.FullName
+                Write-Host "[OK] Local testing APK: $localApkPath"
+
                 if ($buildMode -eq 'debug') {
                     # Save the debug APK while the profile build clears the output directory.
                     Move-Item -LiteralPath $apk.FullName -Destination $stagedDebugApk -ErrorAction Stop
@@ -343,13 +346,6 @@ try {
             Remove-Item -LiteralPath $stagingPath -ErrorAction Stop
         }
 
-        $localApkDirectory = Join-Path $projectRoot 'artifacts\apk'
-        New-Item -ItemType Directory -Path $localApkDirectory -Force -ErrorAction Stop | Out-Null
-        foreach ($apkName in @($debugApkName, 'app-safe-profile.apk')) {
-            $localApkPath = Join-Path $localApkDirectory $apkName
-            Copy-Item -LiteralPath (Join-Path $outputDirectory $apkName) -Destination $localApkPath -Force -ErrorAction Stop
-            Write-Host "[OK] Local testing APK: $localApkPath"
-        }
         return
     }
 

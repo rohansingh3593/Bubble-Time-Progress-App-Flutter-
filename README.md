@@ -323,6 +323,10 @@ database snapshots, schema compatibility, and legacy cloud identity conflicts.
 
 Run `.\script\activate.ps1 -AndroidApks` to build Safe debug and profile APKs from the current checkout for local testing. The script prints the APK paths in `artifacts/apk/`, which Git ignores.
 
+Run `.\script\android_activate.ps1` to build the Safe debug APK, save it as `artifacts/apk/app-safe-debug.apk`, and install it on the selected Android emulator.
+
+When `check_script.ps1` runs either build in a temporary checkout, it saves the resulting APKs under `artifacts/apk/<run>/<case>/` and lists the directory in the report.
+
 To build directly with Flutter, run these commands.
 
 ```bash

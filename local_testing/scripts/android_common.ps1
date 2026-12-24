@@ -95,7 +95,11 @@ function Start-QaAvd([switch]$ShowEmulator) {
         }
         if (-not (Test-Path -LiteralPath $AvdManager -PathType Leaf)) { throw "Missing Android tool: $AvdManager" }
         New-Item -ItemType Directory -Path $env:ANDROID_AVD_HOME -Force | Out-Null
-        'no' | & $AvdManager create avd -n $Config.android.avd_name -k $Config.android.image -p $AvdFolder
+        & {
+            # avdmanager rejects a byte-order mark before its prompt response.
+            $OutputEncoding = [Text.Encoding]::ASCII
+            'no' | & $AvdManager create avd -n $Config.android.avd_name -k $Config.android.image -p $AvdFolder
+        }
         if ($LASTEXITCODE -ne 0) { throw 'AVD creation failed. Verify Java and the configured Android system image.' }
         @{avd=$Config.android.avd_name; image=$Config.android.image; port=$Config.android.port; commit=$Config.fixture_id} |
             ConvertTo-Json | Set-Content -LiteralPath $AvdMarker -Encoding UTF8
