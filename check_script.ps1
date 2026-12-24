@@ -224,7 +224,7 @@ def request(number):
     finally:
         conn.close()
 
-def failure_diagnostic(path, start):
+def failure_diagnostic(path, start, *, blocked=False):
     try:
         with open(path, "rb") as stream:
             end = stream.seek(0, os.SEEK_END)
@@ -234,29 +234,34 @@ def failure_diagnostic(path, start):
         return ""
     text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
     gradle = re.findall(r"(?m)^\* What went wrong:[ \t]*\r?\n([\s\S]*?)(?=^\* |\Z)", text)
+    snapshots = re.findall(r"(?im)^[ \t]*(Unable to find snapshot:[ \t]*\S[^\r\n]*)", text)
     if gradle:
         lines = [line.strip() for line in gradle[-1].splitlines() if line.strip()]
         reason = " ".join(lines[:3])
+    elif snapshots:
+        reason = snapshots[-1]
     else:
         error = re.compile(
-            r"^(?:\[(?:error|fail(?:ed)?|blocked)\]|"
-            r"(?:fatal|error|[\w.]*(?:Error|Exception))\s*:|.+\.ps(?:1|m1)\s+:)\s*(\S.*)$",
+            r"^(?:(?P<blocked>\[blocked\])|\[(?:error|fail(?:ed)?)\]|"
+            r"(?:fatal|critical failure|error|[\w.]*(?:Error|Exception))\s*:|.+\.ps(?:1|m1)\s+:)"
+            r"\s*(?P<reason>\S.*)$",
             re.I,
         )
         reason = ""
+        blocked_reason = ""
         lines = text.splitlines()
         for index in range(len(lines) - 1, -1, -1):
             line = lines[index].strip()
+            powershell_context = index and re.fullmatch(r"At .+:\d+ char:\d+", line)
+            if powershell_context:
+                line = lines[index - 1].strip()
             match = error.match(line)
-            if match:
-                reason = match.group(1)
+            if match and match["blocked"] and not blocked:
+                blocked_reason = blocked_reason or match["reason"]
+            elif match or (powershell_context and line):
+                reason = match["reason"] if match else line
                 break
-            if index and re.fullmatch(r"At .+:\d+ char:\d+", line):
-                previous = lines[index - 1].strip()
-                if previous:
-                    match = error.match(previous)
-                    reason = match.group(1) if match else previous
-                    break
+        reason = reason or blocked_reason
     reason = re.sub(r"(?i)(\b[\w-]*(?:password|secret|token|api[_-]?key|authorization)\s*[:=]\s*)"
                     r"(?:bearer\s+)?\S+", r"\1[redacted]", reason)
     reason = re.sub(r"(?<=://)[^/\s@]+@", "[redacted]@", reason)
@@ -331,8 +336,8 @@ class Case:
                          stdout=self.log, stderr=sp.STDOUT)
         return self.children.add(child)
 
-    def explain_exit(self, message):
-        reason = failure_diagnostic(self.log.name, self.output_start)
+    def explain_exit(self, message, *, blocked=False):
+        reason = failure_diagnostic(self.log.name, self.output_start, blocked=blocked)
         return f"{message} {reason}" if reason else message
 
     def ps(self, path, *args, background=False, env=None, command=False):
@@ -353,7 +358,7 @@ class Case:
         self.code = child.wait(timeout=self.left())
         if self.code == 2 and path in (dev+"run_all_tests.ps1", dev+"run_voice_assistant_tests.ps1",
                                        dev+"capture_screenshots.ps1"):
-            raise Blocked(self.explain_exit("The suite reported blocked checks (exit 2)."))
+            raise Blocked(self.explain_exit("The suite reported blocked checks (exit 2).", blocked=True))
         if self.code:
             error = Failed if self.step == "test" else Blocked
             raise error(self.explain_exit(f"Process exited with code {self.code}."))
