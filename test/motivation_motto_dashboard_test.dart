@@ -399,19 +399,25 @@ void main() {
 
     final heading = find.textContaining('Daily Motivation');
     final retry = find.widgetWithText(TextButton, 'Retry');
+    final nextQuote = find.widgetWithText(TextButton, 'Next Quote');
     expect(heading, findsOneWidget);
     expect(retry, findsOneWidget);
     expect(count(initial.id), 0);
     await tapAndWaitForHive(
       tester,
       retry,
-      () => count(initial.id) == 1 && !tester.any(retry),
-      expected: 'Retry records just one appearance of the same quote',
+      () =>
+          count(initial.id) == 1 &&
+          tester
+              .widgetList<TextButton>(nextQuote)
+              .any((button) => button.onPressed != null),
+      expected: 'Retry records one appearance and enables Next Quote',
     );
+    expect(retry, findsNothing);
     expect(store.reminderHistoryAttempts, [initial.id, initial.id]);
 
     store.failNextReminderHistory = true;
-    await tapVisible(tester, find.widgetWithText(TextButton, 'Next Quote'));
+    await tapVisible(tester, nextQuote);
     expect(retry, findsOneWidget);
     expect(find.text(initial.quote), findsWidgets);
     expect(count(next.id), 0);

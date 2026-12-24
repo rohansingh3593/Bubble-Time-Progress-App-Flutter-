@@ -358,8 +358,8 @@ class Case:
             error = Failed if self.step == "test" else Blocked
             raise error(self.explain_exit(f"Process exited with code {self.code}."))
 
-    def run_tool(self, *args):
-        self.step = "prepare: " + Path(args[0]).name
+    def run_tool(self, *args, label=None):
+        self.step = "prepare: " + (label or Path(args[0]).name)
         self.code = self.launch(list(args)).wait(timeout=self.left())
         if self.code:
             raise Blocked(self.explain_exit(f"Process exited with code {self.code}."))
@@ -600,7 +600,11 @@ class Case:
         elif p == check+"run_phase3_regressions.ps1":
             need((self.work/"backend/requirements-ci.txt").is_file(), "Missing backend test dependency lock.")
             self.ps(dev+"run.ps1", "-SkipFlutterTest", "-BackendTestDependencies")
-            self.run_tool(shutil.which("flutter"), "pub", "get", "--enforce-lockfile")
+            # Use the same Windows launcher resolution as the regression script.
+            self.run_tool(opt.shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                          "$flutter = Get-Command flutter -CommandType Application -ErrorAction Stop "
+                          "| Select-Object -First 1; "
+                          "& $flutter.Source pub get --enforce-lockfile; exit $LASTEXITCODE", label="flutter")
             python = self.work/".venv_backend/Scripts/python.exe"
             need(python.is_file(), "Backend environment was not created.")
             self.ps(p, "-Python", python)
