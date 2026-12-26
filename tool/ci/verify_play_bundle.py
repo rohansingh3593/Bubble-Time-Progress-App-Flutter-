@@ -148,8 +148,13 @@ def verify_bundle(aab, manifest, package, commit, version, code, disposable=Fals
         expected = VOICE_MANIFEST.read_bytes()
         check(archive.read(VOICE + "manifest.json") == expected, "Voice manifest mismatch")
         assets = json.loads(expected)["files"]
-        check({name[len(VOICE):] for name in names if name.startswith(VOICE) and not name.endswith("/")}
-              == set(assets) | {"manifest.json"}, "Unexpected voice asset inventory")
+        contents = {name[len(VOICE):] for name in names if name.startswith(VOICE) and not name.endswith("/")}
+        required = set(assets) | {"manifest.json"}
+        check(required <= contents <= required | {"README.md", "WHISPER_LICENSE.txt"},
+              "Unexpected voice asset inventory")
+        for notice in contents - required:
+            check(archive.read(VOICE + notice) == (VOICE_MANIFEST.parent / notice).read_bytes(),
+                  "Voice documentation differs from source")
         for name, metadata in assets.items():
             with archive.open(VOICE + name) as stream:
                 check(archive.getinfo(VOICE + name).file_size == metadata["bytes"]

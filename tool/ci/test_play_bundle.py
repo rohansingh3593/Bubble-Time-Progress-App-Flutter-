@@ -78,6 +78,16 @@ class PlayBundleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify(False)
 
+    def test_only_exact_tracked_notices_may_accompany_the_model(self):
+        (self.root / "WHISPER_LICENSE.txt").write_bytes(b"notice")
+        files = {**self.files, play.VOICE + "WHISPER_LICENSE.txt": b"notice"}
+        write_archive(self.aab, files)
+        self.verify()
+        for name in ("WHISPER_LICENSE.txt", "untracked.txt"):
+            write_archive(self.aab, {**files, play.VOICE + name: b"wrong"})
+            with self.assertRaises(ValueError):
+                self.verify()
+
     def test_rejects_unexpected_manifest(self):
         for original, changed in [
             (PLAY_FIXTURE, "org.other.app"), (self.sha, "b" * 40), ('"7"', '"8"'), ('"1.0"', '"1.1"'),

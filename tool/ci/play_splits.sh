@@ -77,8 +77,12 @@ for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
         raise SystemExit(f"{abi}: ambiguous compressed download size")
     compressed = int(rows[0][1])
     print(f"{abi}: estimated compressed download {compressed:,} bytes", flush=True)
+    # Play Console app size limits, support answer 9859372. This app has
+    # one base module. Reconfirm the exact size in the Console after upload.
+    if compressed > 500_000_000:
+        raise SystemExit(f"{abi}: compressed base module exceeds 500 MB")
     if compressed > 200_000_000:
-        raise SystemExit(f"{abi}: compressed download exceeds 200 MB")
+        print(f"::warning::{abi}: large download. Check mobile data impact in Play Console.")
 
     apks = []
     base = None
@@ -101,6 +105,7 @@ for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
             apks.append(apk)
     libraries = verify_split_libraries(apks, abi)
     results.append({"abi": abi, "apk_count": len(apks), "compressed_bytes": compressed,
+                    "large_mobile_download": compressed > 200_000_000,
                     "libraries": libraries, "base_sha256": base["sha256"]})
 
 report = {"package": package, "version": version, "version_code": int(code), "commit": commit,

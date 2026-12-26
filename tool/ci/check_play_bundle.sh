@@ -13,6 +13,10 @@ mkdir -p "$out"
 java -jar "$jar" version
 java -jar "$jar" validate --bundle="$bundle"
 java -jar "$jar" dump manifest --bundle="$bundle" --module=base > "$out/manifest.xml"
+# Only public app metadata. Record the resolved inputs even if a gate fails.
+sha256sum "$bundle"
+grep -E '<(manifest|uses-sdk|uses-feature|uses-permission|permission |application )|SOURCE_COMMIT' "$out/manifest.xml"
+unzip -Z1 "$bundle" | grep -E '^base/(lib/|assets/flutter_assets/assets/offline_voice/)'
 extra=()
 case "$MOMENTUM_PLAY_MODE" in
   disposable) extra+=(--disposable) ;;
