@@ -31,6 +31,11 @@
     "photoHistory": []
   },
   "delegates": [
-    "QA review partner"
+    "QA review partner",
+    "QA trip coordinator",
+    "QA event organizer",
+    "QA donation lead",
+    "QA study partner",
+    "QA workshop partner"
   ]
 }

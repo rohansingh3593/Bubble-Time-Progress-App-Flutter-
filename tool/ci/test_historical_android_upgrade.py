@@ -82,13 +82,13 @@ class HistoricalAndroidUpgradeTests(unittest.TestCase):
         self.assertEqual(receipt["source_apk_sha256"], self.paths[name])
         self.assertEqual(receipt["report_sha256"], digest(report))
 
-    def test_staging_and_pending_paths_require_preserved_deletion_markers(self):
-        for name in ("staging-sync", "pending-sync"):
-            rows = self.checkpoints(name)
-            for row in rows:
-                row["counts"]["deletion_markers"] = 0
-            with self.assertRaisesRegex(ValueError, "deletion marker"):
-                self.assess(name, rows)
+    def test_pending_legacy_changes_require_preserved_deletion_markers(self):
+        name = "pending-sync"
+        rows = self.checkpoints(name)
+        for row in rows:
+            row["counts"]["deletion_markers"] = 0
+        with self.assertRaisesRegex(ValueError, "deletion marker"):
+            self.assess(name, rows)
 
     def test_physical_device_and_existing_emulator_rejected_before_adb(self):
         with patch("subprocess.check_output") as adb:

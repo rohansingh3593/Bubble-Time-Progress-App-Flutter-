@@ -18,6 +18,7 @@ void main() {
     final yesterday = DateTime(today.year, today.month, today.day - 1);
     final older = DateTime(today.year, today.month, today.day - 12);
     const attachment = 'attachments/field-notes.png';
+    const remoteReference = 'https://example.invalid/progress.png';
     const reflection = 'I caught the release issue during review.';
     final directory = await tester.runAsync(
         () => Directory.systemTemp.createTemp('journey_history_test_'));
@@ -80,6 +81,7 @@ void main() {
         title: 'Yesterday Note',
         description: 'I rescheduled the routine.',
         colorValue: 0xFF336699,
+        imageUrl: remoteReference,
       ));
       await storage.saveJourneyEntry(JourneyEntry(
         id: 'morning-note',
@@ -122,6 +124,11 @@ void main() {
     expect(find.text('😟'), findsOneWidget);
     expect(find.text('33% productivity'), findsOneWidget);
     expect(find.text(attachment), findsOneWidget);
+    expect(find.text(remoteReference), findsOneWidget);
+    expect(
+        find.byWidgetPredicate(
+            (widget) => widget is Image && widget.image is NetworkImage),
+        findsNothing);
     expect(find.byTooltip('Delete entry'), findsNWidgets(3),
         reason: 'Only manually logged content can be deleted');
 

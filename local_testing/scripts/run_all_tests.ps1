@@ -20,7 +20,7 @@ Run-Suite 'Branch Flutter test suite' {
         Initialize-QaTools
         Assert-AppCheckout
         Initialize-QaFlutterPackages
-        Invoke-Flutter (@('test','--no-pub','--reporter','expanded') + $Defines) "flutter-regressions-$(Get-Stamp).log"
+        Invoke-Flutter @('test','--no-pub','--reporter','expanded') "flutter-regressions-$(Get-Stamp).log"
     }
 }
 if ($NativeVoice) {
@@ -31,7 +31,7 @@ if ($Android) { Run-Suite 'Android launch and evidence' { & "$PSScriptRoot/run_a
 else { $results['Android launch and evidence'] = 'NOT REQUESTED' }
 if ($Windows) { Run-Suite 'Windows Sandbox launch and evidence' { & "$PSScriptRoot/run_windows.ps1" } }
 else { $results['Windows Sandbox launch and evidence'] = 'NOT REQUESTED' }
-$report = Join-Path $Root "reports/test-run-$(Get-Stamp).json"
+$report = Join-Path $ReportsRoot "test-run-$(Get-Stamp).json"
 Assert-QaPath $report
 New-Item -ItemType Directory -Path (Split-Path -Parent $report) -Force | Out-Null
 $results | ConvertTo-Json | Set-Content -LiteralPath $report -Encoding UTF8

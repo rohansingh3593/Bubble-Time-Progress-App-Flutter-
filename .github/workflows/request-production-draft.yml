@@ -1,0 +1,35 @@
+name: Request Android production draft
+
+on:
+  workflow_run:
+    workflows: [Repository checks]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: request-android-production-draft
+  cancel-in-progress: false
+
+jobs:
+  request:
+    if: >-
+      github.ref_protected && github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Request staging for the checked main merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tool/ci/request_production_draft.py

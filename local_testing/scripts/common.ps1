@@ -8,6 +8,10 @@ $script:AppRoot = Split-Path -Parent $Root
 $script:ArtifactRoot = Join-Path $AppRoot 'artifacts'
 $script:Config = Get-Content -LiteralPath (Join-Path $ArtifactRoot 'config/local_test_config.json') -Raw | ConvertFrom-Json
 $script:FixtureRoot = Join-Path $ArtifactRoot 'test_data'
+$script:ReportsRoot = Join-Path $ArtifactRoot 'reports'
+$script:LogsRoot = Join-Path $ArtifactRoot 'logs'
+$script:ScreenshotsRoot = Join-Path $ArtifactRoot 'screenshots'
+$script:WorkspaceRoot = Join-Path $ArtifactRoot 'workspace'
 $script:StorageRoot = Join-Path $ArtifactRoot 'storage'
 $script:Baseline = Join-Path $ArtifactRoot 'baseline'
 $script:LegacyBaseline = Join-Path $Root 'storage/baseline'
@@ -15,9 +19,6 @@ $script:BackupRoot = Join-Path $ArtifactRoot 'backups'
 $script:WinState = Join-Path $StorageRoot 'windows'
 $script:AndroidState = Join-Path $StorageRoot 'android'
 $script:HiveName = 'tasksbox.hive'
-$script:Defines = @('--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=false',
-    '--dart-define=MOMENTUM_API_BASE_URL=http://127.0.0.1:9',
-    '--dart-define=MOMENTUM_WS_URL=ws://127.0.0.1:9')
 
 function Assert-QaPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
@@ -40,7 +41,7 @@ function Assert-QaPath([string]$Path) {
 function Get-Stamp { Get-Date -Format 'yyyyMMdd-HHmmss-fff' }
 
 function Use-QaLock([scriptblock]$Work) {
-    $path = Join-Path $Root 'workspace/qa.operation.lock'
+    $path = Join-Path $WorkspaceRoot 'qa.operation.lock'
     Assert-QaPath $path
     New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
     try {
@@ -85,17 +86,18 @@ function Assert-AppCheckout {
 }
 
 function Initialize-QaTools {
-    $dirs = @('logs', 'reports', 'screenshots', 'workspace/temp', 'workspace/gradle') |
-        ForEach-Object { Join-Path $Root $_ }
+    $temp = Join-Path $WorkspaceRoot 'temp'
+    $gradle = Join-Path $WorkspaceRoot 'gradle'
+    $dirs = @($LogsRoot, $ReportsRoot, $ScreenshotsRoot, $temp, $gradle)
     foreach ($path in $dirs + @($BackupRoot, $WinState, (Join-Path $AndroidState 'android-user'))) {
         Assert-QaPath $path
         New-Item -ItemType Directory -Path $path -Force | Out-Null
     }
-    $env:TEMP = $env:TMP = Join-Path $Root 'workspace/temp'
+    $env:TEMP = $env:TMP = $temp
     $env:CI = 'true'
     $env:FLUTTER_SUPPRESS_ANALYTICS = 'true'
     $env:DART_SUPPRESS_ANALYTICS = 'true'
-    $env:GRADLE_USER_HOME = Join-Path $Root 'workspace/gradle'
+    $env:GRADLE_USER_HOME = $gradle
     $env:ANDROID_USER_HOME = Join-Path $AndroidState 'android-user'
     $env:ANDROID_EMULATOR_HOME = $env:ANDROID_USER_HOME
     $env:ANDROID_AVD_HOME = Join-Path $AndroidState 'avd'
@@ -119,7 +121,7 @@ function Invoke-Flutter([string[]]$Arguments, [string]$LogName) {
             $original[$path] = [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))
         } else { $original[$path] = $null }
     }
-    $log = Join-Path $Root "logs/$LogName"
+    $log = Join-Path $LogsRoot $LogName
     Push-Location -LiteralPath $AppRoot
     try { Invoke-Logged flutter (@('--no-version-check') + $Arguments) $log }
     finally {
@@ -165,7 +167,7 @@ function Get-AppSourceId {
     $newHashes = foreach ($name in $newFiles) {
         if ($name) { "$name $((Get-FileHash -LiteralPath (Join-Path $AppRoot $name)).Hash)" }
     }
-    $parts = @($head) + @($changes) + @($newHashes) + $Defines
+    $parts = @($head) + @($changes) + @($newHashes)
     return ($parts | git -C $AppRoot hash-object --stdin)
 }
 
@@ -228,8 +230,8 @@ function Initialize-QaBaseline {
     try {
         $env:MOMENTUM_QA_ARTIFACTS = $ArtifactRoot
         $env:MOMENTUM_QA_STAGE = $stage
-        Invoke-Flutter (@('test', '--no-pub', '--reporter', 'expanded') + $Defines +
-            @((Join-Path $Root 'scripts/seed_fixture_test.dart'))) "seed-$(Get-Stamp).log" | Out-Host
+        Invoke-Flutter @('test', '--no-pub', '--reporter', 'expanded',
+            (Join-Path $Root 'scripts/seed_fixture_test.dart')) "seed-$(Get-Stamp).log" | Out-Host
     } finally {
         $env:MOMENTUM_QA_ARTIFACTS = $previousArtifacts
         $env:MOMENTUM_QA_STAGE = $previousStage
@@ -246,7 +248,7 @@ function Initialize-QaBaseline {
         throw 'Hive and widget verification did not finish.'
     }
     if ($CheckOnly) {
-        Copy-Item -LiteralPath $inventory -Destination (Join-Path $Root "reports/hive-check-$(Get-Stamp).json")
+        Copy-Item -LiteralPath $inventory -Destination (Join-Path $ReportsRoot "hive-check-$(Get-Stamp).json")
         return
     }
     @{
@@ -266,7 +268,7 @@ function Initialize-QaBaseline {
         throw
     }
     $db = Get-VerifiedBaseline
-    Copy-Item -LiteralPath (Join-Path $Baseline 'inventory.json') -Destination (Join-Path $Root 'reports/hive-inventory.json') -Force
+    Copy-Item -LiteralPath (Join-Path $Baseline 'inventory.json') -Destination (Join-Path $ReportsRoot 'hive-inventory.json') -Force
     return $db
 }
 

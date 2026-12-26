@@ -33,7 +33,8 @@ Use-QaLock {
         Invoke-Checked python @((Join-Path $Root 'scripts/generate_test_data.py'))
     }
     Invoke-Checked python @((Join-Path $Root 'scripts/validate_test_data.py'))
-    if (-not (Test-Path -LiteralPath (Join-Path $Root 'reports/original-before.json'))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ReportsRoot 'original-before.json')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Root 'reports/original-before.json'))) {
         & (Join-Path $Root 'scripts/verify_isolation.ps1') -CaptureBaseline
     }
 }

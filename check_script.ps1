@@ -1,24 +1,24 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Test Momentum's 35 PowerShell scripts one at a time in fresh working copies.
+    Test Momentum's local PowerShell scripts one at a time in fresh working copies.
 .EXAMPLE
     .\check_script.ps1                  # list the plan only
     .\check_script.ps1 -Run -Quick      # small host checks
-    .\check_script.ps1 -Run -All        # includes AVD, LAN and Windows Sandbox
+    .\check_script.ps1 -Run -All        # includes AVD and Windows Sandbox
     .\check_script.ps1 -Run -Only 'local_testing/scripts/restore_test_data.ps1'
     .\check_script.ps1 -Run -Android -Only 'script/android_activate.ps1'
     .\check_script.ps1 -Run -Android -Only 'local_testing/scripts/run_android*.ps1'
 .NOTES
     Run from the repository root. Requires Windows, Git and Python 3.12+ on PATH.
-    -All enables the three optional groups. -Run (alias -Apply) starts execution.
+    -All enables the optional Android and Sandbox groups. -Run (alias -Apply) starts execution.
     -Only matches a path or filename. Both run_all_tests.ps1 files are separate.
     Each case gets a snapshot of your local files in its own temporary Git repo.
     Ignored files, signing data, old QA state and local .env files are excluded.
+    Local testing APKs produced by activate and android_activate are saved under artifacts/apk.
     Local changes are included. Only run scripts you trust. A temp copy is not a VM.
     The host SDKs and their caches are shared. Build scripts may download dependencies.
     The Android activation script can change Flutter's configured JDK.
-    The LAN test uses a temporary health-only HTTP listener. It serves no files.
     Close Momentum inside Windows Sandbox for each of the two Windows cases.
     The production workflow is always mocked. There is no live release mode.
     Results are in FreshRuns next to this script. Exit 0 = completed selected
@@ -33,7 +33,6 @@ param(
     [switch]$Quick,
     [switch]$Android,
     [switch]$Sandbox,
-    [switch]$Lan,
     [string[]]$Only = @(),
     [ValidateRange(1, 1440)][int]$TimeoutMinutes = 60,
     [switch]$KeepFailed
@@ -50,14 +49,13 @@ if ($Run)              { $options += '--run' }
 if ($Quick)            { $options += '--quick' }
 if ($All -or $Android) { $options += '--android' }
 if ($All -or $Sandbox) { $options += '--sandbox' }
-if ($All -or $Lan)     { $options += '--lan' }
 if ($KeepFailed)       { $options += '--keep-failed' }
 foreach ($pattern in $Only) { $options += "--only=$pattern" }
 
 # The repo already uses Python. Its standard library handles literal paths, timeouts,
 # separate processes and CSV output without installing a module into your project.
 $runner = @'
-import argparse, codecs, csv, ctypes, datetime, fnmatch, hashlib, http.client, http.server
+import argparse, codecs, csv, ctypes, datetime, fnmatch, hashlib, http.client
 import json, os, re, shutil, socket, stat, subprocess as sp, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -68,7 +66,7 @@ parser.add_argument("shell")
 parser.add_argument("runner")
 parser.add_argument("minutes", type=int)
 parser.add_argument("--windows-local-app-data", default="")
-for flag in ("run", "quick", "android", "sandbox", "lan", "keep-failed"):
+for flag in ("run", "quick", "android", "sandbox", "keep-failed"):
     parser.add_argument("--" + flag, action="store_true")
 parser.add_argument("--only", action="append", default=[])
 opt = parser.parse_args()
@@ -90,8 +88,7 @@ group(dev, "clean_up pro")
 quick = set(plan)
 group(qa, "setup seed_test_data backup_test_data reset_test_data restore_test_data")
 group(qa, "run_all_tests run_native_voice_test run_chrome")
-group(dev, "run api_test server_run web_run mobile_api_run")
-group(dev, "mobile_lan_check", "lan")
+group(dev, "run web_run")
 group(dev, "capture_screenshots activate run_voice_assistant_tests run_all_tests")
 group(check, "run_phase3_regressions")
 group(ci, "release_preflight")
@@ -105,13 +102,10 @@ notes = {
     qa+"reset_test_data.ps1": "Seed, change QA copy, reset and compare bytes",
     qa+"run_chrome.ps1": "Chrome -Check",
     qa+"windows_guest.ps1": "Only through run_windows.ps1 inside Sandbox",
-    dev+"mobile_lan_check.ps1": "Local health fixture on a LAN address",
-    dev+"mobile_api_run.ps1": "Flutter web-server with an isolated local API",
     dev+"pro.ps1": "MOCK only - no GitHub workflow",
     dev+"activate.ps1": "Safe debug/profile APK builds",
     dev+"android_activate.ps1": "New disposable AVD, may set Flutter JDK",
     dev+"clean_up.ps1": "Half cleanup on disposable test files",
-    dev+"server_run.ps1": "Loopback health check, then stop",
     dev+"web_run.ps1": "Static web build and HTTP check, then stop",
     dev+"run_all_tests.ps1": "Noninteractive, no device installation approval",
     dev+"run_voice_assistant_tests.ps1": "Noninteractive, no device installation approval",
@@ -166,7 +160,8 @@ def snapshot(seed):
     listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     excluded = {".git", ".venv", ".venv_backend", "signing", ".android", ".dart_tool", "test1",
                 ".archify", ".claude", ".codex", ".copilot", ".cursor", "graphify-out", "__pycache__"}
-    discard = ("artifacts/backups/", "artifacts/storage/", "artifacts/baseline/", "local_testing/workspace/",
+    discard = ("artifacts/backups/", "artifacts/storage/", "artifacts/baseline/", "artifacts/workspace/",
+               "artifacts/reports/", "artifacts/logs/", "artifacts/screenshots/", "artifacts/apk/", "local_testing/workspace/",
                "local_testing/reports/", "local_testing/logs/", "local_testing/storage/", "build/", "ci-results/",
                report_root.name.lower() + "/")
     private = re.compile(r"^\.env(?:\.|$)|^(?:key|local|signing)\.properties$|^keystore\.base64$|"
@@ -223,7 +218,7 @@ def request(number):
     finally:
         conn.close()
 
-def failure_diagnostic(path, start):
+def failure_diagnostic(path, start, *, blocked=False):
     try:
         with open(path, "rb") as stream:
             end = stream.seek(0, os.SEEK_END)
@@ -233,29 +228,34 @@ def failure_diagnostic(path, start):
         return ""
     text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
     gradle = re.findall(r"(?m)^\* What went wrong:[ \t]*\r?\n([\s\S]*?)(?=^\* |\Z)", text)
+    snapshots = re.findall(r"(?im)^[ \t]*(Unable to find snapshot:[ \t]*\S[^\r\n]*)", text)
     if gradle:
         lines = [line.strip() for line in gradle[-1].splitlines() if line.strip()]
         reason = " ".join(lines[:3])
+    elif snapshots:
+        reason = snapshots[-1]
     else:
         error = re.compile(
-            r"^(?:\[(?:error|fail(?:ed)?|blocked)\]|"
-            r"(?:fatal|error|[\w.]*(?:Error|Exception))\s*:|.+\.ps(?:1|m1)\s+:)\s*(\S.*)$",
+            r"^(?:(?P<blocked>\[blocked\])|\[(?:error|fail(?:ed)?)\]|"
+            r"(?:fatal|critical failure|error|[\w.]*(?:Error|Exception))\s*:|.+\.ps(?:1|m1)\s+:)"
+            r"\s*(?P<reason>\S.*)$",
             re.I,
         )
         reason = ""
+        blocked_reason = ""
         lines = text.splitlines()
         for index in range(len(lines) - 1, -1, -1):
             line = lines[index].strip()
+            powershell_context = index and re.fullmatch(r"At .+:\d+ char:\d+", line)
+            if powershell_context:
+                line = lines[index - 1].strip()
             match = error.match(line)
-            if match:
-                reason = match.group(1)
+            if match and match["blocked"] and not blocked:
+                blocked_reason = blocked_reason or match["reason"]
+            elif match or (powershell_context and line):
+                reason = match["reason"] if match else line
                 break
-            if index and re.fullmatch(r"At .+:\d+ char:\d+", line):
-                previous = lines[index - 1].strip()
-                if previous:
-                    match = error.match(previous)
-                    reason = match.group(1) if match else previous
-                    break
+        reason = reason or blocked_reason
     reason = re.sub(r"(?i)(\b[\w-]*(?:password|secret|token|api[_-]?key|authorization)\s*[:=]\s*)"
                     r"(?:bearer\s+)?\S+", r"\1[redacted]", reason)
     reason = re.sub(r"(?<=://)[^/\s@]+@", "[redacted]@", reason)
@@ -312,7 +312,6 @@ class Case:
         self.env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp), RUNNER_TEMP=str(temp))
         sdk = base.get("ANDROID_HOME") or base.get("ANDROID_SDK_ROOT") or str(Path.home()/"AppData/Local/Android/Sdk")
         self.env.update(ANDROID_HOME=sdk, ANDROID_SDK_ROOT=sdk)
-        self.db = "momentum_test_" + os.urandom(5).hex()
         self.children = Children()
 
     def left(self):
@@ -330,8 +329,8 @@ class Case:
                          stdout=self.log, stderr=sp.STDOUT)
         return self.children.add(child)
 
-    def explain_exit(self, message):
-        reason = failure_diagnostic(self.log.name, self.output_start)
+    def explain_exit(self, message, *, blocked=False):
+        reason = failure_diagnostic(self.log.name, self.output_start, blocked=blocked)
         return f"{message} {reason}" if reason else message
 
     def ps(self, path, *args, background=False, env=None, command=False):
@@ -352,13 +351,13 @@ class Case:
         self.code = child.wait(timeout=self.left())
         if self.code == 2 and path in (dev+"run_all_tests.ps1", dev+"run_voice_assistant_tests.ps1",
                                        dev+"capture_screenshots.ps1"):
-            raise Blocked(self.explain_exit("The suite reported blocked checks (exit 2)."))
+            raise Blocked(self.explain_exit("The suite reported blocked checks (exit 2).", blocked=True))
         if self.code:
             error = Failed if self.step == "test" else Blocked
             raise error(self.explain_exit(f"Process exited with code {self.code}."))
 
-    def run_tool(self, *args):
-        self.step = "prepare: " + Path(args[0]).name
+    def run_tool(self, *args, label=None):
+        self.step = "prepare: " + (label or Path(args[0]).name)
         self.code = self.launch(list(args)).wait(timeout=self.left())
         if self.code:
             raise Blocked(self.explain_exit(f"Process exited with code {self.code}."))
@@ -372,93 +371,6 @@ class Case:
             if probe() and proc.poll() is None:
                 return
             time.sleep(1)
-
-    def mongo(self):
-        # Never reuse a development database, even when a local service is already running.
-        candidates = sorted((Path(base.get("PROGRAMFILES", "C:/Program Files"))/
-                             "MongoDB/Server").glob("*/bin/mongod.exe"), reverse=True)
-        exe = shutil.which("mongod") or next(iter(candidates), None)
-        need(exe, "Install MongoDB Server (mongod.exe) to use an isolated test database.")
-        number = port()
-        data = self.folder/"mongo"
-        data.mkdir()
-        self.step = "prepare MongoDB"
-        child = self.launch([exe, "--dbpath", data, "--bind_ip", "127.0.0.1", "--port", str(number),
-                             "--logpath", self.folder/"mongo.log"])
-        def up():
-            try:
-                with socket.create_connection(("127.0.0.1", number), timeout=1):
-                    return True
-            except OSError:
-                return False
-        self.wait_ready(child, up, "MongoDB")
-        url = "mongodb://127.0.0.1:" + str(number)
-        self.env.update(MONGO_URL=url, MONGO_DATABASE=self.db)
-        return ["-MongoUrl", url, "-MongoDatabase", self.db]
-
-    def backend(self):
-        database = self.mongo()
-        number = port()
-        proc = self.ps(dev+"server_run.ps1", "-HostAddress", "127.0.0.1", "-Port", number,
-                       *database, background=True)
-        def healthy():
-            try:
-                return json.loads(request(number)).get("status") == "Backend running"
-            except (ValueError, AttributeError):
-                return False
-        self.wait_ready(proc, healthy, "FastAPI")
-        return number
-
-    def mobile(self):
-        api = self.backend()
-        start = self.log.tell()
-        proc = self.ps(self.path, "-DeviceId", "web-server", "-ApiHost", "127.0.0.1",
-                       "-Port", api, background=True)
-        def ready():
-            with open(self.log.name, "rb") as stream:
-                stream.seek(start)
-                lines = stream.read().replace(b"\x00", b"")
-            for val in re.findall(rb"http://(?:localhost|127\.0\.0\.1):(\d+)", lines):
-                if int(val) != api and b"<html" in request(int(val)).lower():
-                    return True
-            return False
-        self.wait_ready(proc, ready, "Flutter web-server")
-
-    def lan(self):
-        # Test discovery with a health-only HTTP fixture on this PC. No files or API data.
-        class Health(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                if self.client_address[0] != self.server.server_address[0] or self.path != "/":
-                    self.send_error(403)
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(b'{"status":"ok"}')
-                self.server.seen = True
-            def log_message(self, *unused):
-                pass
-        ips = [ip for ip in socket.gethostbyname_ex(socket.gethostname())[2]
-               if not ip.startswith(("127.", "169.254."))]
-        need(ips, "No LAN IPv4 address is available.")
-        listener = None
-        for ip in ips:
-            try:
-                listener = http.server.ThreadingHTTPServer((ip, 0), Health)
-                break
-            except OSError:
-                continue
-        need(listener, "No usable LAN IPv4 address. Check your network adapter.")
-        with listener as server:
-            server.seen = False
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            try:
-                self.ps(self.path, "-Port", server.server_port)
-                verify(server.seen, "No request reached the health fixture.")
-            finally:
-                server.shutdown()
-                thread.join(3)
 
     def production_mock(self):
         # Only the reviewed file may run. Even -StageOnly would dispatch a real workflow.
@@ -539,8 +451,7 @@ class Case:
 
     def execute(self):
         p = self.path
-        if p not in quick and p not in (dev+"api_test.ps1", dev+"server_run.ps1",
-                                        dev+"mobile_lan_check.ps1", dev+"run_all_tests.ps1"):
+        if p not in quick and p != dev+"run_all_tests.ps1":
             need(shutil.which("flutter"), "Flutter must be available on PATH.")
         if p == qa+"common.ps1":
             self.ps("$ErrorActionPreference='Stop'; . ./local_testing/scripts/common.ps1; "
@@ -561,7 +472,7 @@ class Case:
             print("    Close Momentum inside Windows Sandbox to finish this case.")
             self.ps(qa+"run_windows.ps1")
             self.step = "test"
-            reports = list((self.work/"local_testing/reports").glob("windows-*.exit.json"))
+            reports = list((self.work/"artifacts/reports").glob("windows-*.exit.json"))
             verify(len(reports) == 1 and json.loads(reports[0].read_text(encoding="utf-8-sig"))["exitCode"] == 0,
                    "A successful Sandbox guest exit report is required.")
         elif p == dev+"pro.ps1":
@@ -577,32 +488,22 @@ class Case:
                    "Cleanup did not remove generated output and preserve the synthetic .env file.")
         elif p == dev+"activate.ps1":
             self.ps(p, "-AndroidApks")
-        elif p == dev+"api_test.ps1":
-            database = self.mongo()
-            self.ps(p, "-HostAddress", "127.0.0.1", "-Port", port(), "-NoKeepAlive", *database)
-        elif p == dev+"server_run.ps1":
-            self.backend()
-        elif p == dev+"mobile_api_run.ps1":
-            self.mobile()
-        elif p == dev+"mobile_lan_check.ps1":
-            self.lan()
         elif p == dev+"web_run.ps1":
             number = port()
             child = self.ps(p, "-HostAddress", "127.0.0.1", "-Port", number, "-StaticBuild",
                             "-SkipConfig", "-StrictPort", background=True)
             self.wait_ready(child, lambda: b"<html" in request(number).lower(), "Web server")
         elif p == dev+"run_all_tests.ps1":
-            database = self.mongo()
-            self.ps(p, "-NonInteractive", "-ApiPort", port(), *database)
+            self.ps(p, "-NonInteractive")
         elif p == dev+"run_voice_assistant_tests.ps1":
             self.ps(p, "-NonInteractive")
         elif p == check+"run_phase3_regressions.ps1":
-            need((self.work/"backend/requirements-ci.txt").is_file(), "Missing backend test dependency lock.")
-            self.ps(dev+"run.ps1", "-SkipFlutterTest", "-BackendTestDependencies")
-            self.run_tool(shutil.which("flutter"), "pub", "get", "--enforce-lockfile")
-            python = self.work/".venv_backend/Scripts/python.exe"
-            need(python.is_file(), "Backend environment was not created.")
-            self.ps(p, "-Python", python)
+            # Use the same Windows launcher resolution as the regression script.
+            self.run_tool(opt.shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                          "$flutter = Get-Command flutter -CommandType Application -ErrorAction Stop "
+                          "| Select-Object -First 1; "
+                          "& $flutter.Source pub get --enforce-lockfile; exit $LASTEXITCODE", label="flutter")
+            self.ps(p)
         elif p == ci+"release_preflight.ps1":
             need(shutil.which("keytool"), "A JDK with keytool on PATH is required.")
             need((Path(self.env["ANDROID_HOME"])/"build-tools/36.0.0/aapt.exe").is_file(),
@@ -613,7 +514,7 @@ class Case:
             self.ps(p)
 
 def save_evidence(work, dest):
-    for sub in ("local_testing/reports", "local_testing/logs", "local_testing/screenshots",
+    for sub in ("artifacts/reports", "artifacts/logs", "artifacts/screenshots",
                 "ci-results", "build/test-runs", "examine/voice_assistant/runs", "screenshots/phone"):
         directory = work/sub
         if not directory.is_dir() or directory.resolve() != directory:
@@ -624,6 +525,33 @@ def save_evidence(work, dest):
                 out = dest/f.relative_to(work)
                 out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, out)
+
+def save_local_apks(case, slug, passed):
+    names = {
+        dev+"activate.ps1": ("app-safe-debug.apk", "app-safe-profile.apk"),
+        dev+"android_activate.ps1": ("app-safe-debug.apk",),
+    }.get(case.path, ())
+    source = case.work/"artifacts/apk"
+    files = []
+    for name in names:
+        apk = source/name
+        if apk.resolve() == apk and apk.is_file() and apk.stat().st_size:
+            files.append(apk)
+        elif passed:
+            raise Failed(f"The local APK was not published: {name}")
+    if not files:
+        return None
+    destination = root/"artifacts/apk"/results.name/slug
+    verify(destination.resolve() == destination, "The local APK output directory is redirected.")
+    destination.mkdir(parents=True)
+    for apk in files:
+        partial = destination/(apk.name + ".part")
+        try:
+            shutil.copyfile(apk, partial)
+            partial.replace(destination/apk.name)
+        finally:
+            partial.unlink(missing_ok=True)
+    return destination
 
 def retry_unlink(func, name, error):
     # Windows marks loose Git objects read-only. Never chmod through a link.
@@ -695,7 +623,7 @@ def run_one(index, path):
                 case.execute()
                 if path == dev+"pro.ps1":
                     status = "MOCK_PASS"
-                elif path in (dev+"web_run.ps1", dev+"server_run.ps1", dev+"mobile_api_run.ps1"):
+                elif path == dev+"web_run.ps1":
                     status = "HTTP_PASS"
         except Blocked as exc:
             status, detail = "BLOCKED", str(exc)
@@ -709,6 +637,9 @@ def run_one(index, path):
                     step, code = case.step, case.code
                     try:
                         case.children.close()
+                        apk_directory = save_local_apks(case, slug, status == "PASS")
+                        if apk_directory:
+                            detail = " | ".join(filter(None, (detail, f"Local APKs: {apk_directory}")))
                         save_evidence(case.work, results/slug)
                     except Exception as exc:
                         status, detail = "ERROR", detail + " | Teardown or evidence: " + str(exc)

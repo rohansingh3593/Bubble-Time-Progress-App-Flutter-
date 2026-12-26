@@ -12,7 +12,6 @@ import 'package:analyzer/dart/ast/visitor.dart';
 
 const _sourceDirectories = [
   'lib',
-  'backend',
   'test',
   'integration_test',
   'android',
@@ -100,7 +99,7 @@ Future<void> main(List<String> args) async {
     final previous = byLanguage[extension] ?? (files: 0, lines: 0);
     byLanguage[extension] =
         (files: previous.files + 1, lines: previous.lines + lines);
-    if (path.startsWith('lib/services/') || path == 'backend/main.py') {
+    if (path.startsWith('lib/services/')) {
       services.add(MapEntry(path, lines));
     }
     if (!path.startsWith('lib/') || extension != 'dart') continue;

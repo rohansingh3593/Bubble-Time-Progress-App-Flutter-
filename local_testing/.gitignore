@@ -1,14 +1,14 @@
-# Share the QA source, fixture inputs, and test instructions.
+# Share the QA scripts and test instructions.
 *
 !/.gitignore
 !/.gitattributes
 !/README.md
 !/scripts/
 /scripts/*
-!/scripts/*.ps1
-!/scripts/*.py
-!/scripts/*.mjs
-!/scripts/*.dart
+!/scripts/[!.]*.ps1
+!/scripts/[!.]*.py
+!/scripts/[!.]*.mjs
+!/scripts/[!.]*.dart
 !/test_cases/
 /test_cases/*
-!/test_cases/*.md
+!/test_cases/[!.]*.md

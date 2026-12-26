@@ -13,12 +13,12 @@ from verify_apk import PRODUCTION_PACKAGE
 
 
 HISTORICAL_CATEGORIES = CATEGORIES | {"deletion_markers", "sync_metadata"}
-COMMON_CHECKS = {"storage_readback", "credential_behavior", "schema_transition_reviewed"}
+COMMON_CHECKS = {"storage_readback", "offline_startup", "schema_transition_reviewed"}
 SCENARIO_CHECKS = {
     "offline": {"no_default_network_during_install_and_launch"},
-    "pending-sync": {"pending_changes_and_deletions_preserved_before_reconnect"},
+    "pending-sync": {"pending_changes_and_deletions_preserved_after_upgrade"},
     "interrupted-restart": {"migration_interrupted", "retry_recovered_from_verified_snapshot"},
-    "staging-sync": {"staging_reconnect_and_convergence", "no_duplicate_or_replayed_write"},
+    "local-web-reconnect": {"local_web_reconnect_after_upgrade", "no_duplicate_or_replayed_write"},
     "low-storage": {"controlled_storage_failure", "previous_installation_readable", "retry_after_space_recovered"},
     "incompatible-signing": {"android_rejected_incompatible_signer", "previous_installation_readable"},
     "incompatible-package": {"different_package_rejected_as_update", "previous_installation_readable"},
@@ -39,7 +39,7 @@ def scenario_sources(inventory):
         "consecutive": [intermediate, previous], "skipped": [intermediate],
         "offline": [previous], "pending-sync": [previous],
         "large-with-attachments": [previous], "interrupted-restart": [previous],
-        "staging-sync": [previous], "low-storage": [previous],
+        "local-web-reconnect": [previous], "low-storage": [previous],
         "incompatible-signing": [previous], "incompatible-package": [previous],
     }
     for source in inventory:
@@ -184,7 +184,7 @@ def assess_scenario(name, sources, candidate, inventory, checkpoints, checks, ev
     require(isinstance(counts, dict) and counts.keys() == HISTORICAL_CATEGORIES
             and all(type(count) is int and count >= 0 for count in counts.values()) and counts["tasks"] > 0,
             f"{name}: fixture count coverage is missing")
-    if name in {"pending-sync", "staging-sync"}:
+    if name == "pending-sync":
         require(min(counts[key] for key in ("pending_sync", "deletion_markers", "sync_metadata")) > 0,
                 f"{name}: no pending change, deletion marker, or sync metadata in the fixture")
     if name == "large-with-attachments":

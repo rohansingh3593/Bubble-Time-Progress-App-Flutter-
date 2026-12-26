@@ -180,7 +180,6 @@ void main() {
         ));
     await _mount(tester, store);
     await tapVisible(tester, find.text('Reminder settings'));
-    final frequency = find.byType(DropdownButtonFormField<int>);
     final dropdown = find.byType(DropdownButton<int>);
     final reminders = find.widgetWithText(SwitchListTile, 'Quote reminders');
     expect(find.byType(SwitchListTile), findsOneWidget);
@@ -191,12 +190,13 @@ void main() {
     await tapAndWaitForHive(
       tester,
       reminders,
-      () =>
-          store.getMottoReminderSettings().popupEnabled &&
-          tester.widget<DropdownButton<int>>(dropdown).onChanged != null,
-      expected: 'Reminders are saved and the frequency picker is enabled',
+      () => store.getMottoReminderSettings().popupEnabled,
+      expected: 'Reminders become enabled',
     );
-    await tapVisible(tester, frequency);
+    await tester.runAsync(() => store.reminderSettingsWrite!);
+    await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButton<int>>(dropdown).onChanged, isNotNull);
+    await tapVisible(tester, dropdown);
     expect(find.text('1 hour').hitTestable(), findsOneWidget);
     await tapAndWaitForHive(
       tester,
@@ -399,19 +399,25 @@ void main() {
 
     final heading = find.textContaining('Daily Motivation');
     final retry = find.widgetWithText(TextButton, 'Retry');
+    final nextQuote = find.widgetWithText(TextButton, 'Next Quote');
     expect(heading, findsOneWidget);
     expect(retry, findsOneWidget);
     expect(count(initial.id), 0);
     await tapAndWaitForHive(
       tester,
       retry,
-      () => count(initial.id) == 1 && !tester.any(retry),
-      expected: 'Retry records just one appearance of the same quote',
+      () =>
+          count(initial.id) == 1 &&
+          tester
+              .widgetList<TextButton>(nextQuote)
+              .any((button) => button.onPressed != null),
+      expected: 'Retry records one appearance and enables Next Quote',
     );
+    expect(retry, findsNothing);
     expect(store.reminderHistoryAttempts, [initial.id, initial.id]);
 
     store.failNextReminderHistory = true;
-    await tapVisible(tester, find.widgetWithText(TextButton, 'Next Quote'));
+    await tapVisible(tester, nextQuote);
     expect(retry, findsOneWidget);
     expect(find.text(initial.quote), findsWidgets);
     expect(count(next.id), 0);
@@ -472,9 +478,7 @@ Future<void> _restart(WidgetTester tester, HiveService store) async {
 }
 
 class _MottoStore extends HiveService {
-  _MottoStore()
-      : super.forTesting(
-            boxName: 'motto_widget_qa', apiBaseUrl: '', webSocketUrl: '');
+  _MottoStore() : super.forTesting(boxName: 'motto_widget_qa');
 
   bool failNextSave = false;
   bool failNextReminderSettings = false;

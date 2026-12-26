@@ -1,6 +1,6 @@
 # Momentum local testing
 
-Run Momentum with synthetic fixtures using the current application checkout. `local_testing` holds the scripts, test cases, and generated QA build files. The fixtures, databases, Android emulator data, and Chrome profile live under `artifacts/` at the repository root.
+Run Momentum with synthetic fixtures using the current application checkout. `local_testing` holds the scripts and test cases. The fixtures, databases, generated QA build files, and test evidence live under `artifacts/` at the repository root.
 
 ## Setup
 
@@ -25,15 +25,19 @@ The first launch rebuilds a missing synthetic Hive baseline and seeds the platfo
 
 From the repository root, `.\local_testing\scripts\android_common.ps1` also starts the Android QA launcher and accepts the same switches as `run_android.ps1`.
 
+Use `.\scripts\run_android.ps1 -LocalWeb` to open Local Web for the seeded Android QA data. Tap **More → Local Web → Start Local Web** in the QA emulator and enter its pairing code in the browser. [Local Web QA instructions](../docs/local-web.md#use-the-seeded-qa-data)
+
 Chrome watch mode rebuilds after you save a source, web, asset, or dependency file and refreshes the same QA window after a successful build. The page restarts and reloads the saved records from the same profile. If a build fails, the last successful build stays open while you correct the edit. Close the QA window to stop watching.
 
 An older installation may have a checkout in `workspace/momentum/`. That copy can be removed once you've verified the new setup. The QA data stays in the repository-root `artifacts/` folder.
 
 ## Fixtures and backups
 
-`artifacts/test_data/` at the repository root includes 100 tasks, 30 Magic Todo plans, 150 subtasks, 60 journals, 20 reward goals, and 90 productivity dates, plus categories, recurring routines, instructions, Journey entries, mottos, and settings.
+`artifacts/test_data/` at the repository root includes 115 tasks, 35 Magic Todo plans, 175 subtasks, 65 journals, 25 reward goals, 95 productivity dates, 17 categories, 20 recurring routines, 25 instructions, 17 Journey entries, and 11 mottos. The offline QA profile includes six delegates.
 
-`seed_test_data.ps1` saves the ready-to-use Hive database and its inventory in `artifacts/baseline/`. QA launchers and reset commands reuse this baseline. Active QA data lives under `artifacts/storage/`, and named backups live under `artifacts/backups/`. [Artifact folder guide](../artifacts/README.md)
+The Travel, Family, Volunteering, Learning, and Maintenance specimens cover scheduled and unscheduled tasks, nested Magic Todo steps, completed and cancelled work, and a paused routine. [Manual test cases](test_cases/manual_matrix.md)
+
+`seed_test_data.ps1` saves the ready-to-use Hive database and its JSON inventory in `artifacts/baseline/`. QA launchers and reset commands reuse this baseline. Active QA data lives under `artifacts/storage/`, named backups live under `artifacts/backups/`, and JSON test results go to `artifacts/reports/`. [Artifact folder guide](../artifacts/README.md)
 
 ```powershell
 python .\scripts\validate_test_data.py

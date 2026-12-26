@@ -155,5 +155,25 @@ function Invoke-MomentumFlutter {
     }
 }
 
+function Start-MomentumLocalWeb {
+    param([Parameter(Mandatory)][ValidatePattern('^emulator-[0-9]+$')][string]$Serial)
+
+    # This is a Windows desktop convenience. Never block Flutter or a CI job
+    # waiting for the user to start a sharing session.
+    if ($env:OS -ne 'Windows_NT' -or $env:CI -eq 'true' -or
+        $env:MOMENTUM_LOCAL_WEB_AUTO_OPEN -eq '0') { return }
+    try {
+        $helper = Join-Path $PSScriptRoot 'local_web_emulator.ps1'
+        $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        Start-Process -FilePath $shell -WindowStyle Minimized -ErrorAction Stop `
+            -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-File',
+                ('"{0}"' -f $helper), '-Watch', '-Serial', $Serial)
+        Write-Host "Local Web will watch $Serial for a Start tap. If no browser opens, double-click Local-Web.cmd."
+    }
+    catch {
+        Write-Warning "Could not start Local Web automatically. Double-click Local-Web.cmd. $($_.Exception.Message)"
+    }
+}
+
 Export-ModuleMember -Function Assert-MomentumLaunchInputs, Initialize-MomentumVoiceModel,
-    Initialize-MomentumFlutterPackages, Invoke-MomentumFlutter
+    Initialize-MomentumFlutterPackages, Invoke-MomentumFlutter, Start-MomentumLocalWeb

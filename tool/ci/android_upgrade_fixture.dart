@@ -18,7 +18,6 @@ import 'package:momentum/models/task_estimate.dart';
 import 'package:momentum/models/task_model.dart';
 import 'package:momentum/models/task_step.dart';
 import 'package:momentum/models/user_profile.dart';
-import 'package:momentum/services/cloud_sync_credentials.dart';
 import 'package:momentum/services/hive_service.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -29,13 +28,6 @@ const packageId = 'com.example.momentum.upgrade';
 const taskId = 'qa-upgrade-task';
 const note = 'Synthetic offline edit';
 final day = DateTime(2025, 4, 2);
-final credential = CloudSyncCredential(
-  apiBaseUrl: 'https://invalid.invalid',
-  webSocketUrl: 'wss://invalid.invalid/ws',
-  owner: 'synthetic-upgrade-owner',
-  token: 'synthetic-upgrade-token',
-  expiresAt: DateTime.utc(2099, 1, 1),
-);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -47,9 +39,7 @@ Future<void> main() async {
 
   final baselineFile = File('${directory.path}/upgrade-manifest.json');
   final cache = await getTemporaryDirectory();
-  final credentials = platformCloudSyncCredentialStore()!;
   final storage = HiveService.instance;
-  require(!storage.cloudSyncAvailable, 'cloud sync must stay off');
   Hive.init(directory.path);
   await storage.init(storagePath: directory.path);
   final box = Hive.box<List>(storage.boxName);
@@ -63,9 +53,7 @@ Future<void> main() async {
   } else {
     require(!await baselineFile.exists(), 'stage A requires a fresh install');
     await seed(storage, box, cache);
-    await credentials.write(credential);
   }
-  await verifyCredential(credentials);
 
   final result = await UpgradeManifest.capture(storage, box,
       cache: cache, migrated: migrated, rankDate: day);
@@ -86,36 +74,24 @@ Future<void> main() async {
   runApp(MyApp(hiveService: storage));
   WidgetsBinding.instance.addPostFrameCallback((_) {
     require(!frameworkError, 'first app frame rendered successfully');
-    // Publish an integrity digest and counts. Raw records and credentials stay
+    // Publish an integrity digest and counts. Raw records stay
     // inside the isolated sandbox.
     debugPrint('MOMENTUM_UPGRADE_FIXTURE $stage PASS ${jsonEncode({
           'schema': result.schema,
           'before_schema': baseline.schema,
           'content_sha256': result.digest,
           'counts': result.counts,
-          'secure_credential_verified': true,
         })}');
   });
-}
-
-Future<void> verifyCredential(CloudSyncCredentialStore store) async {
-  final stored = await store.read();
-  require(
-      stored != null &&
-          stored.apiBaseUrl == credential.apiBaseUrl &&
-          stored.webSocketUrl == credential.webSocketUrl &&
-          stored.owner == credential.owner &&
-          stored.token == credential.token &&
-          stored.expiresAt == credential.expiresAt,
-      'synthetic credential survived in the Android secure store');
 }
 
 Future<void> seed(HiveService storage, Box<List> box, Directory cache) async {
   final portrait = await createImage(cache, 1);
   final gallery = await createImage(cache, 2);
   final cover = await createImage(cache, 3);
-  await box
-      .put('__meta_cloud_account__', [credential.apiBaseUrl, credential.owner]);
+  // Model old metadata without requiring the original cloud runtime.
+  await box.put('__meta_cloud_account__',
+      ['https://invalid.invalid', 'synthetic-upgrade-owner']);
   final task = Task(
     id: taskId,
     task: 'Synthetic upgrade task',
@@ -159,6 +135,7 @@ Future<void> seed(HiveService storage, Box<List> box, Directory cache) async {
     ],
   );
   await storage.addTask(day, task);
+  await box.put('__cloud_pending__${task.legacyCloudId}', [false, task]);
   final removed = Task(
       id: 'qa-upgrade-deleted', task: 'Synthetic pending delete', dueDate: day);
   await box.put('__cloud_pending__${removed.id}', [

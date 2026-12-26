@@ -5,9 +5,6 @@ import json
 from pathlib import Path
 
 
-BACKEND_COVERAGE_FLOORS = {"line": 94, "branch": 91}
-
-
 def flutter_cases(report):
     events = []
     for line in report.read_text(encoding="utf-8-sig").splitlines():
@@ -70,29 +67,12 @@ def junit_cases(report):
     return cases
 
 
-def check_backend_coverage(report):
-    totals = json.loads(report.read_text(encoding="utf-8"))["totals"]
-    for metric, hit_key, total_key in (
-        ("line", "covered_lines", "num_statements"),
-        ("branch", "covered_branches", "num_branches"),
-    ):
-        floor = BACKEND_COVERAGE_FLOORS[metric]
-        hit, total = totals[hit_key], totals[total_key]
-        if not 0 <= hit <= total or total == 0:
-            raise ValueError(f"Invalid backend {metric} coverage counts: {hit}/{total}")
-        percent = hit * 100 / total
-        print(f"Backend {metric} coverage {hit}/{total} ({percent:.2f}%) | floor {floor}%")
-        if hit * 100 < total * floor:
-            raise ValueError(f"Backend {metric} coverage is below {floor}%")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("format", choices=("flutter", "junit"))
     parser.add_argument("report", type=Path)
     parser.add_argument("--allow-skip", nargs=2, action="append", default=[],
                         metavar=("SOURCE", "TEST"), help="Allow this exact named case to skip")
-    parser.add_argument("--backend-coverage", type=Path, help="Validate coverage.py backend line and branch totals")
     args = parser.parse_args()
     try:
         cases = (flutter_cases if args.format == "flutter" else junit_cases)(args.report)
@@ -103,8 +83,6 @@ def main():
             if not any(name == test and (source == path or source.endswith("/" + path))
                        for path, test in args.allow_skip):
                 raise ValueError(f"Unexpected skipped test: {source} {name}")
-        if args.backend_coverage:
-            check_backend_coverage(args.backend_coverage)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"Invalid test results: {error}\n")
     print(f"{len(cases) - len(skipped)} passed, {len(skipped)} expected skips")

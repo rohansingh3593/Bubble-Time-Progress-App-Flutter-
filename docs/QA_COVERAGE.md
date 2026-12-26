@@ -1,5 +1,9 @@
 # Flutter and sync QA report
 
+> Historical reference. Backend procedures and cloud-sync results describe the
+> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
+> and [repository checks](CI.md) for the local-only branch.
+
 ## Scope and evidence
 
 Application coverage was measured by the Windows host suite on Flutter 3.50.2, using all emitted line and branch records under `lib/`. GitHub Actions pins Flutter 3.50.3. The six-file Magic Todo business-logic scope uses the same LCOV. Backend tests and device runs have separate evidence. No coverage exclusions were changed.

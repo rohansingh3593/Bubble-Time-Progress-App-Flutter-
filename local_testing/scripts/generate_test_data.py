@@ -84,6 +84,48 @@ REFLECTIONS = [
     "I set aside time to write a reflection, but the first sentence was the most useful. Next week I will keep the routine light.",
 ]
 SCOPES = ["the weekly review", "the follow-up", "the next milestone", "the revised plan", "the upcoming session"]
+SPECIMENS = [
+    dict(category="Travel", delegate="QA trip coordinator",
+         task="Confirm the rail fare quote", task_offset=-2, status="In Progress", hour=None, urgent=True,
+         project="Plan the winter rail trip", project_offset=8,
+         actions="Compare rail routes|Check transfer times|Review fare conditions|Choose a departure|Save the itinerary",
+         routine="Check rail fare alerts", frequency="Daily", enabled=True,
+         mood="Anxious", reflection="The first connection was tight. I found a route with more time to change trains.",
+         reward="Weekend rail pass", instruction="Check the refund terms",
+         motto=("Allow time to change plans", "Leave room for a delay when the next step depends on it.")),
+    dict(category="Family", delegate="QA event organizer",
+         task="Send the reunion reminder", task_offset=8, status="Not Started", hour=0, urgent=False,
+         project="Prepare the family reunion", project_offset=-5,
+         actions="Confirm the venue|Collect meal preferences|Arrange the seating|Share travel directions|Save the guest list",
+         routine="Call a family member", frequency="Weekly", enabled=True,
+         mood="Happy", reflection="Everyone confirmed the venue. Collecting meal preferences early simplified the booking.",
+         reward="Family photo album", instruction="Share the final head count",
+         motto=("Ask before you book", "One early question can save a round of changes.")),
+    dict(category="Volunteering", delegate="QA donation lead",
+         task="Log the food bank donation", task_offset=-8, status="Completed", hour=10, urgent=False,
+         project="Coordinate the food bank delivery", project_offset=-8,
+         actions="Confirm donation requirements|Count the boxes|Book a drop-off slot|Deliver the supplies|File the receipt",
+         routine="Count donated supplies", frequency="Monthly", enabled=True,
+         mood="Good", reflection="The donated boxes were counted at drop-off. The receipt records the same number.",
+         reward="Community garden supplies", instruction="Confirm the drop-off address",
+         motto=("Record the handoff", "Write down what changed hands and who received it.")),
+    dict(category="Learning", delegate="QA study partner",
+         task="Cancel the duplicate course booking", task_offset=-11, status="Cancelled", hour=None, urgent=False,
+         project="Prepare the next library workshop", project_offset=12,
+         actions="Choose the beginner exercise|Prepare the reference notes|Try the exercise|Print the worksheet|Collect feedback",
+         routine="Renew the library membership", frequency="Yearly", enabled=True,
+         mood="Sad", reflection="The duplicate course booking was cancelled. I kept the reading notes for the next session.",
+         reward="Used field guide", instruction="Keep the reference notes accessible",
+         motto=("Keep the useful notes", "Save the work you can reuse when a plan changes.")),
+    dict(category="Maintenance", delegate="QA workshop partner",
+         task="Replace the workshop air filter", task_offset=-14, status="Not Started", hour=23, urgent=True,
+         project="Service the workshop shelving", project_offset=2,
+         actions="Clear the lowest shelf|Record the loose brackets|Check the repair kit|Tighten the fittings|Label the storage bins",
+         routine="Inspect the tool cabinet", frequency="Daily", enabled=False,
+         mood="Angry", reflection="The replacement filter was the wrong size. I wrote down the model number before reordering.",
+         reward="Shelving repair kit", instruction="Check the replacement part number",
+         motto=("Check the part number", "Read the label before placing the replacement order.")),
+]
 
 
 def make_data(anchor):
@@ -117,8 +159,8 @@ def make_data(anchor):
         tasks.append(row)
         return row
 
-    for i, (category, name, actions) in enumerate(PROJECTS):
-        offset = 0 if i < 3 else [-1, -6, -18, -37, -62, -90, 2, 8, 16, 30][(i-3) % 10]
+    def add_project(category, name, actions, offset):
+        i = len(magic)
         task = add_task(name, category, offset)
         ids = [f"{task['id']}-step-{j+1}" for j in range(5)]
         magic.append(dict(taskId=task["id"], estimate=dict(low=35, likely=65, high=110,
@@ -132,13 +174,21 @@ def make_data(anchor):
                               status="Completed" if done else "Not Started", minutes=[5, 15, 20, 15, 10][j],
                               urgent=j == 3, important=j in (0, 1), actual_minutes=10+2*j if done else None,
                               completed_at=f"{day(min(0, offset))}T16:{j*7:02d}:00" if done else None))
+
+    def add_routine(category, name, offset, frequency, enabled):
+        flags = dict(repeatTask=True, repeatFrequency=frequency,
+                     recurringSeriesId=f"qa-series-{len(habits):02d}", routineEnabled=enabled)
+        task = add_task(name, category, offset, **flags)
+        habits.append(dict(taskId=task["id"], name=name, **flags))
+        return flags
+
+    for i, (category, name, actions) in enumerate(PROJECTS):
+        offset = 0 if i < 3 else [-1, -6, -18, -37, -62, -90, 2, 8, 16, 30][(i-3) % 10]
+        add_project(category, name, actions, offset)
     for i, (category, name) in enumerate(ROUTINES):
         offset = -80 + i*4
         repeat = ["Daily", "Weekly", "Monthly", "Yearly"][i % 4]
-        flags = dict(repeatTask=True, repeatFrequency=repeat, recurringSeriesId=f"qa-series-{i:02d}",
-                     routineEnabled=i % 5 != 4)
-        task = add_task(name, category, offset, **flags)
-        habits.append(dict(taskId=task["id"], name=name, **flags))
+        flags = add_routine(category, name, offset, repeat, i % 5 != 4)
         if i < 10 and repeat in ("Daily", "Weekly"):
             add_task(name, category, offset + (1 if repeat == "Daily" else 7), **flags)
     for i in range(100-len(tasks)):
@@ -146,40 +196,72 @@ def make_data(anchor):
         suffix = "" if i < 12 else f" for {SCOPES[i//12-1]}"
         add_task(QUICK[i % 12] + suffix, CATEGORIES[i % 12], offset)
 
+    specimen_dates = [-2, -5, -8, -11, -14]
+    for sample, journal_offset in zip(SPECIMENS, specimen_dates, strict=True):
+        category = sample["category"]
+        add_task(sample["task"], category, sample["task_offset"], done=sample["status"] == "Completed",
+                 status=sample["status"], hourSlot=sample["hour"], urgent=sample["urgent"],
+                 delegatedTo=sample["delegate"], description=sample["reflection"])
+        add_project(category, sample["project"], sample["actions"], sample["project_offset"])
+        add_routine(category, sample["routine"], journal_offset, sample["frequency"], sample["enabled"])
+
     journals = []
-    for i in range(60):
-        when = day(-(i*90//59))
+
+    def add_journal(when, mood, reflection):
         entries = [task for task in tasks if task["dueDate"] == when]
         done = sum(task["done"] for task in entries)
+        journals.append(dict(date=when, mood=mood, reflection=reflection, completedTasks=done,
+                             totalTasks=len(entries), productivityScore=int(100*done/len(entries)+0.5) if entries else 0))
+
+    for i in range(60):
         reflection = REFLECTIONS[i % 10]
         if i >= 10:
             reflection += f" Next step: {QUICK[i % 12].lower()}."
         if i % 7 == 0:
             reflection += "\n\nThis week's experiment is to protect a time block after breakfast. I will note what interrupted it and adjust tomorrow."
-        journals.append(dict(date=when, mood=MOODS[i % 6], reflection=reflection, completedTasks=done,
-                             totalTasks=len(entries), productivityScore=int(100*done/len(entries)+0.5) if entries else 0))
+        add_journal(day(-(i*90//59)), MOODS[i % 6], reflection)
+    for sample, offset in zip(SPECIMENS, specimen_dates, strict=True):
+        add_journal(day(offset), sample["mood"], sample["reflection"])
 
     rewards = []
-    for i, name in enumerate(GOALS):
+    def add_reward(name, category):
+        i = len(rewards)
         amount = [50, 120, 300, 800, 1500, 3500][i % 6]
         rewards.append(dict(id=f"qa-reward-{i:02d}", name=name, targetAmountRupees=amount,
                             savedAmountRupees=[amount, amount//3, 0, amount//2, 0][i % 5],
                             status=["Achieved", "In Progress", "In Progress", "Paused", "Cancelled"][i % 5],
                             createdAt=day(-85+i*3), completedAt=day(-30+i) if i % 5 == 0 else None,
-                            deadline=day(10+i), category=CATEGORIES[i % 12], priority=PRIORITIES[i % 3],
+                            deadline=day(10+i), category=category, priority=PRIORITIES[i % 3],
                             description=f"Set aside funds for {name.lower()} after the weekly budget review."))
 
+    for i, name in enumerate(GOALS):
+        add_reward(name, CATEGORIES[i % 12])
+    for sample in SPECIMENS:
+        add_reward(sample["reward"], sample["category"])
+
     rules = []
-    for i, name in enumerate(RULES):
-        linked = tasks[i] if i % 3 != 2 and i > 0 else None
+
+    def add_rule(name, linked_task="", linked_phase="", *, archived=False):
+        i = len(rules)
         rules.append(dict(id=f"qa-rule-{i:02d}", name=name, description=f"Before closing the work block: {name.lower()}.",
-                          linkedTask=linked["task"] if linked else "",
-                          linkedPhase=steps[i*5]["name"] if linked and i % 4 == 0 else "",
+                          linkedTask=linked_task, linkedPhase=linked_phase,
                           createdAt=day(-80+i), repeatType="Daily" if i % 3 else "Weekly", enabled=i % 7 != 6,
-                          archived=i == 19, streakTracking=i % 2 == 0,
+                          archived=archived, streakTracking=i % 2 == 0,
                           options=[dict(id=f"qa-option-{i}-{j}", name=option, bonusPoints=10+j*5, pointsEarned=5+j)
                                    for j, option in enumerate(["Completed the short check", "Reviewed and recorded evidence"])],
                           history=[dict(date=day(-18+i//2), status="Followed" if i % 3 else "Missed")]))
+
+    for i, name in enumerate(RULES):
+        linked_task = tasks[i]["task"] if i % 3 != 2 and i > 0 else ""
+        linked_phase = steps[i*5]["name"] if linked_task and i % 4 == 0 else ""
+        add_rule(name, linked_task, linked_phase, archived=i == 19)
+    for i, sample in enumerate(SPECIMENS):
+        if i == 0:
+            add_rule(sample["instruction"], sample["project"], sample["actions"].split("|")[0])
+        elif i == 2:
+            add_rule(sample["instruction"])
+        else:
+            add_rule(sample["instruction"], sample["task"], archived=i == 4)
 
     settings = dict(startScreen=0, theme="calm", palette="oceanTeal", fontFamily="minimal", fontScale="medium",
                     fontWeight="regular", layout="classic", cardAnimation="none", animationSpeed="normal",
@@ -188,10 +270,15 @@ def make_data(anchor):
                     profile=dict(fullName="Momentum QA Persona", nickname="QA Persona", occupation="Software developer",
                                  bio="Synthetic local QA profile for weekly planning and delivery.", birthday="",
                                  favoriteTheme="Calm", avatarBorderStyle="", profilePhotoPath="", photoHistory=[]),
-                    delegates=["QA review partner"])
+                    delegates=["QA review partner"] + [sample["delegate"] for sample in SPECIMENS])
     journey = [dict(id=f"qa-journey-{i:02d}", date=day(-5*i), type="Reflection",
                     title=f"Reflection on {tasks[i*2]['task'].lower()}", description=REFLECTIONS[i % 10],
                     relatedTaskName=tasks[i*2]["task"], colorValue=COLORS[i % 6]) for i in range(12)]
+    for sample, offset in zip(SPECIMENS, specimen_dates, strict=True):
+        i = len(journey)
+        journey.append(dict(id=f"qa-journey-{i:02d}", date=day(offset), type="Reflection",
+                            title=f"Reflection on {sample['task'].lower()}", description=sample["reflection"],
+                            relatedTaskName=sample["task"], colorValue=COLORS[i % 6]))
     mottos = [dict(id=f"qa-motto-{i:02d}", title=title, quote=quote, createdAt=day(-i),
                    favorite=i % 2 == 0, pinned=i == 0, todaysMotto=i == 0)
               for i, (title, quote) in enumerate([
@@ -201,9 +288,10 @@ def make_data(anchor):
                   ("Recover deliberately", "A real break is part of a sustainable day."),
                   ("Keep learning", "Capture one question worth investigating tomorrow."),
                   ("Start simply", "Choose an action you can start in two minutes."),
-              ])]
+              ] + [sample["motto"] for sample in SPECIMENS])]
     return dict(tasks=tasks, magic_todo=magic, subtasks=steps, journals=journals, rewards=rewards,
-                productivity=[dict(date=day(-i)) for i in range(90)], categories=CATEGORIES,
+                productivity=[dict(date=day(-i)) for i in range(90 + len(SPECIMENS))],
+                categories=CATEGORIES + [sample["category"] for sample in SPECIMENS],
                 habits=habits, instructions=rules, settings=settings, journey=journey, mottos=mottos)
 
 

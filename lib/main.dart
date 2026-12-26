@@ -1,12 +1,14 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'models/motivation_motto.dart';
 import 'services/hive_service.dart';
+import 'services/local_web_controller.dart';
+import 'screens/local_web_view.dart';
 import 'services/hive_migration_backup.dart';
 import 'services/local_recovery.dart';
 import 'services/recovery_diagnostics.dart';
@@ -176,29 +178,6 @@ class MyApp extends StatelessWidget {
 
   const MyApp({super.key, required this.hiveService, this.fontFamilyOverride});
 
-  TextTheme _googleFontTextTheme(AppFontFamily fontFamily, TextTheme base) {
-    TextStyle font(TextStyle? style) =>
-        GoogleFonts.getFont(fontFamily.familyName, textStyle: style);
-
-    return TextTheme(
-      displayLarge: font(base.displayLarge),
-      displayMedium: font(base.displayMedium),
-      displaySmall: font(base.displaySmall),
-      headlineLarge: font(base.headlineLarge),
-      headlineMedium: font(base.headlineMedium),
-      headlineSmall: font(base.headlineSmall),
-      titleLarge: font(base.titleLarge),
-      titleMedium: font(base.titleMedium),
-      titleSmall: font(base.titleSmall),
-      bodyLarge: font(base.bodyLarge),
-      bodyMedium: font(base.bodyMedium),
-      bodySmall: font(base.bodySmall),
-      labelLarge: font(base.labelLarge),
-      labelMedium: font(base.labelMedium),
-      labelSmall: font(base.labelSmall),
-    );
-  }
-
   TextTheme _textThemeFor(
     DashboardThemeStyle style, {
     required AppFontFamily fontFamily,
@@ -207,10 +186,10 @@ class MyApp extends StatelessWidget {
     final baseMaterial =
         ThemeData(brightness: style.dark ? Brightness.dark : Brightness.light)
             .textTheme;
-    final base = fontFamilyOverride == null
-        ? _googleFontTextTheme(fontFamily, baseMaterial)
-        : baseMaterial.apply(fontFamily: fontFamilyOverride);
-    final initial = base.apply(
+    final initial = baseMaterial.apply(
+      fontFamily: fontFamilyOverride ?? fontFamily.familyName,
+      // Poppins includes Devanagari for Hindi text and voice transcripts.
+      fontFamilyFallback: const ['Poppins'],
       bodyColor: style.textPrimary,
       displayColor: style.textPrimary,
     );
@@ -418,6 +397,9 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
+  late final LocalWebController? _localWeb = !kIsWeb && Platform.isAndroid
+      ? LocalWebController(widget.hiveService)
+      : null;
   int _selectedIndex = 0;
   final _navigators = List.generate(4, (_) => GlobalKey<NavigatorState>());
   final _visited = <int>{};
@@ -444,6 +426,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _localWeb?.dispose();
     _mottoStorageListenable?.removeListener(_handleMottoStorageChanged);
     _mottoTimer?.cancel();
     super.dispose();
@@ -454,6 +437,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _localWeb?.stop(
+          'Sharing stopped because Momentum was hidden or the phone was locked.');
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -558,7 +547,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                           1 => PlanView(service: widget.hiveService),
                           2 => ProductivityTimelineView(
                               hiveService: widget.hiveService),
-                          _ => MoreView(service: widget.hiveService),
+                          _ => MoreView(
+                              service: widget.hiveService, localWeb: _localWeb),
                         },
                       ),
                     ),
@@ -631,12 +621,16 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                 ),
               ),
             ]),
-            bottomNavigationBar: wide
-                ? null
-                : NavigationBar(
-                    selectedIndex: _selectedIndex,
-                    onDestinationSelected: _selectDestination,
-                    destinations: const [
+            bottomNavigationBar: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_localWeb case final controller?)
+                  LocalWebBar(controller: controller),
+                if (!wide)
+                  NavigationBar(
+                      selectedIndex: _selectedIndex,
+                      onDestinationSelected: _selectDestination,
+                      destinations: const [
                         NavigationDestination(
                             icon: Icon(Icons.today_outlined), label: 'Today'),
                         NavigationDestination(
@@ -648,6 +642,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                         NavigationDestination(
                             icon: Icon(Icons.grid_view), label: 'More'),
                       ]),
+              ],
+            ),
           ));
     });
   }

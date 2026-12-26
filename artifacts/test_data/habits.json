@@ -118,5 +118,45 @@
     "repeatFrequency": "Monthly",
     "recurringSeriesId": "qa-series-14",
     "routineEnabled": false
+  },
+  {
+    "taskId": "qa-task-102",
+    "name": "Check rail fare alerts",
+    "repeatTask": true,
+    "repeatFrequency": "Daily",
+    "recurringSeriesId": "qa-series-15",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-105",
+    "name": "Call a family member",
+    "repeatTask": true,
+    "repeatFrequency": "Weekly",
+    "recurringSeriesId": "qa-series-16",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-108",
+    "name": "Count donated supplies",
+    "repeatTask": true,
+    "repeatFrequency": "Monthly",
+    "recurringSeriesId": "qa-series-17",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-111",
+    "name": "Renew the library membership",
+    "repeatTask": true,
+    "repeatFrequency": "Yearly",
+    "recurringSeriesId": "qa-series-18",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-114",
+    "name": "Inspect the tool cabinet",
+    "repeatTask": true,
+    "repeatFrequency": "Daily",
+    "recurringSeriesId": "qa-series-19",
+    "routineEnabled": false
   }
 ]

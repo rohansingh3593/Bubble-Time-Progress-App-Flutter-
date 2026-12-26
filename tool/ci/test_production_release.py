@@ -27,8 +27,7 @@ OLDEST_APK = "2" * 64
 def unsigned_environment(version="1.4.9", code=258):
     return {"GITHUB_RUN_ID": "170", "GITHUB_RUN_ATTEMPT": "2", "FLUTTER_VERSION": "3.50.3",
             "ANDROID_BUILD_TOOLS": "36.0.0", "PYTHON_VERSION": "3.12", "RELEASE_COMMIT": COMMIT_A,
-            "MOMENTUM_RELEASE_VERSION_NAME": version, "MOMENTUM_RELEASE_VERSION_CODE": str(code),
-            "CLOUD_SYNC_ENABLED": "false", "CLOUD_API_URL": "https://example.invalid"}
+            "MOMENTUM_RELEASE_VERSION_NAME": version, "MOMENTUM_RELEASE_VERSION_CODE": str(code)}
 
 
 class UnsignedBuildTests(unittest.TestCase):
@@ -91,7 +90,7 @@ def historical_fixture(candidate):
         "consecutive": [OLDEST_APK, BASELINE_APK], "skipped": [OLDEST_APK],
         "offline": [BASELINE_APK], "pending-sync": [BASELINE_APK],
         "large-with-attachments": [BASELINE_APK], "interrupted-restart": [BASELINE_APK],
-        "staging-sync": [BASELINE_APK], "low-storage": [BASELINE_APK],
+        "local-web-reconnect": [BASELINE_APK], "low-storage": [BASELINE_APK],
         "incompatible-signing": [BASELINE_APK], "incompatible-package": [BASELINE_APK],
     }
     return {"schema": 1, "kind": "historical-production", "candidate": candidate,
@@ -127,6 +126,45 @@ class ReleaseEligibilityTests(unittest.TestCase):
             with self.subTest(name=name, value=value):
                 with self.assertRaisesRegex(ValueError, "protected main"):
                     validate_selection({**selection, name: value})
+
+    def test_automated_dispatch_only_stages_the_exact_merged_commit(self):
+        selection = {
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REF_PROTECTED": "true",
+            "GITHUB_ACTOR": "github-actions[bot]",
+            "REQUESTED_COMMIT": COMMIT_A,
+            "GITHUB_SHA": COMMIT_A,
+            "RELEASE_MERGE_PR": "42",
+            "STAGE_ONLY": "true",
+            "VERIFY_ONLY": "false",
+        }
+        validate_selection(selection)
+        rejected = (
+            ("RELEASE_MERGE_PR", "", "verified merged main PR"),
+            ("RELEASE_MERGE_PR", "not-a-pr", "valid merged PR number"),
+            ("REQUESTED_COMMIT", COMMIT_B, "protected main"),
+            ("STAGE_ONLY", "false", "initial draft staging"),
+            ("VERIFY_ONLY", "true", "initial draft staging"),
+            ("SUPERSEDE_COMMIT", COMMIT_B, "initial draft staging"),
+        )
+        for name, value, error in rejected:
+            with self.subTest(name=name, value=value):
+                with self.assertRaisesRegex(ValueError, error):
+                    validate_selection({**selection, name: value})
+
+    def test_automated_approval_requires_both_verified_identities(self):
+        env = {"RELEASE_MERGE_PR": "42"}
+        for invalid in ("", "[]", "[9]", "[9, true]", "[9, -1]", "[9, 7, 6]", '{"author": 9, "merger": 7}'):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "verified PR author and merger IDs"):
+                    release.approval_excluded_reviewers({**env, "EXCLUDED_REVIEWER_IDS": invalid})
+        with self.assertRaisesRegex(ValueError, "verified PR author and merger IDs"):
+            release.approval_excluded_reviewers(env)
+        self.assertEqual(release.approval_excluded_reviewers({**env, "EXCLUDED_REVIEWER_IDS": "[9, 7]"}), {7, 9})
+        self.assertEqual(release.approval_excluded_reviewers({**env, "EXCLUDED_REVIEWER_IDS": "[9, 9]"}), {9})
+        self.assertIsNone(release.approval_excluded_reviewers({}))
 
     def test_production_protections_must_all_be_present(self):
         responses = {
@@ -289,6 +327,22 @@ class GitHubTransportTests(unittest.TestCase):
         with patch.object(self.github, "request", return_value=[staging, {**rejected, "state": "approved"}]) as request:
             self.github.require_production_approval(170)
             request.assert_called_once_with("GET", "/actions/runs/170/approvals")
+
+    def test_automated_approval_requires_an_independent_human(self):
+        approved = {"state": "approved", "environments": [{"name": "Production"}]}
+        ignored_users = (
+            {"id": 7, "type": "User"},
+            {"id": 9, "type": "User"},
+            {"id": 11, "type": "Bot"},
+            {"id": True, "type": "User"},
+        )
+        ignored = [approved] + [{**approved, "user": user} for user in ignored_users]
+        with patch.object(self.github, "request", return_value=ignored):
+            with self.assertRaisesRegex(ValueError, "human other than the PR author and merger"):
+                self.github.require_production_approval(170, excluded_reviewer_ids={7, 9})
+        independent = {**approved, "user": {"id": 13, "type": "User"}}
+        with patch.object(self.github, "request", return_value=[*ignored, independent]):
+            self.github.require_production_approval(170, excluded_reviewer_ids={7, 9})
 
     def test_asset_upload_streams_to_the_expected_https_repository(self):
         apk = io.BytesIO(b"apk")

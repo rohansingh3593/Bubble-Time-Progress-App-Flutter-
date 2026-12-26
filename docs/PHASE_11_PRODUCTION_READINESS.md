@@ -1,5 +1,9 @@
 # Phase 11 production readiness
 
+> Historical reference. Backend procedures and cloud-sync results describe the
+> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
+> and [repository checks](CI.md) for the local-only branch.
+
 ## A. Executive summary
 
 **NO-GO.** The brief's starting assessment was **5/10**. This review assesses production readiness at **6.5/10**, below the **9+/10** target. The candidate pipeline now requires source-linked evidence for historical upgrades, staging, physical devices, performance and recovery. The backend adds gated production startup and privacy-filtered operational signals, and a disposable MongoDB restore preserved seeded records and account boundaries.
@@ -105,7 +109,7 @@ The baseline synthetic Windows benchmark recorded 49 metrics. At 10,000 records,
 
 ## G. Monitoring and recovery
 
-Local app logs redact error messages, private content and local paths. The backend exposes separate readiness and liveness probes, optionally records operation and latency with a correlation ID, and reports socket counts and readiness transitions. The controlled tests exercised configured failure paths, including database initialization and readiness failures. The disposable MongoDB drill restored six synthetic tasks and verified canonical BSON, indexes, migration binding and two authorized account snapshots. A post-snapshot write was absent as expected. The restore took 3.59 seconds in that exercise. Provider backups, encryption, retention, restore authorization and external alert delivery remain unverified. The runbooks set proposed objectives and use a higher-code Android recovery release carrying compatible data support. [Monitoring](MONITORING_AND_ALERTING.md) · [Recovery](DISASTER_RECOVERY.md)
+Local app logs redact error messages, private content and local paths. The backend exposes separate readiness and liveness probes, optionally records operation and latency with a correlation ID, and reports socket counts and readiness transitions. The controlled tests exercised configured failure paths, including database initialization and readiness failures. The disposable MongoDB drill restored six synthetic tasks and verified canonical BSON, indexes, migration binding and two authorized account snapshots. A post-snapshot write was absent as expected. The restore took 3.59 seconds in that exercise. Provider backups, encryption, retention, restore authorization and external alert delivery remain unverified. The runbooks set proposed objectives and use a higher-code Android recovery release carrying compatible data support. Monitoring (archived on `feature/future-backend`) · [Recovery](DISASTER_RECOVERY.md)
 
 ## H. Previous phase regression assessment
 

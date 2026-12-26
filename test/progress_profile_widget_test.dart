@@ -88,17 +88,25 @@ void main() {
         findsNothing);
     final photoList = find.byWidgetPredicate((widget) =>
         widget is ListView && widget.scrollDirection == Axis.horizontal);
-    expect(find.descendant(of: photoList, matching: find.byType(Image)),
-        findsOneWidget);
+    final galleryPhoto =
+        find.descendant(of: photoList, matching: find.byType(Image));
+    expect(galleryPhoto, findsOneWidget);
+    final decodedPhoto = find.descendant(
+      of: galleryPhoto,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RawImage && widget.image != null,
+      ),
+    );
+    // A mounted Image can still be reading the fixture on a worker thread.
+    await waitForHive(tester, () => tester.any(decodedPhoto),
+        expected: 'The retained gallery photo renders before fixture cleanup');
     await tester.pumpWidget(const SizedBox());
     expect(tester.takeException(), isNull);
   });
 }
 
 class _ProfileStorage extends HiveService {
-  _ProfileStorage()
-      : super.forTesting(
-            boxName: 'progress_profile_qa', apiBaseUrl: '', webSocketUrl: '');
+  _ProfileStorage() : super.forTesting(boxName: 'progress_profile_qa');
 
   var profileWrites = 0;
 

@@ -15,6 +15,6 @@ Use-QaLock {
         }
     }
     Invoke-Checked python @((Join-Path $Root 'scripts/prepare_voice_sample.py'),$Archive)
-    Invoke-Flutter (@('test','--no-pub','--reporter','expanded','--dart-define=RUN_NATIVE_VOICE_TEST=true') +
-        $Defines + @('test/offline_voice_native_test.dart')) "native-voice-$(Get-Stamp).log"
+    Invoke-Flutter @('test','--no-pub','--reporter','expanded','--dart-define=RUN_NATIVE_VOICE_TEST=true',
+        'test/offline_voice_native_test.dart') "native-voice-$(Get-Stamp).log"
 }

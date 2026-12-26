@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
-import '../services/cloud_sync_credentials.dart';
 import '../services/hive_service.dart';
+import '../services/local_web_controller.dart';
 import '../services/offline_voice_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
@@ -25,7 +25,8 @@ import 'goal_dashboard_view.dart';
 import 'reward_money_history_view.dart';
 import 'motivation_motto_dashboard_view.dart';
 import 'voice_tasks_screen.dart';
-import 'cloud_conflicts_screen.dart';
+import 'local_web_view.dart';
+import 'daily_trackers_view.dart';
 
 const _todayTaskPreviewLimit = 3;
 const _todayMaxWidth = 840.0;
@@ -702,8 +703,9 @@ class _PlanViewState extends State<PlanView> {
 }
 
 class MoreView extends StatefulWidget {
-  const MoreView({super.key, required this.service});
+  const MoreView({super.key, required this.service, this.localWeb});
   final HiveService service;
+  final LocalWebController? localWeb;
   @override
   State<MoreView> createState() => _MoreViewState();
 }
@@ -763,6 +765,12 @@ class _MoreViewState extends State<MoreView> {
       ],
       'Reflect': [
         (
+          'Daily trackers',
+          'Water, mood, energy, daily note and focus timer',
+          Icons.monitor_heart_outlined,
+          open(() => DailyTrackersView(store: service))
+        ),
+        (
           'Journal',
           'Write and revisit daily reflections',
           Icons.edit_note_outlined,
@@ -802,6 +810,13 @@ class _MoreViewState extends State<MoreView> {
         ),
       ],
       'Preferences': [
+        if (widget.localWeb case final controller?)
+          (
+            'Local Web',
+            'Use your laptop on the same Wi-Fi or phone hotspot',
+            Icons.devices_outlined,
+            open(() => LocalWebView(controller: controller))
+          ),
         (
           'Settings',
           'Appearance, text size, start screen and reminders',
@@ -830,6 +845,12 @@ class _MoreViewState extends State<MoreView> {
         () => JournalView(hiveService: service)
       ),
       (commandLabel, commandIcon, () => VoiceTasksScreen(hiveService: service)),
+      if (widget.localWeb case final controller?)
+        (
+          'Local Web',
+          Icons.devices_outlined,
+          () => LocalWebView(controller: controller)
+        ),
       (
         'Settings',
         Icons.settings_outlined,
@@ -956,72 +977,6 @@ class _MoreViewState extends State<MoreView> {
 class SettingsView extends StatelessWidget {
   const SettingsView({super.key, required this.service});
   final HiveService service;
-
-  Future<void> _connectSync(BuildContext context) async {
-    final formKey = GlobalKey<FormState>();
-    var input = '';
-    void submit(BuildContext dialogContext) {
-      if (formKey.currentState?.validate() != true) return;
-      formKey.currentState!.save();
-      Navigator.pop(dialogContext, input);
-    }
-
-    final token = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Connect cloud sync'),
-        scrollable: true,
-        content: Form(
-          key: formKey,
-          child: TextFormField(
-            autofocus: true,
-            obscureText: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(
-              labelText: 'Sync token',
-              helperText: 'Paste the token from your sync server.',
-              helperMaxLines: 3,
-              errorMaxLines: 3,
-            ),
-            validator: (value) =>
-                (value?.trim().isEmpty ?? true) ? 'Enter a sync token.' : null,
-            onSaved: (value) => input = value!.trim(),
-            onFieldSubmitted: (_) => submit(dialogContext),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => submit(dialogContext),
-            child: const Text('Connect'),
-          ),
-        ],
-      ),
-    );
-    if (token == null || !context.mounted) return;
-    try {
-      await service.connectCloudSync(token);
-    } on CloudSyncException catch (error) {
-      if (context.mounted &&
-          service.cloudSyncState.value != CloudSyncState.failed) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
-      }
-      return;
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text(
-              'Could not complete cloud sync. Check the server and retry.'),
-        ));
-      }
-    }
-  }
 
   Future<void> _save(
       BuildContext context, Future<void> Function() action) async {
@@ -1151,141 +1106,6 @@ class SettingsView extends StatelessWidget {
                             subtitle: Text(
                               'Restore the matching attachments folder with your database, then reopen Momentum. If you still have an original image, try selecting it again.',
                             ),
-                          ),
-                        if (service.cloudSyncAvailable)
-                          ListenableBuilder(
-                            listenable: Listenable.merge([
-                              service.cloudSyncState,
-                              service.cloudSyncCredentialState,
-                            ]),
-                            builder: (context, _) {
-                              final state = service.cloudSyncState.value;
-                              final credential =
-                                  service.cloudSyncCredentialState.value;
-                              final credentialStatus = switch (credential) {
-                                CloudSyncCredentialState.sessionOnly =>
-                                  'Connected for this session. Enter your sync token again after restarting.',
-                                CloudSyncCredentialState.saving =>
-                                  'Saving the sync token securely…',
-                                CloudSyncCredentialState.saveFailed =>
-                                  'Could not save the sync token securely. This session is active. Retry saving the token before restarting.',
-                                CloudSyncCredentialState.saved => null,
-                              };
-                              final status = switch (state) {
-                                CloudSyncState.disconnected => 'Disconnected',
-                                CloudSyncState.connecting => 'Connecting…',
-                                CloudSyncState.synchronizing =>
-                                  'Synchronizing…',
-                                CloudSyncState.connected => credentialStatus ??
-                                    'Connected and synchronized',
-                                CloudSyncState.connectedWithIssues =>
-                                  '${credentialStatus ?? 'Connected.'} Some remote records or pending changes need review.',
-                                CloudSyncState.failed => service
-                                        .cloudSyncError ??
-                                    'Synchronization failed. Retry available.',
-                              };
-                              final retry = state == CloudSyncState.failed;
-                              final retryDisconnect =
-                                  retry && service.cloudDisconnectRetryNeeded;
-                              final review =
-                                  state == CloudSyncState.connectedWithIssues;
-                              final busy = state == CloudSyncState.connecting ||
-                                  state == CloudSyncState.synchronizing;
-                              final canConnect =
-                                  retry || state == CloudSyncState.disconnected;
-                              final showCredentialRetry = (state ==
-                                          CloudSyncState.connected ||
-                                      review) &&
-                                  (credential ==
-                                          CloudSyncCredentialState.saveFailed ||
-                                      credential ==
-                                          CloudSyncCredentialState.saving);
-                              final tile = ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(retry || review
-                                    ? 'Retry cloud sync'
-                                    : 'Cloud sync'),
-                                subtitle: Semantics(
-                                  liveRegion: true,
-                                  child: Text(status),
-                                ),
-                                trailing: busy
-                                    ? const ExcludeSemantics(
-                                        child: SizedBox.square(
-                                          dimension: 20,
-                                          child: CircularProgressIndicator(
-                                              strokeWidth: 2),
-                                        ),
-                                      )
-                                    : state == CloudSyncState.connected ||
-                                            review ||
-                                            retry
-                                        ? PopupMenuButton<void>(
-                                            tooltip: 'Cloud sync options',
-                                            itemBuilder: (context) => [
-                                              PopupMenuItem<void>(
-                                                onTap:
-                                                    service.disconnectCloudSync,
-                                                child: const Text(
-                                                    'Disconnect and forget token'),
-                                              ),
-                                            ],
-                                          )
-                                        : const Icon(Icons.cloud_outlined),
-                                onTap: review
-                                    ? service.pullCloudTasks
-                                    : canConnect
-                                        ? () => _connectSync(context)
-                                        : null,
-                              );
-                              if (retryDisconnect) {
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    tile,
-                                    TextButton(
-                                      onPressed: service.disconnectCloudSync,
-                                      child: const Text('Retry disconnect'),
-                                    ),
-                                  ],
-                                );
-                              }
-                              if (!showCredentialRetry) return tile;
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  tile,
-                                  TextButton(
-                                    onPressed: credential ==
-                                            CloudSyncCredentialState.saveFailed
-                                        ? service
-                                            .retryCloudCredentialPersistence
-                                        : null,
-                                    child:
-                                        const Text('Retry saving sync token'),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
-                        if (service.cloudSyncAvailable &&
-                            service.cloudTaskConflicts.isNotEmpty)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Review sync conflicts'),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => openPage(context,
-                                CloudConflictsScreen(service: service)),
-                          ),
-                        if (service.cloudSyncAvailable &&
-                            service.legacyCloudConflictCount > 0)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title:
-                                const Text('Legacy sync records need review'),
-                            subtitle: Text(
-                                '${service.legacyCloudConflictCount} shared remote task keys were set aside. '
-                                'Local tasks were kept. Compare server records and backups before restoring their history.'),
                           ),
                         const Padding(
                             padding: EdgeInsets.symmetric(vertical: 12),

@@ -478,5 +478,45 @@
     "completedTasks": 1,
     "totalTasks": 3,
     "productivityScore": 33
+  },
+  {
+    "date": "2026-12-13",
+    "mood": "Anxious",
+    "reflection": "The first connection was tight. I found a route with more time to change trains.",
+    "completedTasks": 0,
+    "totalTasks": 2,
+    "productivityScore": 0
+  },
+  {
+    "date": "2026-12-10",
+    "mood": "Happy",
+    "reflection": "Everyone confirmed the venue. Collecting meal preferences early simplified the booking.",
+    "completedTasks": 1,
+    "totalTasks": 2,
+    "productivityScore": 50
+  },
+  {
+    "date": "2026-12-07",
+    "mood": "Good",
+    "reflection": "The donated boxes were counted at drop-off. The receipt records the same number.",
+    "completedTasks": 3,
+    "totalTasks": 3,
+    "productivityScore": 100
+  },
+  {
+    "date": "2026-12-04",
+    "mood": "Sad",
+    "reflection": "The duplicate course booking was cancelled. I kept the reading notes for the next session.",
+    "completedTasks": 1,
+    "totalTasks": 2,
+    "productivityScore": 50
+  },
+  {
+    "date": "2026-12-01",
+    "mood": "Angry",
+    "reflection": "The replacement filter was the wrong size. I wrote down the model number before reordering.",
+    "completedTasks": 1,
+    "totalTasks": 2,
+    "productivityScore": 50
   }
 ]

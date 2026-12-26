@@ -78,6 +78,8 @@ jobs:
       - run: python3 tool/ci/check_workflow_paths.py
       - run: python3 -m unittest discover -s tool/performance -p 'test_android*.py'
       - run: python3 -m unittest discover -s tool/ci -p 'test_performance_ci.py'
+      - run: python3 -m unittest discover -s tool/ci -p 'test_request_production_draft.py'
+      - run: python3 -m unittest discover -s tool/ci -p 'test_sync_production_apk.py'
 
   code-quality:
     name: Flutter analysis and generated code
@@ -142,22 +144,10 @@ jobs:
             coverage/lcov.info
           retention-days: 14
 
-  backend:
-    name: Backend and recovery tests
+  local-tooling:
+    name: Local recovery and release tooling tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    services:
-      mongo:
-        image: mongo:8.0.18@sha256:ea2d3389d685f1cbd41cbad8c9d0fb1a7448ede26263cde4e5e61aa9050d7783
-        ports:
-          - 127.0.0.1:27017:27017
-        options: >-
-          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
-          --health-interval 5s --health-timeout 5s --health-retries 12
-    env:
-      MONGO_URL: mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000
-      MONGO_DATABASE: momentum_ci_unit
-      MOMENTUM_TEST_MONGO: '1'
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -170,49 +160,23 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-ci.txt
-      - run: |
-          python -m pip install --require-hashes --only-binary=:all: \
-            -r backend/requirements.txt -r backend/requirements-ci.txt
+          cache-dependency-path: tool/ci/requirements-test.txt
+      - name: Run local tool tests
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tool/ci/requirements-test.txt
           python -m pip check
-      - name: Start disposable MongoDB replica set
-        run: bash tool/ci/start_mongo_replica.sh
-      - run: |
-          python -m coverage run --rcfile=backend/.coveragerc -m pytest -q backend/test_sync.py backend/test_security.py \
-            backend/test_deployment_dependencies.py backend/test_error_recovery.py backend/test_operational_readiness.py \
-            tools/data_recovery/test_recover.py \
+          mkdir -p ci-results
+          python -m pytest -q tools/data_recovery/test_recover.py \
             tool/ci/test_coverage.py tool/ci/test_production_release.py tool/ci/test_android_signing.py \
             tool/ci/test_android_backup_policy.py tool/ci/test_android_upgrade_receipt.py \
             tool/ci/test_historical_android_upgrade.py tool/ci/test_release_evidence.py \
-            tool/ci/test_test_results.py --junitxml=ci-results/backend.xml
-      - name: Export backend coverage
-        if: always()
-        run: |
-          python -m coverage json --rcfile=backend/.coveragerc -o ci-results/backend-coverage.json
-          python -m coverage xml --rcfile=backend/.coveragerc -o ci-results/backend-coverage.xml
-      - name: Enforce backend results and coverage floors
-        run: |
-          python tool/ci/check_test_results.py junit ci-results/backend.xml \
-            --backend-coverage ci-results/backend-coverage.json | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: ./.github/actions/flutter
-        with:
-          version: ${{ env.FLUTTER_VERSION }}
-      - name: Verify Flutter offline conflict against FastAPI and MongoDB
-        run: |
-          python tool/ci/live_sync.py --mongo-port 27017 --results-dir ci-results/live-sync
-          python tool/ci/check_test_results.py flutter ci-results/live-sync/flutter.jsonl
+            tool/ci/test_test_results.py --junitxml=ci-results/local-tooling.xml
+          python tool/ci/check_test_results.py junit ci-results/local-tooling.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: backend-test-results
-          path: |
-            ci-results/backend*.xml
-            ci-results/backend-coverage.json
-            ci-results/live-sync/*.json
-            ci-results/live-sync/*.jsonl
-            ci-results/live-sync/flutter.stderr.log
+          name: local-tooling-test-results
+          path: ci-results/local-tooling.xml
           retention-days: 14
 
   powershell:
@@ -246,20 +210,13 @@ jobs:
           version: '0.13.17'
           enable-cache: false
       - name: Inspect Python sources for correctness
-        run: uvx --python "$PYTHON_VERSION" ruff@0.17.7 check --select E9,F63,F7,F82 backend tool tools/data_recovery
-      - name: Audit deployed Python dependencies
-        if: '!cancelled()'
-        run: |
-          mkdir -p ci-results
-          uvx --python "$PYTHON_VERSION" pip-audit@2.10.1 --require-hashes \
-            -r backend/requirements.txt --progress-spinner off \
-            --format json --output ci-results/python-runtime-audit.json
+        run: uvx --python "$PYTHON_VERSION" ruff@0.17.7 check --select E9,F63,F7,F82 tool tools/data_recovery
       - name: Audit Python test dependencies
         if: '!cancelled()'
         run: |
           mkdir -p ci-results
           uvx --python "$PYTHON_VERSION" pip-audit@2.10.1 --require-hashes \
-            -r backend/requirements-ci.txt --progress-spinner off \
+            -r tool/ci/requirements-test.txt --progress-spinner off \
             --format json --output ci-results/python-audit.json
       - name: Audit Dart and web tooling lockfiles
         if: '!cancelled()'
@@ -281,14 +238,6 @@ jobs:
                else error("Unexpected OSV response") end' \
             | tee ci-results/native-audit.json
           jq -e '.advisories == []' ci-results/native-audit.json
-      - name: Generate a reproducible backend runtime SBOM
-        if: '!cancelled()'
-        run: |
-          mkdir -p ci-results
-          uvx --python "$PYTHON_VERSION" --from cyclonedx-bom@7.4.0 cyclonedx-py requirements \
-            backend/requirements.txt --output-reproducible --spec-version 1.6 \
-            --output-format JSON --output-file ci-results/backend-runtime.cdx.json
-          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' ci-results/backend-runtime.cdx.json
       - name: Audit the pinned Gradle distribution
         if: '!cancelled()'
         run: |
@@ -313,7 +262,7 @@ jobs:
         if: '!cancelled()'
         run: |
           mkdir -p ci-results
-          uvx --python "$PYTHON_VERSION" bandit@1.9.4 -r backend tool tools/data_recovery \
+          uvx --python "$PYTHON_VERSION" bandit@1.9.4 -r tool tools/data_recovery \
             -ll -f custom --msg-template '{relpath}:{line}: {test_id} {severity} {confidence}' \
             | tee ci-results/bandit.txt
       - name: Scan reachable history for secrets
@@ -605,7 +554,7 @@ jobs:
   quality-gate:
     name: Repository quality gate
     if: always()
-    needs: [scope, workflow, code-quality, host-tests, backend, powershell, security, android-acceptance, web, windows, native, performance, release-preflight]
+    needs: [scope, workflow, code-quality, host-tests, local-tooling, powershell, security, android-acceptance, web, windows, native, performance, release-preflight]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

@@ -27,9 +27,6 @@ void main() {
     Hive.init(directory.path);
     service = HiveService.forTesting(
       boxName: 'tasksBox',
-      apiBaseUrl: '',
-      webSocketUrl: '',
-      cloudSyncAvailable: false,
     );
     Hive.registerAdapter(TaskAdapter(), override: true);
     Hive.registerAdapter(TaskStepAdapter(), override: true);

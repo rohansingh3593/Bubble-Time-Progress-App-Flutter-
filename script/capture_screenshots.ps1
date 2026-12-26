@@ -191,8 +191,7 @@ try {
                 "--dart-define=CAPTURE_FONTS=$FontDirectory",
                 "--dart-define=CAPTURE_THEME=$captureVariant",
                 "--dart-define=CAPTURE_PALETTE=$capturePalette",
-                "--dart-define=CAPTURE_SCREEN=$Screen",
-                '--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=false'
+                "--dart-define=CAPTURE_SCREEN=$Screen"
             )
             & flutter @arguments
             if ($LASTEXITCODE -ne 0) {

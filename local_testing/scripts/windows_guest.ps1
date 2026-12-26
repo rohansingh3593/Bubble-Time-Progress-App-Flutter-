@@ -52,8 +52,12 @@ public static class MomentumQaDocuments {
         $nodes = $ui.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
         $names = @($nodes | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
         $names | Set-Content -LiteralPath "$evidence.ui.txt" -Encoding UTF8
-        if ($names -match 'Momentum storage|could not open or back up your database') {
+        $openingStorage = $names -match 'Opening local data'
+        if ($names -match 'could not open or back up your database' -or
+            (-not $openingStorage -and $names -match 'Momentum storage')) {
             $visibility = 'Storage error shown'
+        } elseif ($openingStorage) {
+            $visibility = 'Storage was still opening when UI evidence was captured'
         } elseif ($names -match 'Ship the Python API pagination endpoint|Review pending GitHub pull requests|Prepare for the technical interview') {
             $visibility = 'A seeded task was visible in Windows UI Automation'
         } else {

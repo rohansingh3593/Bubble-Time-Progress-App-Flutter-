@@ -42,7 +42,7 @@ def scope(event_name, event, release_requested, *, qualification=False):
                                                "integration_test/magic_todo_native_test.dart"),
         "microphone": full or pull_request_changed("tool/ci/android_acceptance.sh", "integration_test/voice_assistant/",
                                                    "lib/services/offline_voice_service.dart"),
-        "performance": full or first_push or changed(*common, "tool/performance/", "lib/", "backend/",
+        "performance": full or first_push or changed(*common, "tool/performance/", "lib/",
                                                      "native/", "android/", "windows/", "web/", "assets/",
                                                      "integration_test/", "tool/prepare_voice_model.py"),
         "release": event_name == "workflow_dispatch" and release_requested.lower() == "true",

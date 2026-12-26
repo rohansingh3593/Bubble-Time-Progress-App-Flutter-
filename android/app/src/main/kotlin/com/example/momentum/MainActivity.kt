@@ -2,22 +2,86 @@ package com.example.momentum
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
     private data class ChecklistExport(val bytes: ByteArray, val reply: MethodChannel.Result)
 
     private var checklistExport: ChecklistExport? = null
+    private var permissionReply: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            "momentum/cloud_sync_credentials",
-        ).setMethodCallHandler(CloudSyncCredentialStore(applicationContext))
+            "momentum/local_web",
+        ).setMethodCallHandler { call, reply ->
+            when (call.method) {
+                // An AVD Wi-Fi address belongs to the emulator's virtual router.
+                // A physical device on an identically numbered LAN must still work.
+                "isEmulator" -> reply.success(
+                    Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish" ||
+                        Build.PRODUCT.startsWith("sdk_gphone") ||
+                        Build.MODEL.startsWith("Android SDK built for"),
+                )
+                "requestAccess" -> {
+                    if (Build.VERSION.SDK_INT < 37 || applicationInfo.targetSdkVersion < 37 ||
+                        checkSelfPermission(LAN_PERMISSION) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        reply.success(true)
+                    } else if (permissionReply != null) {
+                        reply.success(false)
+                    } else {
+                        permissionReply = reply
+                        requestPermissions(arrayOf(LAN_PERMISSION), LAN_REQUEST)
+                    }
+                }
+                "setKeepScreenOn" -> {
+                    val keepOn = call.arguments as? Boolean
+                    if (keepOn == null) {
+                        reply.error("invalid_argument", "Expected a screen state.", null)
+                        return@setMethodCallHandler
+                    }
+                    val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    if (keepOn) window.addFlags(flag) else window.clearFlags(flag)
+                    reply.success(null)
+                }
+                "interfaces" -> {
+                    // Include Wi-Fi client and tethering interfaces only. Never
+                    // fall back to a wildcard bind, mobile data or a VPN.
+                    try {
+                        val values = NetworkInterface.getNetworkInterfaces()
+                            ?.toList().orEmpty()
+                            .filter { WIFI_INTERFACE.matches(it.name) && it.isUp }
+                            .flatMap { net ->
+                                net.interfaceAddresses.mapNotNull { entry ->
+                                    val ip = entry.address
+                                    if (ip !is Inet4Address || !ip.isSiteLocalAddress) {
+                                        return@mapNotNull null
+                                    }
+                                    mapOf(
+                                        "name" to net.name,
+                                        "address" to ip.hostAddress,
+                                        "prefix" to entry.networkPrefixLength.toInt(),
+                                    )
+                                }
+                            }
+                        reply.success(values)
+                    } catch (_: Exception) {
+                        reply.error("network_unavailable", "Cannot read the Wi-Fi address.", null)
+                    }
+                }
+                else -> reply.notImplemented()
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "momentum/checklist_export",
@@ -53,6 +117,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray,
+    ) {
+        if (requestCode != LAN_REQUEST) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+            return
+        }
+        val reply = permissionReply
+        permissionReply = null
+        reply?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != CHECKLIST_EXPORT_REQUEST) {
             super.onActivityResult(requestCode, resultCode, data)
@@ -86,5 +162,9 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHECKLIST_EXPORT_REQUEST = 4902
+        private const val LAN_REQUEST = 4903
+        private const val LAN_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+        private val WIFI_INTERFACE =
+            Regex("^(?:wlan|swlan|softap|wifi|ap|br[_-]?(?:ap|wlan|softap))[0-9_]*$")
     }
 }

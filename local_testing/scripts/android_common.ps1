@@ -2,7 +2,8 @@
 param(
     [Alias('Rebuild')][switch]$LaunchRebuild,
     [Alias('Headless')][switch]$LaunchHeadless,
-    [Alias('CaptureOnly')][switch]$LaunchCaptureOnly
+    [Alias('CaptureOnly')][switch]$LaunchCaptureOnly,
+    [Alias('LocalWeb')][switch]$LaunchLocalWeb
 )
 
 # The QA scripts dot-source this file to load its functions.
@@ -11,7 +12,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
         throw 'The Android QA launcher is missing. Restore local_testing/scripts/run_android.ps1 and retry.'
     }
-    & $launcher -Rebuild:$LaunchRebuild -Headless:$LaunchHeadless -CaptureOnly:$LaunchCaptureOnly
+    & $launcher -Rebuild:$LaunchRebuild -Headless:$LaunchHeadless -CaptureOnly:$LaunchCaptureOnly -LocalWeb:$LaunchLocalWeb
     return
 }
 
@@ -94,7 +95,11 @@ function Start-QaAvd([switch]$ShowEmulator) {
         }
         if (-not (Test-Path -LiteralPath $AvdManager -PathType Leaf)) { throw "Missing Android tool: $AvdManager" }
         New-Item -ItemType Directory -Path $env:ANDROID_AVD_HOME -Force | Out-Null
-        'no' | & $AvdManager create avd -n $Config.android.avd_name -k $Config.android.image -p $AvdFolder
+        & {
+            # avdmanager rejects a byte-order mark before its prompt response.
+            $OutputEncoding = [Text.Encoding]::ASCII
+            'no' | & $AvdManager create avd -n $Config.android.avd_name -k $Config.android.image -p $AvdFolder
+        }
         if ($LASTEXITCODE -ne 0) { throw 'AVD creation failed. Verify Java and the configured Android system image.' }
         @{avd=$Config.android.avd_name; image=$Config.android.image; port=$Config.android.port; commit=$Config.fixture_id} |
             ConvertTo-Json | Set-Content -LiteralPath $AvdMarker -Encoding UTF8
@@ -106,7 +111,7 @@ function Start-QaAvd([switch]$ShowEmulator) {
                        '-datadir',('"' + $AvdFolder + '"'),'-no-snapshot','-no-boot-anim')
         if (-not $ShowEmulator) { $arguments += '-no-window' }
         $style = if ($ShowEmulator) { 'Normal' } else { 'Hidden' }
-        $log = Join-Path $Root "logs/emulator-$(Get-Stamp)"
+        $log = Join-Path $LogsRoot "emulator-$(Get-Stamp)"
         $launch = @{FilePath=$Emulator; ArgumentList=$arguments; WindowStyle=$style;
             RedirectStandardOutput="$log.stdout.log"; RedirectStandardError="$log.stderr.log"}
         Start-Process @launch | Out-Null
@@ -223,7 +228,7 @@ function Register-QaAndroidApp([string]$Apk, [switch]$Reinstall) {
 function Save-AndroidEvidence {
     Assert-AndroidOwnedApp
     $stamp = Get-Stamp
-    $xml = Join-Path $Root "reports/android-ui-$stamp.xml"
+    $xml = Join-Path $ReportsRoot "android-ui-$stamp.xml"
     $tempXml = "/data/local/tmp/momentum-qa-ui-$([guid]::NewGuid().ToString('N')).xml"
     $packagePattern = 'package="' + [regex]::Escape($Package) + '"'
     $ui = $null
@@ -252,9 +257,10 @@ function Save-AndroidEvidence {
     if (-not $ui) { throw "Could not capture fresh Momentum Android evidence. $lastUiError" }
     $processId = Invoke-Adb @('shell',"pidof $Package")
     if ($processId -notmatch '^\d+$') { throw 'The expected Android app process is not running.' }
+    $log = Join-Path $LogsRoot "android-app-$stamp.log"
     Invoke-Adb @('logcat','-d','--pid',"$processId",'-v','threadtime') |
-        Set-Content -LiteralPath (Join-Path $Root "logs/android-app-$stamp.log") -Encoding UTF8
-    $shot = Join-Path $Root "screenshots/android-$stamp.png"
+        Set-Content -LiteralPath $log -Encoding UTF8
+    $shot = Join-Path $ScreenshotsRoot "android-$stamp.png"
     Invoke-AdbBinary screenshot $shot
     if ($ui -match 'Momentum could not open or back up your database|Momentum storage') { throw 'Momentum reported a storage startup error.' }
     [xml]$tree = $ui
@@ -264,8 +270,8 @@ function Save-AndroidEvidence {
     $fixture = Get-Content -LiteralPath $fixtureFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $found = @($fixture | Where-Object { $labels -contains $_.task } | ForEach-Object { $_.task } | Select-Object -Unique)
     @{package=$Package; emulator=$Serial; isOffline=$true; foregroundConfirmed=$true;
-        visibleSeedTitles=$found; screenshot=$shot; uiDump=$xml; log="logs/android-app-$stamp.log"} |
-        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Root "reports/android-launch-$stamp.json") -Encoding UTF8
+        visibleSeedTitles=$found; screenshot=$shot; uiDump=$xml; log=$log} |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ReportsRoot "android-launch-$stamp.json") -Encoding UTF8
     if ($found.Count -eq 0) {
         Write-Host 'Momentum is visible. No baseline title was visible on the current screen.'
     } else {
@@ -275,15 +281,14 @@ function Save-AndroidEvidence {
 
 function Get-QaApk([switch]$Rebuild) {
     $artifact = Join-Path $AppRoot 'build/app/outputs/flutter-apk/app-safe-debug.apk'
-    $marker = Join-Path $Root 'workspace/android-apk.json'
+    $marker = Join-Path $WorkspaceRoot 'android-apk.json'
     Assert-QaPath $marker
     $sourceId = Get-AppSourceId
     if ($Rebuild -or -not (Test-QaBuild $artifact $marker $sourceId)) {
         Write-Host 'Building the safe debug APK for Android QA. The first build may take several minutes.'
         Initialize-QaFlutterPackages
         Initialize-QaVoiceModel
-        Invoke-Flutter (@('build','apk','--debug','--no-pub','--flavor','safe','--target','lib/main.dart') +
-            $Defines) "android-build-$(Get-Stamp).log" | Out-Host
+        Invoke-Flutter @('build','apk','--debug','--no-pub','--flavor','safe','--target','lib/main.dart') "android-build-$(Get-Stamp).log" | Out-Host
         Save-QaBuildProof $artifact $marker $sourceId
     }
     $aapt = Get-ChildItem -LiteralPath (Join-Path $Sdk 'build-tools') -Directory |

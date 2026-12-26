@@ -62,9 +62,6 @@ void main() {
 
     final service = HiveService.forTesting(
       boxName: name,
-      apiBaseUrl: '',
-      webSocketUrl: '',
-      cloudSyncAvailable: false,
     );
     await expectLater(
       service.init(),

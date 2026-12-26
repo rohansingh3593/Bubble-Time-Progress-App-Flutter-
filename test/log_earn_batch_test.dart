@@ -15,8 +15,7 @@ void main() {
       (tester) async {
     final directory = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('log_earn_dates_')))!;
-    final storage = HiveService.forTesting(
-        boxName: 'log_earn_dates', apiBaseUrl: '', webSocketUrl: '');
+    final storage = HiveService.forTesting(boxName: 'log_earn_dates');
     await tester.runAsync(() async {
       Hive.init(directory.path);
       await storage.init();
@@ -167,9 +166,7 @@ void main() {
 }
 
 class _LogEarnStorage extends HiveService {
-  _LogEarnStorage()
-      : super.forTesting(
-            boxName: 'log_earn_qa', apiBaseUrl: '', webSocketUrl: '');
+  _LogEarnStorage() : super.forTesting(boxName: 'log_earn_qa');
 
   var failNextReview = true;
   var completedWrites = 0;

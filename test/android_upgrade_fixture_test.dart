@@ -23,11 +23,8 @@ void main() {
             .create();
     Hive.init(directory.path);
 
-    HiveService openService() => HiveService.forTesting(
-        boxName: 'upgradeFixture',
-        apiBaseUrl: 'https://invalid.invalid',
-        webSocketUrl: 'wss://invalid.invalid/ws',
-        cloudSyncAvailable: false);
+    HiveService openService() =>
+        HiveService.forTesting(boxName: 'upgradeFixture');
     var service = openService();
     await service.init(storagePath: directory.path);
     var box = Hive.box<List>(service.boxName);

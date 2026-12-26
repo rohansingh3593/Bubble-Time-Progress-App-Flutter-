@@ -3,7 +3,6 @@ description: Focused, safe testing and honest verification.
 globs:
   - "test/**"
   - "integration_test/**"
-  - "backend/tests/**"
   - "**/*test*.ps1"
   - "**/run.ps1"
 alwaysApply: false

@@ -19,7 +19,7 @@ def main():
                     missing.add(f"{file}: missing local action {action}")
             elif not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", action):
                 missing.add(f"{file}: unpinned external action {action}")
-        paths = re.findall(r"(?<![\w/])(?:tool|test|backend|tools|integration_test|assets)"
+        paths = re.findall(r"(?<![\w/])(?:tool|test|tools|integration_test|assets)"
                            r"[/\\][\w./\\-]+\.(?:dart|ps1|py|txt|sh|mjs|json)(?=[\s)\"']|$)", source)
         for path in paths:
             if not Path(path.replace("\\", "/")).is_file():

@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- SDK 36 uses INTERNET for LAN access. Declare ACCESS_LOCAL_NETWORK when targeting SDK 37. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="${appLabel}"

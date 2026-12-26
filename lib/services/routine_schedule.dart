@@ -1,10 +1,6 @@
 import '../models/task_model.dart';
 import '../utils/task_time_utils.dart';
 
-const _legacyScheduledTimeMarker = '⏰ Scheduled:';
-const _scheduleStartMarker = '⏰ Schedule Start:';
-const _scheduleEndMarker = '⏰ Schedule End:';
-const _scheduleBonusMarker = '⏰ Schedule Bonus:';
 const _defaultScheduleBonusPoints = 20;
 
 RoutineTimingBonus routineTimingBonusForTask(Task task) {
@@ -38,6 +34,28 @@ int? scheduledTaskStartMinutes(Task task) =>
     _routineScheduleForTask(task)?.startMinutes ??
     (task.hourSlot == null ? null : task.hourSlot! * 60);
 
+/// Move a phone-compatible schedule window without changing its length or
+/// bonus. New windows use the same defaults as the phone task editor.
+String taskDescriptionWithScheduleStart(Task task, int? minute) {
+  if (minute == scheduledTaskStartMinutes(task)) return task.description;
+  final description = stripTaskSchedule(task.description);
+  if (minute == null) return description;
+  final old = _routineScheduleForTask(task);
+  final duration = old == null
+      ? (task.repeatTask ? 30 : 60)
+      : (old.endMinutes - old.startMinutes) % 1440;
+  final bonus =
+      old?.bonusPoints ?? (task.repeatTask ? _defaultScheduleBonusPoints : 0);
+  String clock(int time) =>
+      '${(time ~/ 60).toString().padLeft(2, '0')}:${(time % 60).toString().padLeft(2, '0')}';
+  return [
+    if (description.isNotEmpty) description,
+    '$scheduleStartMarker ${clock(minute)}',
+    '$scheduleEndMarker ${clock((minute + duration) % 1440)}',
+    '$scheduleBonusMarker $bonus',
+  ].join('\n');
+}
+
 _RoutineSchedule? _routineScheduleForTask(Task task) {
   int? start;
   int? end;
@@ -46,22 +64,22 @@ _RoutineSchedule? _routineScheduleForTask(Task task) {
 
   for (final line in task.description.split('\n')) {
     final trimmed = line.trim();
-    if (trimmed.startsWith(_scheduleStartMarker)) {
+    if (trimmed.startsWith(scheduleStartMarker)) {
       start = _parseScheduleMinutes(
-          trimmed.substring(_scheduleStartMarker.length).trim());
-    } else if (trimmed.startsWith(_scheduleEndMarker)) {
+          trimmed.substring(scheduleStartMarker.length).trim());
+    } else if (trimmed.startsWith(scheduleEndMarker)) {
       end = _parseScheduleMinutes(
-          trimmed.substring(_scheduleEndMarker.length).trim());
-    } else if (trimmed.startsWith(_scheduleBonusMarker)) {
+          trimmed.substring(scheduleEndMarker.length).trim());
+    } else if (trimmed.startsWith(scheduleBonusMarker)) {
       bonus = int.tryParse(
         trimmed
-            .substring(_scheduleBonusMarker.length)
+            .substring(scheduleBonusMarker.length)
             .replaceAll('points', '')
             .trim(),
       );
-    } else if (trimmed.startsWith(_legacyScheduledTimeMarker)) {
+    } else if (trimmed.startsWith(legacyScheduledTimeMarker)) {
       legacy = _parseScheduleMinutes(
-          trimmed.substring(_legacyScheduledTimeMarker.length).trim());
+          trimmed.substring(legacyScheduledTimeMarker.length).trim());
     }
   }
 

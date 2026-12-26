@@ -50,7 +50,7 @@ Prepare the offline voice assets. Use a persistent backed-up signing key for
 the recovery package. Configure `MOMENTUM_RECOVERY_KEYSTORE_PATH`,
 `MOMENTUM_RECOVERY_KEY_ALIAS`, `MOMENTUM_RECOVERY_KEYSTORE_PASSWORD`, and `MOMENTUM_RECOVERY_KEY_PASSWORD`
 in the build environment. The keystore defaults to PKCS12 and
-`MOMENTUM_RECOVERY_KEYSTORE_TYPE` can select JKS. Use the same signer if a recovery installation already exists. Keep cloud sync disabled.
+`MOMENTUM_RECOVERY_KEYSTORE_TYPE` can select JKS. Use the same signer if a recovery installation already exists.
 
     flutter pub get
     flutter build apk --flavor recovery --release --target lib/recovery_main.dart

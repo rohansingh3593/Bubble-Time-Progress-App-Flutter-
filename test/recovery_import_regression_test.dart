@@ -27,8 +27,6 @@ void main() {
     });
     final store = HiveService.forTesting(
       boxName: 'reviewed_import',
-      apiBaseUrl: '',
-      webSocketUrl: '',
     );
     await store.init();
     var box = Hive.box<List>('reviewed_import');
@@ -319,8 +317,7 @@ void main() {
       final reopened = await Hive.openBox<List>(name);
       await reopened.putAll(snapshot);
       await reopened.close();
-      final store = HiveService.forTesting(
-          boxName: name, apiBaseUrl: '', webSocketUrl: '');
+      final store = HiveService.forTesting(boxName: name);
       for (var restart = 0; restart < 2; restart++) {
         await store.init();
         final persisted = Hive.box<List>(name);
@@ -354,8 +351,7 @@ void main() {
       await directory.delete(recursive: true);
     });
     const name = 'interrupted_with_edits';
-    final store =
-        HiveService.forTesting(boxName: name, apiBaseUrl: '', webSocketUrl: '');
+    final store = HiveService.forTesting(boxName: name);
     await store.init();
     final box = Hive.box<List>(name);
     final original = Task(id: 'existing', task: 'Original', dueDate: _day);

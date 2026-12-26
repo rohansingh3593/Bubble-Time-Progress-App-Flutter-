@@ -53,6 +53,18 @@ def positive_id(value):
     return type(value) is int and 0 < value <= 2**63 - 1
 
 
+def approval_excluded_reviewers(env):
+    if not env.get("RELEASE_MERGE_PR"):
+        return None
+    try:
+        reviewers = json.loads(env.get("EXCLUDED_REVIEWER_IDS", "[]"))
+    except json.JSONDecodeError:
+        reviewers = None
+    require(isinstance(reviewers, list) and len(reviewers) == 2 and all(positive_id(user_id) for user_id in reviewers),
+            "Automated staging requires verified PR author and merger IDs for production approval")
+    return set(reviewers)
+
+
 def main_workflow(run, path):
     return (run["head_branch"] == "main" and run["path"] in {path, f"{path}@main", f"{path}@refs/heads/main"}
             and run["event"] == "workflow_dispatch")
@@ -222,11 +234,9 @@ def build_provenance(metadata, env):
                  "assets/offline_voice/manifest.json", RELEASE_WORKFLOW):
         with Path(name).open("rb") as source:
             inputs[name] = hashlib.file_digest(source, "sha256").hexdigest()
-    defines = {name: env[name] for name in ("CLOUD_SYNC_ENABLED", "CLOUD_API_URL")}
-    require(defines["CLOUD_SYNC_ENABLED"] in {"true", "false"}, "Build provenance requires an explicit sync setting")
     return {"schema": 1, "candidate": metadata, "workflow": RELEASE_WORKFLOW, "run_id": run_id,
             "run_attempt": run_attempt, "toolchain": toolchain, "inputs_sha256": inputs,
-            "build_defines_sha256": hashlib.sha256(json_bytes(defines)).hexdigest()}
+            "build_defines_sha256": hashlib.sha256(json_bytes({})).hexdigest()}
 
 
 def unsigned_build_provenance(apk_hash, env, *, attempt=None):
@@ -393,12 +403,23 @@ class GitHub:
         policy = producer_policy(os.environ["ANDROID_QUALIFICATION_PRODUCERS"])
         verify_qualification_artifact(self, name, row, metadata, historical_digest, policy, datetime.now(timezone.utc))
 
-    def require_production_approval(self, run_id):
+    def require_production_approval(self, run_id, *, excluded_reviewer_ids=None):
         require(positive_id(run_id), "Invalid approval workflow run identity")
         reviews = self.request("GET", f"/actions/runs/{run_id}/approvals")
-        require(any(review["state"] == "approved"
-                    and any(environment["name"].lower() == "production" for environment in review["environments"])
-                    for review in reviews), "A recorded GitHub production environment approval is required")
+        for review in reviews:
+            if review["state"] != "approved" or not any(
+                environment["name"].lower() == "production" for environment in review["environments"]
+            ):
+                continue
+            if excluded_reviewer_ids is None:
+                return
+            user = review.get("user")
+            if (isinstance(user, dict) and user.get("type") == "User"
+                and positive_id(user.get("id")) and user["id"] not in excluded_reviewer_ids):
+                return
+        if excluded_reviewer_ids is None:
+            raise ValueError("A recorded GitHub production environment approval is required")
+        raise ValueError("Automated staging requires production environment approval from a human other than the PR author and merger")
 
     def release_for(self, tag):
         # Authenticated listings include drafts, unlike the published-release-by-tag endpoint.
@@ -658,7 +679,8 @@ def main():
     try:
         if args.mode == "check-approval":
             run_id = int(os.environ["GITHUB_RUN_ID"])
-            GitHub().require_production_approval(run_id)
+            excluded = approval_excluded_reviewers(os.environ)
+            GitHub().require_production_approval(run_id, excluded_reviewer_ids=excluded)
             print(f"Verified production environment approval for workflow run {run_id}")
             return
         if args.mode == "check-baseline":

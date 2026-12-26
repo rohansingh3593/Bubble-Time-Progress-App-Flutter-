@@ -82,16 +82,20 @@ echo sample>"%~dp0.dart_tool\voice_model\sample.pcm"
     $qaLauncher = Join-Path $fixture 'run_android.ps1'
     Copy-Item -LiteralPath (Join-Path $root 'local_testing/scripts/android_common.ps1') -Destination $qaHelper
     Set-Content -LiteralPath $qaLauncher -Value @'
-param([switch]$Rebuild, [switch]$Headless, [switch]$CaptureOnly)
-[pscustomobject]@{ Rebuild = $Rebuild.IsPresent; Headless = $Headless.IsPresent; CaptureOnly = $CaptureOnly.IsPresent }
+param([switch]$Rebuild, [switch]$Headless, [switch]$CaptureOnly, [switch]$LocalWeb)
+[pscustomobject]@{ Rebuild = $Rebuild.IsPresent; Headless = $Headless.IsPresent; CaptureOnly = $CaptureOnly.IsPresent; LocalWeb = $LocalWeb.IsPresent }
 '@
     $launch = & $qaHelper -Rebuild -Headless
-    if (-not $launch.Rebuild -or -not $launch.Headless -or $launch.CaptureOnly) {
+    if (-not $launch.Rebuild -or -not $launch.Headless -or $launch.CaptureOnly -or $launch.LocalWeb) {
         throw 'Direct Android helper invocation failed to forward the build and launch switches.'
     }
     $capture = & $qaHelper -CaptureOnly
-    if (-not $capture.CaptureOnly -or $capture.Rebuild -or $capture.Headless) {
+    if (-not $capture.CaptureOnly -or $capture.Rebuild -or $capture.Headless -or $capture.LocalWeb) {
         throw 'Direct Android helper invocation failed to forward capture-only mode.'
+    }
+    $localWeb = & $qaHelper -LocalWeb
+    if (-not $localWeb.LocalWeb -or $localWeb.Rebuild -or $localWeb.Headless -or $localWeb.CaptureOnly) {
+        throw 'Direct Android helper invocation failed to forward Local Web mode.'
     }
     $loaded = . $qaHelper
     if ($null -ne $loaded -or -not (Get-Command Initialize-AndroidTools -CommandType Function -ErrorAction SilentlyContinue)) {

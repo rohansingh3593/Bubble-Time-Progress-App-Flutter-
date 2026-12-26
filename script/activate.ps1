@@ -18,8 +18,8 @@ Opens an independent PowerShell window, selects an AVD through Flutter, waits fo
 to boot, and runs the safe flavor in debug mode.
 
 .PARAMETER AndroidApks
-Cleans generated outputs before each safe APK build. Writes the fresh debug and profile
-APKs to build/app/outputs/flutter-apk and keeps local test reports.
+Cleans generated outputs before each safe APK build. Saves the fresh debug and profile
+APKs for local testing in artifacts/apk and keeps local test reports.
 
 .PARAMETER AndroidDebugKeystore
 Path to the existing keystore for the safe debug APK.
@@ -275,6 +275,7 @@ try {
     if ($AndroidEmulator) {
         Set-RequestedFlutterJdk
         $androidDeviceId = Start-AndroidEmulator
+        Start-MomentumLocalWeb -Serial $androidDeviceId
         Write-Host "Running the app on Android device '$androidDeviceId'."
         Invoke-MomentumFlutter @('run', '--flavor', 'safe', '-d', $androidDeviceId) 'Android launch' $androidHelp
         return
@@ -327,6 +328,9 @@ try {
                     throw "Safe $buildMode build did not generate a fresh APK."
                 }
 
+                $localApkPath = Publish-MomentumLocalApk -ProjectRoot $projectRoot -ApkPath $apk.FullName
+                Write-Host "[OK] Local testing APK: $localApkPath"
+
                 if ($buildMode -eq 'debug') {
                     # Save the debug APK while the profile build clears the output directory.
                     Move-Item -LiteralPath $apk.FullName -Destination $stagedDebugApk -ErrorAction Stop
@@ -341,6 +345,7 @@ try {
             }
             Remove-Item -LiteralPath $stagingPath -ErrorAction Stop
         }
+
         return
     }
 
@@ -350,7 +355,9 @@ try {
         Invoke-MomentumFlutter @('test', '--no-pub') 'Flutter tests' 'Fix the first failed test before launching Momentum.'
     }
     $device = if ($Windows) { 'windows' } else { 'chrome' }
-    Invoke-MomentumFlutter @('run', '-d', $device, '--no-pub') "$device launch" 'Run flutter doctor -v and flutter devices. Check the toolchain and selected device.'
+    $launchArguments = @('run', '-d', $device, '--no-pub')
+    if ($device -eq 'chrome') { $launchArguments += '--no-web-resources-cdn' }
+    Invoke-MomentumFlutter $launchArguments "$device launch" 'Run flutter doctor -v and flutter devices. Check the toolchain and selected device.'
     if ($Chrome -or $Windows) { return }
 
     try {
@@ -363,6 +370,7 @@ try {
         return
     }
 
+    Start-MomentumLocalWeb -Serial $androidDeviceId
     Write-Host "Running the app on Android device '$androidDeviceId'."
     Invoke-MomentumFlutter @('run', '--flavor', 'safe', '-d', $androidDeviceId) 'Android launch' $androidHelp
 }

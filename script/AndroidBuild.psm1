@@ -88,4 +88,41 @@ function Clear-AndroidBuildOutputs {
     }
 }
 
-Export-ModuleMember -Function Clear-AndroidBuildOutputs
+function Publish-MomentumLocalApk {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [string]$ProjectRoot,
+        [Parameter(Mandatory)] [string]$ApkPath
+    )
+
+    $apk = Get-Item -LiteralPath $ApkPath -ErrorAction Stop
+    if ($apk.PSIsContainer -or $apk.Extension -ne '.apk' -or $apk.Length -le 0) {
+        throw "Expected a nonempty APK: $ApkPath"
+    }
+
+    $directory = Join-Path $ProjectRoot 'artifacts\apk'
+    [IO.Directory]::CreateDirectory($directory) | Out-Null
+    $destination = Join-Path $directory $apk.Name
+    $staged = Join-Path $directory ".$($apk.Name).$([guid]::NewGuid().ToString('N')).tmp"
+
+    try {
+        # Publish only after the full copy has reached the destination directory.
+        [IO.File]::Copy($apk.FullName, $staged)
+        try {
+            [IO.File]::Move($staged, $destination)
+        }
+        catch [IO.IOException] {
+            if (-not [IO.File]::Exists($destination)) { throw }
+            [IO.File]::Replace($staged, $destination, [NullString]::Value, $true)
+        }
+    }
+    finally {
+        if ([IO.File]::Exists($staged)) {
+            Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    return $destination
+}
+
+Export-ModuleMember -Function Clear-AndroidBuildOutputs, Publish-MomentumLocalApk

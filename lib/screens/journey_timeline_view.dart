@@ -448,7 +448,7 @@ class _JourneyEntryCard extends StatelessWidget {
           ],
           if (entry.hasImage) ...[
             SizedBox(height: 10),
-            _JourneyImagePreview(imageUrl: entry.imageUrl!, color: accent),
+            _JourneyImageReference(reference: entry.imageUrl!, color: accent),
           ],
         ],
       ),
@@ -534,37 +534,32 @@ class _JourneyChip extends StatelessWidget {
   }
 }
 
-class _JourneyImagePreview extends StatelessWidget {
-  final String imageUrl;
+class _JourneyImageReference extends StatelessWidget {
+  final String reference;
   final Color color;
 
-  const _JourneyImagePreview({required this.imageUrl, required this.color});
+  const _JourneyImageReference({required this.reference, required this.color});
 
   @override
   Widget build(BuildContext context) {
-    final isNetworkImage =
-        imageUrl.startsWith('http://') || imageUrl.startsWith('https://');
-
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: Container(
         width: double.infinity,
         constraints: BoxConstraints(minHeight: 72),
         color: Colors.white.withAlpha(173),
-        child: isNetworkImage
-            ? Image.network(imageUrl, fit: BoxFit.cover)
-            : Padding(
-                padding: EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    Icon(Icons.image, color: color),
-                    SizedBox(width: 8),
-                    Expanded(
-                        child: Text(imageUrl,
-                            style: TextStyle(fontWeight: FontWeight.w700))),
-                  ],
-                ),
-              ),
+        child: Padding(
+          padding: EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Icon(Icons.image, color: color),
+              SizedBox(width: 8),
+              Expanded(
+                  child: Text(reference,
+                      style: TextStyle(fontWeight: FontWeight.w700))),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -740,7 +735,7 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
             TextField(
               controller: _imageController,
               decoration: InputDecoration(
-                labelText: 'Optional image URL or path',
+                labelText: 'Optional image reference',
                 hintText: 'Progress photo, screenshot, setup image...',
                 border:
                     OutlineInputBorder(borderRadius: BorderRadius.circular(14)),

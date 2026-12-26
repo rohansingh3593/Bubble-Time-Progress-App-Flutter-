@@ -68,7 +68,7 @@ def test_flutter_report_with_passes_but_no_terminal_event_fails(tmp_path):
      "JUnit test failed: commit"),
 ])
 def test_junit_requires_reported_passing_cases_and_rejects_skips(tmp_path, case, expected):
-    report = tmp_path / "backend.xml"
+    report = tmp_path / "local-tooling.xml"
     control = "<testcase name='startup' classname='migration'/>" if "<skipped" in case else ""
     report.write_text(f"<testsuites><testsuite>{control}{case}</testsuite></testsuites>", encoding="utf-8")
     result = run_check("junit", report)
@@ -78,19 +78,3 @@ def test_junit_requires_reported_passing_cases_and_rejects_skips(tmp_path, case,
     else:
         assert result.returncode == 1
         assert expected in result.stderr
-
-
-def test_backend_branch_floor_is_independent_of_line_coverage(tmp_path):
-    report = tmp_path / "backend.xml"
-    report.write_text("<testsuite><testcase name='commit'/></testsuite>", encoding="utf-8")
-    coverage = tmp_path / "coverage.json"
-    totals = {"covered_lines": 100, "num_statements": 100, "covered_branches": 90, "num_branches": 100}
-    coverage.write_text(json.dumps({"totals": totals}), encoding="utf-8")
-    result = run_check("junit", report, "--backend-coverage", str(coverage))
-    assert result.returncode == 1
-    assert "Backend branch coverage is below 91%" in result.stderr
-
-    totals.update(covered_lines=94, covered_branches=91)
-    coverage.write_text(json.dumps({"totals": totals}), encoding="utf-8")
-    result = run_check("junit", report, "--backend-coverage", str(coverage))
-    assert result.returncode == 0, result.stderr
