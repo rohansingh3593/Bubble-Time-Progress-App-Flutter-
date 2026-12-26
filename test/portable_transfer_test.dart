@@ -11,12 +11,13 @@ import 'package:momentum/services/portable_backup.dart';
 import 'package:momentum/services/portable_records.dart';
 
 // Simulate document selection at the native boundary. Only the synthetic
-// plaintext staging files are kept here. Android tests cover encryption.
+// plaintext staging files are kept here. The JVM suite covers encryption.
 class _Picker {
   final key = List.filled(8, '0123abcd').join();
   final documents = <Map<String, List<int>>>[];
   int? selection = 0;
   bool cancelSecondSave = false;
+  Future<void> Function()? afterFirstSave;
 
   Future<Object?> handle(MethodCall call) async {
     if (call.method == 'newKey') return key;
@@ -27,17 +28,20 @@ class _Picker {
     if (call.method == 'save') {
       if (cancelSecondSave && documents.length == 1) return null;
       final document = <String, List<int>>{};
-      await for (final file in stage.list().where((entry) => entry is File)) {
-        document[file.uri.pathSegments.last] = await (file as File).readAsBytes();
+      await for (final file in stage.list(followLinks: false)) {
+        if (file is! File) throw StateError('Unexpected staged directory');
+        document[file.uri.pathSegments.last] = await file.readAsBytes();
       }
       documents.add(document);
+      if (documents.length == 1) await afterFirstSave?.call();
       return 'content://fixture/${documents.length}';
     }
     if (call.method == 'open') {
       final index = selection;
       if (index == null) return false;
       for (final file in documents[index].entries) {
-        await File.fromUri(stage.uri.resolve(file.key)).writeAsBytes(file.value);
+        final destination = File.fromUri(stage.uri.resolve(file.key));
+        await destination.writeAsBytes(file.value);
       }
       return true;
     }
@@ -48,7 +52,8 @@ class _Picker {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('momentum/backup');
-  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final first = DateTime(2024, 2, 29);
   final next = DateTime(2024, 3, 1);
   late Directory root;
@@ -92,7 +97,8 @@ void main() {
     receiver = PortableBackup(target, cache: () async => targetCache);
     key = await sender.newKey();
 
-    final picked = await File.fromUri(root.uri.resolve('photo')).writeAsString('fixture');
+    final picked = File.fromUri(root.uri.resolve('photo'));
+    await picked.writeAsString('fixture');
     originalPhoto = await source.persistPickedImage(picked.path);
     await source.saveUserProfile(source.getUserProfile().copyWith(
           fullName: 'Test profile',
@@ -108,7 +114,8 @@ void main() {
       ],
     );
     await source.addTask(first, moved);
-    await source.addTask(first, Task(id: 'stays', task: moved.task, dueDate: first));
+    await source.addTask(
+        first, Task(id: 'stays', task: moved.task, dueDate: first));
     await source.saveTaskChanges(moved, moved.copyWith(dueDate: next));
   });
 
@@ -124,6 +131,7 @@ void main() {
     final result = (await sender.savePair(key))!;
     expect(result.records, box(source).length);
     expect(result.images, 1);
+    expect(result.changedDuringExport, isFalse);
     expect(picker.documents, hasLength(2));
     expect(picker.documents.first, equals(picker.documents.last));
     expect(await sourceCache.list().isEmpty, isTrue);
@@ -147,8 +155,8 @@ void main() {
     expect(file.parent.path, attachments().path);
     expect(file.path, isNot(originalPhoto));
     expect(await file.readAsString(), 'fixture');
-    expect(target.getAllJourneyEntries().where((e) => e.hasImage).single.imageUrl,
-        file.path);
+    final photos = target.getAllJourneyEntries().where((e) => e.hasImage);
+    expect(photos.single.imageUrl, file.path);
     final stayed = target.findStoredTask('stays')!;
     final moved = target.findStoredTask('moved')!;
     expect(stayed.task, moved.task);
@@ -164,11 +172,35 @@ void main() {
     expect(await targetCache.list().isEmpty, isTrue);
     expect(digest(source), original);
     expect(await File(originalPhoto).readAsString(), 'fixture');
+
+    // A local-only row makes this a different planner even if all backed-up
+    // records still match. Do not describe this as an exact repeat.
+    await box(target).put('__local_fixture__', ['Keep']);
+    final edited = digest(target);
+    await expectLater(receiver.restore(key), throwsStateError);
+    expect(digest(target), edited);
+    await target.addDelegate('Local edit');
+    await restartTarget();
+    expect(target.getDelegates(), ['Local edit']);
+    expect(target.findStoredTask('moved')!.dueDate, next);
   });
 
-  test('restore refuses an occupied planner before installing photos', () async {
+  test('an edit between pickers flags both immutable copies as old', () async {
+    picker.afterFirstSave = () => source.addDelegate('New delegate');
+    final saved = (await sender.savePair(key))!;
+    expect(saved.changedDuringExport, isTrue);
+    expect(picker.documents.first, equals(picker.documents.last));
+    expect(source.getDelegates(), ['New delegate']);
+    await receiver.restore(key);
+    expect(target.getDelegates(), isEmpty);
+    expect(source.getDelegates(), ['New delegate']);
+  });
+
+  test('restore refuses an occupied planner before installing photos',
+      () async {
     await sender.savePair(key);
-    await target.addTask(first, Task(id: 'local', task: 'Keep', dueDate: first));
+    await target.addTask(
+        first, Task(id: 'local', task: 'Keep', dueDate: first));
     final before = digest(target);
     await expectLater(receiver.restore(key), throwsStateError);
     await restartTarget();
@@ -178,7 +210,8 @@ void main() {
     expect(await targetCache.list().isEmpty, isTrue);
   });
 
-  test('cancellation, failed authentication and damage leave no imports', () async {
+  test('cancellation, failed authentication and damage leave no imports',
+      () async {
     final before = digest(target);
     final original = digest(source);
     picker.cancelSecondSave = true;
@@ -198,7 +231,8 @@ void main() {
     expect(await targetCache.list().isEmpty, isTrue);
   });
 
-  test('startup rolls back a partial import before retrying the backup', () async {
+  test('startup rolls back a partial import before retrying the backup',
+      () async {
     await sender.savePair(key);
     final empty = digest(target);
     const intent = '__recovery_import_intent_v1__';
@@ -210,7 +244,11 @@ void main() {
     // Model a stop after journal flush and two writes, before the final row.
     await db.put(intent, [
       [date, null, movedTasks],
-      [categories, existing, ['Imported']],
+      [
+        categories,
+        existing,
+        ['Imported']
+      ],
       ['2024-02-29', null, box(source).get('2024-02-29')!],
     ]);
     await db.flush();
@@ -220,7 +258,8 @@ void main() {
     });
     await db.flush();
     final pending = await targetCache.createTemp('momentum_transfer_');
-    await File.fromUri(pending.uri.resolve('records.hive')).writeAsString('partial');
+    await File.fromUri(pending.uri.resolve('records.hive'))
+        .writeAsString('partial');
     final other = await targetCache.createTemp('unrelated_');
     await PortableBackup.cleanInterrupted(targetCache);
     expect(await pending.exists(), isFalse);

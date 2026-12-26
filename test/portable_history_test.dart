@@ -29,7 +29,8 @@ void main() {
       migrateHiveSchema(box, recoverPendingTaskMove: () async {});
 
   for (var schema = 0; schema <= currentHiveSchemaVersion; schema++) {
-    test('upgrade from marker $schema retains IDs across cold starts', () async {
+    test('upgrade from marker $schema retains IDs across cold starts',
+        () async {
       const bucket = '2024-02-29';
       if (schema > 0) await box.put(marker, [schema]);
       await box.put(bucket, [
@@ -52,8 +53,8 @@ void main() {
         expect(tasks.map((t) => t.id), ['id-0', 'id-1']);
         expect(tasks.map((t) => t.description),
             ['Distinct notes 0', 'Distinct notes 1']);
-        expect(PortableRecords.digest(box.toMap().cast<String, List>()),
-            expected);
+        expect(
+            PortableRecords.digest(box.toMap().cast<String, List>()), expected);
       }
     });
   }
