@@ -246,8 +246,9 @@ jobs:
             | tee ci-results/native-audit-configure.log
           query=$(jq -cn --arg commit "$LLAMA_REVISION" '{commit: $commit}')
           curl --fail --silent --show-error --max-time 30 --json "$query" https://api.osv.dev/v1/query \
-            | jq -e --arg commit "$LLAMA_REVISION" \
-              'if type == "object" and ((keys - ["vulns"]) == [])
+            | jq -es --arg commit "$LLAMA_REVISION" \
+              'if length == 1 then .[0] else error("Unexpected OSV response") end
+               | if type == "object" and ((keys - ["vulns"]) == [])
                   and (if has("vulns") then
                          (.vulns | type == "array" and all(.[]; (.id | type == "string")))
                        else true end) then
