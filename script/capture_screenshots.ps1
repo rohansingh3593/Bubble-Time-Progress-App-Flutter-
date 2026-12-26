@@ -50,7 +50,7 @@ Replace C:\MomentumFonts with an existing Inter font cache directory.
 .\script\capture_screenshots.ps1 -OutputDirectory .\screenshots\phone\review -InventoryOnly
 
 .NOTES
-Run flutter pub get before capturing. See docs/SCREENSHOTS.md for font setup and the
+Restores Flutter packages when the package configuration is missing. See docs/SCREENSHOTS.md for font setup and the
 screen inventory. Capture output includes PNGs, manifests, index.html, and
 screenshot-inventory.md.
 #>
@@ -166,6 +166,7 @@ try {
         @($Palette)
     }
     $captureThemes = if ($Theme -eq 'both') { @('light', 'dark') } else { @($Theme) }
+    $packagesReady = Test-Path -LiteralPath '.dart_tool/package_config.json' -PathType Leaf
     foreach ($capturePalette in $capturePalettes) {
         $paletteOutput = Join-Path $OutputDirectory $capturePalette
         foreach ($captureVariant in $captureThemes) {
@@ -173,11 +174,16 @@ try {
             $manifestPath = Join-Path $variantOutput 'manifest.json'
             if ($Resume -and (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
                 $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-                if (-not $manifest.captures) {
-                    throw "No completed captures in $manifestPath. Select a new output directory to retry."
+                if (-not $manifest.captures -or @($manifest.issues | Where-Object { $_ -and $_.severity -ne 'warning' }).Count -gt 0) {
+                    throw "Incomplete capture in $manifestPath. Select a new output directory to retry."
                 }
                 Write-Host "Skipping completed capture: $capturePalette / $captureVariant"
                 continue
+            }
+            if (-not $packagesReady) {
+                Import-Module -Name (Join-Path $PSScriptRoot 'LaunchChecks.psm1')
+                Initialize-MomentumFlutterPackages -ProjectRoot $projectRoot
+                $packagesReady = $true
             }
             $arguments = @(
                 '--no-version-check', '--suppress-analytics', 'test', '--no-pub', 'tool/capture_screenshots_test.dart',
@@ -185,16 +191,15 @@ try {
                 "--dart-define=CAPTURE_FONTS=$FontDirectory",
                 "--dart-define=CAPTURE_THEME=$captureVariant",
                 "--dart-define=CAPTURE_PALETTE=$capturePalette",
-                "--dart-define=CAPTURE_SCREEN=$Screen",
-                '--dart-define=MOMENTUM_CLOUD_SYNC_ENABLED=false'
+                "--dart-define=CAPTURE_SCREEN=$Screen"
             )
             & flutter @arguments
             if ($LASTEXITCODE -ne 0) {
                 throw "Capture failed for palette $capturePalette / $captureVariant. Partial output: $OutputDirectory"
             }
             $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
-            if (-not $manifest.captures) {
-                throw "No screens were captured for $capturePalette / $captureVariant. Check -Screen and $manifestPath."
+            if (-not $manifest.captures -or @($manifest.issues | Where-Object { $_ -and $_.severity -ne 'warning' }).Count -gt 0) {
+                throw "Incomplete capture for $capturePalette / $captureVariant. Check -Screen and $manifestPath."
             }
         }
     }

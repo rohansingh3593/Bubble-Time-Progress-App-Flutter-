@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -7,8 +10,28 @@ import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/screens/home_views.dart';
 import 'package:momentum/screens/day_view.dart';
 import 'package:momentum/screens/task_screen.dart';
+import 'package:momentum/screens/voice_tasks_screen.dart';
 import 'package:momentum/widgets/quick_add_task_dialog.dart';
 import 'package:momentum/widgets/task_row.dart';
+
+import 'support/hive_widget_interaction.dart';
+
+class _ObservedTaskStorage extends HiveService {
+  _ObservedTaskStorage() : super.forTesting(boxName: 'tasksBox');
+
+  final saved = Completer<void>();
+
+  @override
+  Future<void> saveTaskChanges(Task original, Task updated) async {
+    try {
+      await super.saveTaskChanges(original, updated);
+      saved.complete();
+    } catch (error, stack) {
+      saved.completeError(error, stack);
+      rethrow;
+    }
+  }
+}
 
 void main() {
   final service = HiveService.instance;
@@ -27,15 +50,18 @@ void main() {
     });
   });
 
-  Future<void> mount(WidgetTester tester, Widget child) async {
+  Future<void> mount(WidgetTester tester, Widget child,
+      {double width = 390, double textScale = 1}) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = Size(width, 844);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(
         builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(disableAnimations: true, alwaysUse24HourFormat: true),
+            data: MediaQuery.of(context).copyWith(
+                disableAnimations: true,
+                alwaysUse24HourFormat: true,
+                textScaler: TextScaler.linear(textScale)),
             child: child!),
         home: child));
     await tester.pumpAndSettle();
@@ -58,9 +84,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> save(WidgetTester tester) async {
+  Future<void> save(WidgetTester tester, {String label = 'Save task'}) async {
     await tester.runAsync(() async {
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Save task'));
+      await tester.tap(find.widgetWithText(ElevatedButton, label));
       await Future<void>.delayed(const Duration(milliseconds: 450));
     });
     await tester.pumpAndSettle();
@@ -78,6 +104,54 @@ void main() {
       hourSlot: int.parse(start.split(':').first),
       description:
           'Notes to keep\n⏰ Schedule Start: $start\n⏰ Schedule End: 10:20\n⏰ Schedule Bonus: 0');
+
+  testWidgets('task search recovers at 320 pixels with 200 percent text',
+      (tester) async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final task = Task(
+        task: 'Review delivery plan',
+        dueDate: today,
+        description: 'Check the venue\n⏰ Schedule Start: 09:35',
+        priority: 'High',
+        category: 'Work',
+        estimatedMinutes: 35);
+    await tester.runAsync(() => service.addTask(today, task));
+    await mount(tester, TaskScreen(date: today, hiveService: service),
+        width: 320, textScale: 2);
+    expect(
+        find.textContaining('High priority • Work • 35 min'), findsOneWidget);
+
+    expect(find.text('Check the venue'), findsOneWidget);
+    expect(find.textContaining('Schedule Start:'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), 'unmatched search');
+    await tester.pumpAndSettle();
+    expect(find.text('No tasks match your search'), findsOneWidget);
+    final clear = find.widgetWithText(OutlinedButton, 'Clear search');
+    await tester.ensureVisible(clear);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(find.text('Review delivery plan'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('task commands open the typed path without recording support',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await mount(tester, TaskScreen(date: DateTime.now(), hiveService: service));
+    final command = find.byTooltip('Type a command');
+    expect(command, findsOneWidget);
+    expect(
+        find.descendant(
+            of: command, matching: find.byIcon(Icons.keyboard_outlined)),
+        findsOneWidget);
+
+    await tester.tap(command);
+    await tester.pumpAndSettle();
+    expect(find.byType(VoiceTasksScreen), findsOneWidget);
+    await finish(tester);
+  });
 
   testWidgets(
       'editing keeps precise schedule and duration; removing time clears it',
@@ -135,9 +209,14 @@ void main() {
       if (ids.length == 1) throw StateError('post-write failure');
     });
     await tester.enterText(find.byType(TextField).first, 'One task only');
-    await save(tester);
-    expect(find.textContaining('Could not save'), findsOneWidget);
-    await save(tester);
+    final saveButton = find.widgetWithText(ElevatedButton, 'Save task');
+    final saveError = find.textContaining('Could not save');
+    await tapAndWaitForHive(tester, saveButton, () => tester.any(saveError),
+        expected: 'The injected post-write failure is shown');
+    expect(saveError, findsOneWidget);
+    await tapAndWaitForHive(
+        tester, saveButton, () => !tester.any(find.byType(AlertDialog)),
+        expected: 'The editor closes after retrying the task save');
     expect(ids, hasLength(2));
     expect(ids[0], ids[1]);
     expect(
@@ -145,6 +224,163 @@ void main() {
             .getTasksForDate(DateTime.now())
             .where((t) => t.task == 'One task only'),
         hasLength(1));
+    await finish(tester);
+  });
+
+  testWidgets('rapid submit starts one task save before the next frame',
+      (tester) async {
+    final pending = Completer<void>();
+    var attempts = 0;
+    await editor(tester, save: (_) {
+      attempts++;
+      return pending.future;
+    });
+    await tester.enterText(find.byType(TextField).first, 'Only once');
+    final submit = tester
+        .widget<ElevatedButton>(
+            find.widgetWithText(ElevatedButton, 'Save task'))
+        .onPressed!;
+    submit();
+    submit();
+    pending.complete();
+    await tester.pumpAndSettle();
+
+    expect(attempts, 1);
+    await finish(tester);
+  });
+
+  testWidgets('a save finishing under another route keeps that route open',
+      (tester) async {
+    final pending = Completer<void>();
+    await editor(tester, save: (_) => pending.future);
+    await tester.enterText(find.byType(TextField).first, 'Keep navigation');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Save task'));
+    final context = tester.element(find.text('Create', skipOffstage: false));
+    final navigator = Navigator.of(context);
+    unawaited(navigator.push<void>(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Another screen')))));
+    await tester.pumpAndSettle();
+    pending.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Another screen'), findsOneWidget);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await finish(tester);
+  });
+
+  testWidgets('task edit survives closed Hive storage and retries safely',
+      (tester) async {
+    final original = scheduled('Original task', '09:35');
+    await tester.runAsync(() => service.addTask(original.dueDate, original));
+    var failWrite = true;
+    await editor(tester, initial: original, save: (task) async {
+      if (!failWrite) return service.saveTaskChanges(original, task);
+      failWrite = false;
+      await Hive.box<List>('tasksBox').close();
+      try {
+        await service.saveTaskChanges(original, task);
+      } finally {
+        await service.init();
+      }
+    });
+    await tester.enterText(find.byType(TextField).first, 'Edited task');
+
+    final saveButton = find.widgetWithText(ElevatedButton, 'Save task');
+    final saveError = find.textContaining('Could not save');
+    await tapAndWaitForHive(tester, saveButton, () => tester.any(saveError),
+        expected: 'The closed-storage save failure is shown');
+    expect(find.text('Edited task'), findsOneWidget);
+    expect(saveError, findsOneWidget);
+    expect(find.text('Save task'), findsOneWidget);
+    expect(service.findStoredTask(original.id)?.task, 'Original task');
+
+    await tapAndWaitForHive(
+        tester, saveButton, () => !tester.any(find.byType(AlertDialog)),
+        expected: 'The editor closes after saving to reopened storage');
+    expect(service.findStoredTask(original.id)?.task, 'Edited task');
+    expect(
+        service
+            .getTasksForDate(original.dueDate)
+            .where((task) => task.id == original.id),
+        hasLength(1));
+    await finish(tester);
+  });
+
+  testWidgets('a failed draft instruction can retry without resaving its task',
+      (tester) async {
+    var taskWrites = 0;
+    await editor(tester, save: (task) async {
+      taskWrites++;
+      await service.addTask(task.dueDate, task);
+      await Hive.box<List>('tasksBox').close();
+    });
+    await tester.enterText(find.byType(TextField).first, 'Task with steps');
+    await tester.tap(find.text('Repeat and more options'));
+    await tester.pumpAndSettle();
+    final addInstruction = find.text('Add Instruction');
+    await tester.ensureVisible(addInstruction);
+    await tester.pumpAndSettle();
+    await tester.tap(addInstruction);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Instruction Name'), 'First step');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    final saveError = find.textContaining('Task saved. Some instructions');
+    await tapAndWaitForHive(
+        tester,
+        find.widgetWithText(ElevatedButton, 'Save task'),
+        () => tester.any(saveError),
+        expected: 'The instruction failure is shown after the task is saved');
+    expect(saveError, findsOneWidget);
+    await tester.runAsync(service.init);
+    expect(
+        service
+            .getTasksForDate(DateTime.now())
+            .where((task) => task.task == 'Task with steps'),
+        hasLength(1));
+    expect(service.getInstructions(), isEmpty);
+
+    await tapAndWaitForHive(
+        tester,
+        find.widgetWithText(ElevatedButton, 'Retry instructions'),
+        () => !tester.any(find.byType(AlertDialog)),
+        expected: 'The editor closes after saving the remaining instructions');
+    expect(taskWrites, 1);
+    expect(service.getInstructions().single.name, 'First step');
+    await finish(tester);
+  });
+
+  testWidgets('linked instruction save failure keeps its editor open for retry',
+      (tester) async {
+    final task = scheduled('Task with an instruction', '09:35');
+    await tester.runAsync(() => service.addTask(task.dueDate, task));
+    await editor(tester, initial: task);
+    final addInstruction = find.text('Add Instruction');
+    await tester.ensureVisible(addInstruction);
+    await tester.pumpAndSettle();
+    await tester.tap(addInstruction);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, 'Instruction Name'), 'Keep this');
+    await tester.runAsync(() => Hive.box<List>('tasksBox').close());
+    try {
+      await save(tester, label: 'Save');
+      expect(find.text('Add Task Instruction'), findsOneWidget);
+      expect(find.text('Keep this'), findsOneWidget);
+      expect(find.textContaining('Could not save this instruction'),
+          findsOneWidget);
+    } finally {
+      await tester.runAsync(service.init);
+    }
+    expect(service.getInstructions(), isEmpty);
+
+    await save(tester, label: 'Save');
+    expect(find.text('Add Task Instruction'), findsNothing);
+    expect(service.getInstructions().single.name, 'Keep this');
     await finish(tester);
   });
 
@@ -174,29 +410,36 @@ void main() {
   testWidgets(
       'move-to-today keeps identity and schedule and clears the overdue bucket',
       (tester) async {
+    late _ObservedTaskStorage storage;
     final today = DateUtils.dateOnly(DateTime.now());
     final task = scheduled('Move this task', '09:35',
         date: today.subtract(const Duration(days: 1)));
-    await tester.runAsync(() => service.addTask(task.dueDate, task));
+    await tester.runAsync(() async {
+      storage = _ObservedTaskStorage();
+      await storage.init();
+      await storage.addTask(task.dueDate, task);
+    });
     await mount(
         tester,
         TaskScreen(
-            date: today, hiveService: service, initialFilter: 'Overdue'));
+            date: today, hiveService: storage, initialFilter: 'Overdue'));
     await tester.runAsync(
         () => tester.tap(find.byTooltip('Actions for Move this task')));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text('Move to today'));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      // The busy indicator continuously schedules frames until the Hive write
+      // completes. Wait in real time before pumping the route animations.
+      await storage.saved.future.timeout(const Duration(seconds: 5));
     });
     await tester.pumpAndSettle();
     expect(find.byType(TaskRow), findsNothing);
-    expect(service.getTasksForDate(task.dueDate).where((t) => t.id == task.id),
+    expect(storage.getTasksForDate(task.dueDate).where((t) => t.id == task.id),
         isEmpty);
     final moved =
-        service.getTasksForDate(today).singleWhere((t) => t.id == task.id);
+        storage.getTasksForDate(today).singleWhere((t) => t.id == task.id);
     expect(moved.description, task.description);
-    expect(service.getTaskScheduledStartMinutes(moved), 575);
+    expect(storage.getTaskScheduledStartMinutes(moved), 575);
     await finish(tester);
   });
 
@@ -219,7 +462,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('Edited calendar task'), findsOneWidget);
-    expect(find.textContaining('Could not save'), findsOneWidget);
+    expect(find.textContaining('The task or subtask was removed or changed'),
+        findsOneWidget);
     await finish(tester);
   });
 

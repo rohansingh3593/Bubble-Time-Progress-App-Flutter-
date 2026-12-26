@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:momentum/main.dart';
 import 'package:momentum/models/task_model.dart';
@@ -13,12 +12,13 @@ import 'package:momentum/screens/task_screen.dart';
 import 'package:momentum/widgets/quick_add_task_dialog.dart';
 import 'package:momentum/widgets/task_row.dart';
 
+import 'support/hive_widget_interaction.dart';
+
 void main() {
   late Directory directory;
   final service = HiveService.instance;
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    GoogleFonts.config.allowRuntimeFetching = false;
     directory = await Directory.systemTemp.createTemp('momentum_ux_');
     Hive.init(directory.path);
     await service.init();
@@ -56,14 +56,11 @@ void main() {
     await tester.tap(find.text('29').last);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Add Task'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-    });
-    await tester.pumpAndSettle();
+    await tapAndWaitForHive(
+        tester,
+        find.widgetWithText(ElevatedButton, 'Add Task'),
+        () => tester.any(find.text('Task saved')),
+        expected: 'Quick add confirms the task was saved');
     expect(
         service
             .getTasksForDate(original)
@@ -211,31 +208,35 @@ void main() {
   testWidgets('journal preserves independent drafts across dates and reopening',
       (tester) async {
     final date = DateTime(2026, 10, 28);
+    final nextDate = DateTime(2026, 10, 29);
     await phone(tester);
     await tester.pumpWidget(MaterialApp(
         home: JournalView(hiveService: service, initialDate: date)));
-    await tester.runAsync(() async {
-      await tester.enterText(find.byType(TextField), 'Wednesday thoughts');
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.runAsync(() => tester.tap(find.byTooltip('Next day')));
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    final localizations = MaterialLocalizations.of(tester.element(field));
+    final firstDateLabel = find.text(localizations.formatFullDate(date));
+    final nextDateLabel = find.text(localizations.formatFullDate(nextDate));
+
+    await tester.runAsync(() => tester.enterText(field, 'Wednesday thoughts'));
+    await tapAndWaitForHive(
+      tester,
+      find.byTooltip('Next day'),
+      () => nextDateLabel.evaluate().isNotEmpty,
+      expected: 'The journal should save the draft before opening the next day',
+    );
     expect(find.text('Wednesday thoughts'), findsNothing);
-    await tester.runAsync(() async {
-      await tester.enterText(find.byType(TextField), 'Thursday thoughts');
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.runAsync(() => tester.tap(find.byTooltip('Previous day')));
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
+    expect(service.getJournalDraft(date)?['text'], 'Wednesday thoughts');
+
+    await tester.runAsync(() => tester.enterText(field, 'Thursday thoughts'));
+    await tapAndWaitForHive(
+      tester,
+      find.byTooltip('Previous day'),
+      () => firstDateLabel.evaluate().isNotEmpty,
+      expected:
+          'The journal should save the draft before returning to the previous day',
+    );
     expect(find.text('Wednesday thoughts'), findsOneWidget);
-    expect(service.getJournalDraft(date.add(const Duration(days: 1)))?['text'],
-        'Thursday thoughts');
+    expect(service.getJournalDraft(nextDate)?['text'], 'Thursday thoughts');
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(MaterialApp(
         home: JournalView(hiveService: service, initialDate: date)));
@@ -260,23 +261,23 @@ void main() {
 
     await tester.tap(find.text('Open Journal'));
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.enterText(find.byType(TextField), 'Saved reflection');
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Save reflection'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => tester.enterText(find.byType(TextField), 'Saved reflection'),
+    );
+    await tapAndWaitForHive(
+      tester,
+      find.text('Save reflection'),
+      () => find.text('Journal entry saved').evaluate().isNotEmpty,
+      expected: 'The journal should finish saving before leaving',
+    );
     expect(service.getJournalEntryForDate(date), isNotNull);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.byTooltip('Back'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pumpAndSettle();
+    await tapAndWaitForHive(
+      tester,
+      find.byTooltip('Back'),
+      () => find.text('Open Journal').evaluate().isNotEmpty,
+      expected: 'The journal should return after flushing the draft',
+    );
     expect(find.text('Open Journal'), findsOneWidget);
     expect(service.getJournalDraft(date), isNull);
 

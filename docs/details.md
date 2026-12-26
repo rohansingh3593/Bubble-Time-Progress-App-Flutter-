@@ -1,5 +1,9 @@
 # Momentum repository analysis and implementation reference
 
+> Historical reference. Backend procedures and cloud-sync results describe the
+> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
+> and [repository checks](CI.md) for the local-only branch.
+
 Current direction (2026-10-28): fully offline voice-to-task creation and edit/completion commands on Android and Windows, with Hindi, English and mixed speech. No external inference API dependency. The earlier hosted-provider AI plan is superseded by this constraint. See [offline voice implementation and validation](OFFLINE_VOICE.md).
 
 Implementation update (2026-10-28): immutable task/step IDs, Hive schema-v3 step migration, and exact positive-minute handling are now implemented. The AI tools and focus-session feature remain planned. See [verified foundation changes](details.md#j-implemented-foundations).
@@ -329,12 +333,11 @@ No dependency install or production build was performed in this task.
 The README documents these commands from backend/ in an activated Python environment:
 
 ```powershell
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-MongoDB must already be running; these commands do not install it. Use 0.0.0.0 only
-for intentional development network access; the app has no real authentication.
+Start MongoDB before the backend. Configure credentials and any development network access using the backend deployment guide (archived on `feature/future-backend`).
 For a controlled Windows test, existing script parameters support:
 
 ```powershell
@@ -448,7 +451,7 @@ Key evidence anchors for follow-up:
 - [REST and WebSocket endpoints](../backend/main.py), [payloads](../backend/models.py),
   [database initialization](../backend/database.py), [fan-out](../backend/websocket_manager.py).
 - [Current test coverage](../test/widget_test.dart), [check wrapper](../script/run.ps1),
-  [API smoke script](../script/api_test.ps1).
+  API smoke script (archived on `feature/future-backend`).
 - [Android release settings](../android/app/build.gradle.kts),
   [Android manifest](../android/app/src/main/AndroidManifest.xml),
   [macOS release entitlements](../macos/Runner/Release.entitlements).

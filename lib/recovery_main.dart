@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'main.dart' as app;
@@ -17,12 +19,28 @@ class RecoveryScreen extends StatefulWidget {
 }
 
 class _RecoveryScreenState extends State<RecoveryScreen> {
+  static const _alreadyImported =
+      'This bundle was already imported. Your restored records and archive are preserved.';
   final controller = TextEditingController();
   String result = 'Paste reviewed JSON. Your old app is not accessed.';
   bool busy = false;
 
   RecoveryImportService get service =>
       RecoveryImportService(Hive.box<List>('tasksBox'));
+
+  void _openArchive() {
+    final Map<String, List<Map>> sections;
+    try {
+      sections = service.archivedSections();
+    } catch (_) {
+      setState(() => result =
+          'Momentum could not read the recovery archive. Keep your original reviewed JSON.');
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => _RecoveryArchiveView(sections: sections),
+    ));
+  }
 
   @override
   void dispose() {
@@ -58,7 +76,10 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                         try {
                           final rows =
                               RecoveryImportService.parse(controller.text);
-                          service.plan(controller.text);
+                          if (service.plan(controller.text).isEmpty) {
+                            setState(() => result = _alreadyImported);
+                            return;
+                          }
                           final summary = rows.entries
                               .map((entry) =>
                                   '${entry.key}: ${entry.value.length}')
@@ -75,7 +96,10 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                     : () async {
                         final input = controller.text;
                         try {
-                          service.plan(input);
+                          if (service.plan(input).isEmpty) {
+                            setState(() => result = _alreadyImported);
+                            return;
+                          }
                           final confirmed = await showDialog<bool>(
                             context: context,
                             builder: (ctx) => AlertDialog(
@@ -96,6 +120,17 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                           if (confirmed != true || !mounted) return;
                           setState(() => busy = true);
                           await service.importReviewed(input);
+                          try {
+                            await HiveService.instance
+                                .refreshProductivitySnapshotsFromTasks(
+                                    onlyMissing: true);
+                          } catch (_) {
+                            if (mounted) {
+                              setState(() => result =
+                                  'Import saved. Restart Momentum to refresh productivity totals.');
+                            }
+                            return;
+                          }
                           if (mounted) {
                             setState(() => result =
                                 'Imported into recovery app. Verify against original.');
@@ -109,6 +144,10 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
                         }
                       },
                 child: const Text('Import')),
+            if (service.box.containsKey(RecoveryImportService.archiveKey))
+              TextButton(
+                  onPressed: busy ? null : _openArchive,
+                  child: const Text('View recovery archive')),
             TextButton(
                 onPressed: busy
                     ? null
@@ -120,4 +159,50 @@ class _RecoveryScreenState extends State<RecoveryScreen> {
       ),
     );
   }
+}
+
+class _RecoveryArchiveView extends StatelessWidget {
+  const _RecoveryArchiveView({required this.sections});
+
+  final Map<String, List<Map>> sections;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Recovery archive')),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+                'Reviewed records are available here for reference. Tasks and journals open in Momentum.'),
+            for (final section in sections.entries)
+              ExpansionTile(
+                title: Text(
+                    '${section.key[0].toUpperCase()}${section.key.substring(1)}'),
+                subtitle: Text('${section.value.length} records'),
+                children: [
+                  for (final record in section.value)
+                    ListTile(
+                      title: Text(record['id'] as String),
+                      onTap: () => showDialog<void>(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: Text(record['id'] as String),
+                          scrollable: true,
+                          content: SelectableText(
+                            const JsonEncoder.withIndent('  ').convert(record),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              child: const Text('Close'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      );
 }

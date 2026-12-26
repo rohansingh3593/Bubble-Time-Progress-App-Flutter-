@@ -1,0 +1,117 @@
+{
+  "environment": {
+    "kind": "emulator",
+    "device_model": "sdk_gphone64_x86_64",
+    "android_version": "17",
+    "android_api": "37",
+    "hardware": "ranchu",
+    "cpu_abis": "x86_64,arm64-v8a",
+    "system_memory": "MemTotal:        4006184 kB",
+    "network": "offline",
+    "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+    "source_state": "working-tree",
+    "build_mode": "Android NDK Release native executable",
+    "android_abi": "x86_64",
+    "android_min_api": 24,
+    "emulator_version": "37.3.10.0",
+    "emulator_profile": "Pixel 6 x86_64, 4 virtual CPUs",
+    "host_os": "Windows-11-10.0.26300-SP0",
+    "ndk": "28.2.13676358",
+    "cmake": "3.22.1",
+    "cpu_threads": 4,
+    "gpu_layers": 0,
+    "x86_avx2": false
+  },
+  "source_and_model": {
+    "llama_cpp_commit": "7b923e60af99239b876f33c192b736623ab573cf",
+    "gguf": "Qwen2.5-1.5B-Instruct Q4_K_M",
+    "model_revision": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+    "verified_model_sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+    "model_bytes": 1117320736,
+    "benchmark_binary_sha256": "99e014bbe1ee00f0a88eccaf6e7997026cc61b6bd5c159cfd3aebb514cb56f72",
+    "runtime_library_sha256": "099e0d1b3ed21a0884406617e7344b1a91139f9ca7159629bb03b320e9548183"
+  },
+  "procedure": {
+    "scope": "Candidate-only native executable on a disposable offline emulator. Model data and prompts are public synthetic test inputs.",
+    "quality_rule": "Preserve the fixture's amount and Friday deadline in valid rewrite JSON.",
+    "measured_trials_per_metric": 8,
+    "warmup_trials_per_metric": 1,
+    "timing_boundary": "Init measures model load plus context creation. Generate measures load, context creation and full rewrite.",
+    "gpu": "CPU inference only.",
+    "sampling": "Each timing starts a new process. Model file pages can be warm. Nearest-rank p95 is the maximum at eight samples.",
+    "process_resources": "One separate Toybox time -v sample per mode recorded user/system CPU and maximum resident bytes in KiB."
+  },
+  "measurements": {
+    "android_ai_init": {
+      "samples_us": [
+        291679,
+        449997,
+        338908,
+        396258,
+        439511,
+        312575,
+        270444,
+        264876
+      ],
+      "median_us": 325741.5,
+      "p95_us": 449997
+    },
+    "android_ai_generate": {
+      "samples_us": [
+        9233022,
+        9415383,
+        9343002,
+        9778470,
+        9231506,
+        10532867,
+        10459482,
+        9806113
+      ],
+      "median_us": 9596926.5,
+      "p95_us": 10532867
+    }
+  },
+  "representative_process_resources": {
+    "init": {
+      "real_seconds": 1.146969,
+      "user_cpu_seconds": 0.216998,
+      "system_cpu_seconds": 0.781195,
+      "max_rss_kib": 1228620
+    },
+    "generate": {
+      "real_seconds": 10.11926,
+      "user_cpu_seconds": 30.000345,
+      "system_cpu_seconds": 1.173702,
+      "max_rss_kib": 1263216
+    }
+  },
+  "quality": {
+    "rewrite_fact_checks_passed": 8,
+    "rewrite_recovery_after_native_cancellation": true
+  },
+  "native_cancellation": {
+    "samples_us": [
+      549658,
+      545508,
+      559071,
+      615177,
+      535858
+    ],
+    "median_us": 549658,
+    "p95_us": 615177,
+    "procedure": "Five outstanding native calls were cancelled after an 80 ms delay. Timings end when each call returns status -2.",
+    "same_process_recovery_quality_passed": true
+  },
+  "existing_flutter_acceptance_and_reliability": {
+    "passed": 19,
+    "failed": 0,
+    "scope": "Flutter fixture acceptance and lifecycle regression tests."
+  },
+  "unmeasured": [
+    "Time to first token",
+    "Token throughput",
+    "Other real native tools through the Flutter bridge",
+    "Physical Android device performance",
+    "Comparable pre-change native measurements"
+  ]
+}

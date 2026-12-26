@@ -23,6 +23,8 @@ import 'package:momentum/services/hive_service.dart';
 import 'package:momentum/widgets/task_row.dart';
 import 'package:momentum/widgets/dashboard_wallpaper_background.dart';
 
+import 'support/hive_widget_interaction.dart';
+
 void main() {
   final service = HiveService.instance;
   late Directory directory;
@@ -216,6 +218,29 @@ void main() {
     await tester.tap(find.byTooltip('Clear feature search'));
     await tester.pumpAndSettle();
     expect(find.text('Plan and act'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('More search opens language tools and preserves the search',
+      (tester) async {
+    await launch(tester);
+    await destination(tester, 'More');
+    await tester.enterText(find.byType(TextField), 'compare decisions');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Magic Todo'));
+    await tester.pumpAndSettle();
+    for (final label in ['Rewrite', 'Tone Check', 'Explain', 'Decide']) {
+      expect(find.text(label), findsWidgets);
+    }
+    final result = find.widgetWithText(ListTile, 'Magic Todo');
+    await tapAndWaitForHive(
+      tester,
+      find.byTooltip('Back'),
+      () => result.evaluate().isNotEmpty,
+      expected: 'Returning from Magic Todo restores the feature search',
+    );
+    expect(find.text('compare decisions'), findsOneWidget);
+    expect(result, findsOneWidget);
     await close(tester);
   });
 

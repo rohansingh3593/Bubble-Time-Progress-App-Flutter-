@@ -4,7 +4,9 @@ import '../fluttertemplates/ai/voice_assistant.dart';
 import '../models/task_model.dart';
 import '../models/voice_task_draft.dart';
 import '../services/hive_service.dart';
+import '../services/local_recovery.dart';
 import '../services/offline_voice_service.dart';
+import '../services/recovery_diagnostics.dart';
 import '../services/voice_task_parser.dart';
 import '../services/voice_task_service.dart';
 import '../widgets/quick_add_task_dialog.dart';
@@ -45,6 +47,7 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
   }
 
   void _analyse() {
+    FocusScope.of(context).unfocus();
     try {
       final drafts =
           VoiceTaskParser().parse(_transcript.text, now: DateTime.now());
@@ -79,15 +82,21 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
             .where((task) => task.id == _selected[draft.id])
             .toList();
         if (candidates.length != 1) {
-          throw StateError(
-              'Select the exact task before reviewing this command.');
+          setState(() =>
+              _error = 'Select the exact task before reviewing this command.');
+          return;
         }
         source = candidates.single;
       }
       final fingerprint = source == null ? null : _tasks.fingerprint(source);
       final preview =
           _tasks.preview(draft, source: source, now: DateTime.now());
-      Task? reviewed;
+      Future<void> apply(Task reviewed) async {
+        if (!mounted) throw StaleTaskReference();
+        await _tasks.apply(draft, reviewed,
+            source: source, expectedFingerprint: fingerprint);
+      }
+
       if (source?.repeatTask == true &&
           draft.action == VoiceTaskAction.complete) {
         final confirm = await showDialog<bool>(
@@ -104,9 +113,10 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
                         child: const Text('Confirm completion')),
                   ],
                 ));
-        if (confirm == true) reviewed = preview;
+        if (confirm != true || !mounted) return;
+        await apply(preview);
       } else {
-        reviewed = await showTaskFormDialog(
+        final reviewed = await showTaskFormDialog(
           context,
           date: preview.dueDate,
           initialTask: preview,
@@ -115,14 +125,17 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
           actionLabel: draft.action == VoiceTaskAction.complete
               ? 'Confirm completion'
               : 'Save task',
+          onSave: apply,
         );
+        if (reviewed == null) return;
       }
-      if (reviewed == null || !mounted) return;
-      await _tasks.apply(draft, reviewed,
-          source: source, expectedFingerprint: fingerprint);
       if (mounted) setState(() => _saved.add(draft.id));
-    } catch (error) {
-      if (mounted) setState(() => _error = _message(error));
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('voice.task.review', error, stackTrace);
+      if (mounted) {
+        setState(() => _error = localWriteMessage(
+            error, 'Could not save this command. Review it and try again.'));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -143,17 +156,24 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
   @override
   Widget build(BuildContext context) {
     final ready = !_voiceBusy && !_saving;
+    final recordingSupported =
+        widget.capture != null || OfflineVoiceService.recordingSupported;
     return PopScope(
         canPop: !_saving,
         child: Scaffold(
-          appBar: AppBar(title: const Text('Offline voice tasks')),
+          appBar: AppBar(
+              title: Text(recordingSupported
+                  ? 'Offline voice tasks'
+                  : 'Typed task commands')),
           body: Center(
               child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
             child: ListView(padding: const EdgeInsets.all(16), children: [
-              const Text(
-                  'Record in Hindi, English, or both. Audio stays on this device.'),
-              const SizedBox(height: 16),
+              if (recordingSupported) ...[
+                const Text(
+                    'Record in Hindi, English, or both. Audio stays on this device.'),
+                const SizedBox(height: 16),
+              ],
               VoiceAssistant(
                 capture: widget.capture,
                 enabled: !_saving,
@@ -166,11 +186,19 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
                 enabled: ready,
                 minLines: 3,
                 maxLines: 7,
-                decoration: const InputDecoration(
-                    labelText: 'Transcript',
-                    hintText: 'Type or edit your command'),
+                decoration: InputDecoration(
+                  labelText: recordingSupported ? 'Transcript' : 'Task command',
+                  hintText: recordingSupported
+                      ? 'Type or edit your command'
+                      : 'Type a task command',
+                ),
                 onChanged: (_) {
-                  if (_drafts.isNotEmpty) setState(() => _drafts = []);
+                  if (_drafts.isNotEmpty || _error != null) {
+                    setState(() {
+                      _drafts = [];
+                      _error = null;
+                    });
+                  }
                 },
               ),
               const SizedBox(height: 8),
@@ -190,17 +218,31 @@ class _VoiceTasksScreenState extends State<VoiceTasksScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
+              FilledButton.icon(
                   onPressed: ready ? _analyse : null,
                   icon: const Icon(Icons.playlist_add_check),
                   label: const Text('Analyse command')),
-              if (_error != null)
+              if (_error case final error?)
                 Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(_error!,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(error,
                         key: const ValueKey('voice_error'),
                         style: TextStyle(
-                            color: Theme.of(context).colorScheme.error))),
+                            color: Theme.of(context).colorScheme.error)),
+                  ),
+                ),
+              if (_drafts.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                  child: Semantics(
+                    header: true,
+                    liveRegion: true,
+                    child: Text('Review commands',
+                        style: Theme.of(context).textTheme.titleMedium),
+                  ),
+                ),
               ..._drafts.map((draft) => _draftCard(draft, ready)),
             ]),
           )),

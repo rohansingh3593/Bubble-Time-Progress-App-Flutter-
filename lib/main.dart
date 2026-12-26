@@ -1,11 +1,17 @@
 import 'dart:async';
-import 'dart:io' show FileSystemException;
+import 'dart:io' show Platform;
+import 'dart:ui' show PlatformDispatcher;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 import 'models/motivation_motto.dart';
 import 'services/hive_service.dart';
+import 'services/local_web_controller.dart';
+import 'screens/local_web_view.dart';
 import 'services/hive_migration_backup.dart';
+import 'services/local_recovery.dart';
+import 'services/recovery_diagnostics.dart';
 import 'screens/productivity_timeline_view.dart';
 import 'constants/dashboard_themes.dart';
 import 'utils/text_formatters.dart';
@@ -15,61 +21,155 @@ import 'screens/home_views.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  _configureFlutterFrameworkErrorFiltering();
-  await runWithMomentumStorage(() => MyApp(hiveService: HiveService.instance));
+  FlutterError.onError = (details) => recordRecoveryFailure(
+        'flutter.framework',
+        details.exception,
+        details.stack,
+        severity: RecoverySeverity.unexpected,
+      );
+  PlatformDispatcher.instance.onError = (error, stackTrace) {
+    recordRecoveryFailure('flutter.async', error, stackTrace,
+        severity: RecoverySeverity.unexpected);
+    return true;
+  };
+  ErrorWidget.builder = (_) => const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: Text('This view could not open. Go back or restart Momentum.'),
+        ),
+      );
+  await runWithMomentumStorage(() {
+    // Read the initial preferences inside the guarded startup boundary.
+    final storage = HiveService.instance;
+    storage.getDashboardPalette();
+    storage.getAppFontFamily();
+    storage.getAppFontScale();
+    storage.getAppFontWeight();
+    storage.getStartScreen();
+    return MyApp(hiveService: storage);
+  });
+}
+
+Future<void> _initializeStorage() async {
+  final path = kIsWeb ? null : (await getApplicationDocumentsDirectory()).path;
+  if (path != null) Hive.init(path);
+  await HiveService.instance.init(storagePath: path);
 }
 
 Future<void> runWithMomentumStorage(Widget Function() buildApp) async {
-  try {
-    await Hive.initFlutter();
-    await HiveService.instance.init();
-    runApp(buildApp());
-  } catch (error) {
-    if (error is! HiveMigrationException &&
-        error is! HiveError &&
-        error is! FileSystemException) {
-      rethrow;
+  runApp(MomentumStartup(initialize: _initializeStorage, buildApp: buildApp));
+}
+
+class MomentumStartup extends StatefulWidget {
+  const MomentumStartup({
+    super.key,
+    required this.initialize,
+    required this.buildApp,
+    this.waitLimit = const Duration(seconds: 20),
+  });
+
+  final Future<void> Function() initialize;
+  final Widget Function() buildApp;
+  final Duration waitLimit;
+
+  @override
+  State<MomentumStartup> createState() => _MomentumStartupState();
+}
+
+class _MomentumStartupState extends State<MomentumStartup> {
+  Timer? _deadline;
+  Widget? _app;
+  String? _message;
+  bool _pending = false;
+  bool _retry = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    if (_pending) return;
+    setState(() {
+      _pending = true;
+      _message = null;
+      _retry = false;
+    });
+    _deadline = Timer(widget.waitLimit, () {
+      if (!mounted) return;
+      setState(() => _message =
+          'Opening local data is taking longer than expected. Wait for it to finish, or close and reopen Momentum.');
+    });
+    var storageOpened = false;
+    try {
+      await widget.initialize();
+      storageOpened = true;
+      if (!mounted) return;
+      final app = widget.buildApp();
+      setState(() => _app = app);
+    } catch (error, stackTrace) {
+      recordRecoveryFailure(
+        storageOpened ? 'startup.preferences' : 'startup.storage',
+        error,
+        stackTrace,
+        severity: storageOpened || error is HiveSchemaVersionException
+            ? RecoverySeverity.fatal
+            : RecoverySeverity.recoverable,
+        category: switch (error) {
+          HiveSchemaVersionException() => 'unsupported_schema',
+          _ when isStorageFull(error) => 'storage_full',
+          HiveMigrationException() => 'migration_or_recovery_required',
+          _ => storageOpened ? 'preferences_failed' : 'open_failed',
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _retry = !storageOpened && error is! HiveSchemaVersionException;
+        _message = switch (error) {
+          HiveSchemaVersionException() => error.message,
+          _ when isStorageFull(error) => storageFullMessage,
+          HiveMigrationException() => error.message,
+          _ when storageOpened =>
+            'Momentum opened your local data but could not load the app. Close and reopen Momentum. If this repeats, keep your data and consult the storage recovery guide.',
+          _ =>
+            'Momentum could not open your local data. Close other Momentum windows, check available storage, then try again.',
+        };
+      });
+    } finally {
+      _deadline?.cancel();
+      if (mounted) setState(() => _pending = false);
     }
-    runApp(MaterialApp(
-      home: Scaffold(
-        appBar: AppBar(title: const Text('Momentum storage')),
-        body: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  }
+
+  @override
+  void dispose() {
+    _deadline?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _app ??
+      MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(title: const Text('Momentum storage')),
+          body: ListView(
+            padding: const EdgeInsets.all(24),
             children: [
-              Text(error is HiveMigrationException
-                  ? error.message
-                  : 'Momentum could not open or back up your database.'),
-              const SizedBox(height: 12),
-              const Text(
-                  'Keep your app data. Check available storage or use a compatible Momentum version before retrying.'),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () => runWithMomentumStorage(buildApp),
-                child: const Text('Try again'),
-              ),
+              if (_message case final message?)
+                Semantics(liveRegion: true, child: Text(message))
+              else
+                const LinearProgressIndicator(
+                    semanticsLabel: 'Opening local data'),
+              if (_retry && !_pending) ...[
+                const SizedBox(height: 12),
+                FilledButton(onPressed: _start, child: const Text('Try again')),
+              ],
             ],
           ),
         ),
-      ),
-    ));
-  }
-}
-
-void _configureFlutterFrameworkErrorFiltering() {
-  final defaultOnError = FlutterError.onError;
-  FlutterError.onError = (FlutterErrorDetails details) {
-    final message = details.exceptionAsString();
-    final library = details.library?.toLowerCase() ?? '';
-    final isWindowsAltKeyFrameworkNoise = library.contains('services') &&
-        message.contains('Attempted to send a key down event') &&
-        message.contains('keysPressed');
-
-    if (isWindowsAltKeyFrameworkNoise) return;
-
-    defaultOnError?.call(details);
-  };
+      );
 }
 
 class MyApp extends StatelessWidget {
@@ -77,29 +177,6 @@ class MyApp extends StatelessWidget {
   final String? fontFamilyOverride;
 
   const MyApp({super.key, required this.hiveService, this.fontFamilyOverride});
-
-  TextTheme _googleFontTextTheme(AppFontFamily fontFamily, TextTheme base) {
-    TextStyle font(TextStyle? style) =>
-        GoogleFonts.getFont(fontFamily.familyName, textStyle: style);
-
-    return TextTheme(
-      displayLarge: font(base.displayLarge),
-      displayMedium: font(base.displayMedium),
-      displaySmall: font(base.displaySmall),
-      headlineLarge: font(base.headlineLarge),
-      headlineMedium: font(base.headlineMedium),
-      headlineSmall: font(base.headlineSmall),
-      titleLarge: font(base.titleLarge),
-      titleMedium: font(base.titleMedium),
-      titleSmall: font(base.titleSmall),
-      bodyLarge: font(base.bodyLarge),
-      bodyMedium: font(base.bodyMedium),
-      bodySmall: font(base.bodySmall),
-      labelLarge: font(base.labelLarge),
-      labelMedium: font(base.labelMedium),
-      labelSmall: font(base.labelSmall),
-    );
-  }
 
   TextTheme _textThemeFor(
     DashboardThemeStyle style, {
@@ -109,10 +186,10 @@ class MyApp extends StatelessWidget {
     final baseMaterial =
         ThemeData(brightness: style.dark ? Brightness.dark : Brightness.light)
             .textTheme;
-    final base = fontFamilyOverride == null
-        ? _googleFontTextTheme(fontFamily, baseMaterial)
-        : baseMaterial.apply(fontFamily: fontFamilyOverride);
-    final initial = base.apply(
+    final initial = baseMaterial.apply(
+      fontFamily: fontFamilyOverride ?? fontFamily.familyName,
+      // Poppins includes Devanagari for Hindi text and voice transcripts.
+      fontFamilyFallback: const ['Poppins'],
       bodyColor: style.textPrimary,
       displayColor: style.textPrimary,
     );
@@ -320,16 +397,21 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
+  late final LocalWebController? _localWeb = !kIsWeb && Platform.isAndroid
+      ? LocalWebController(widget.hiveService)
+      : null;
   int _selectedIndex = 0;
   final _navigators = List.generate(4, (_) => GlobalKey<NavigatorState>());
   final _visited = <int>{};
   final _canGoBack = List.filled(4, false);
   Timer? _mottoTimer;
   bool _mottoDialogOpen = false;
-  DateTime? _mottoSnoozedUntil;
-  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
   Listenable? _mottoStorageListenable;
   String? _mottoReminderSignature;
+
+  bool get _appIsActive =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
   @override
   void initState() {
     super.initState();
@@ -344,27 +426,36 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _localWeb?.dispose();
     _mottoStorageListenable?.removeListener(_handleMottoStorageChanged);
     _mottoTimer?.cancel();
     super.dispose();
   }
 
   @override
+  void didHaveMemoryPressure() => recordMemoryPressure();
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _lifecycleState = state;
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _localWeb?.stop(
+          'Sharing stopped because Momentum was hidden or the phone was locked.');
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(_flushLocalStorage());
     }
-    if (state == AppLifecycleState.resumed) _scheduleMottoReminder();
+    _scheduleMottoReminder();
   }
 
   Future<void> _flushLocalStorage() async {
     try {
       await widget.hiveService.flush();
-    } catch (error) {
-      debugPrint('Could not flush local storage: $error');
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('storage.flush', error, stackTrace);
     }
   }
 
@@ -381,28 +472,27 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         .where((motto) => motto.enabled)
         .map((motto) => motto.id)
         .join(',');
-    return '${settings.popupEnabled}|${settings.frequencyMinutes}|${settings.activeOnly}|$activeMottoIds';
+    return '${settings.popupEnabled}|${settings.effectiveFrequencyMinutes}|$activeMottoIds';
   }
 
   void _scheduleMottoReminder() {
     _mottoTimer?.cancel();
+    if (!mounted || !_appIsActive || _mottoDialogOpen) return;
     _mottoReminderSignature = _currentMottoReminderSignature();
     final settings = widget.hiveService.getMottoReminderSettings();
     if (!settings.popupEnabled ||
         widget.hiveService.getNextMotivationMotto() == null) {
       return;
     }
-    var interval = Duration(minutes: settings.frequencyMinutes.clamp(15, 120));
-    final snooze = _mottoSnoozedUntil?.difference(DateTime.now());
-    if (snooze != null && snooze > interval) interval = snooze;
-    _mottoTimer = Timer(interval, _showMottoReminderIfReady);
+    final interval = Duration(minutes: settings.effectiveFrequencyMinutes);
+    _mottoTimer = Timer(interval, () => unawaited(_showMottoReminderIfReady()));
   }
 
   Future<void> _showMottoReminderIfReady() async {
+    if (!mounted || !_appIsActive || _mottoDialogOpen) return;
     final settings = widget.hiveService.getMottoReminderSettings();
-    if (!mounted || !settings.popupEnabled) return;
-    if (_lifecycleState != AppLifecycleState.resumed ||
-        _canGoBack[_selectedIndex] ||
+    if (!settings.popupEnabled) return;
+    if (_canGoBack[_selectedIndex] ||
         ModalRoute.of(context)?.isCurrent != true ||
         FocusManager.instance.primaryFocus?.context
                 ?.findAncestorWidgetOfExactType<EditableText>() !=
@@ -411,81 +501,21 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       return;
     }
     final motto = widget.hiveService.getNextMotivationMotto();
-    if (motto == null || _mottoDialogOpen) {
+    if (motto == null) {
       _scheduleMottoReminder();
       return;
     }
     _mottoDialogOpen = true;
-    await _showMottoDialog(motto);
-    _mottoDialogOpen = false;
-    _scheduleMottoReminder();
-  }
-
-  Future<void> _showMottoDialog(MotivationMotto initialMotto) async {
-    MotivationMotto current = initialMotto;
-    await widget.hiveService.markMotivationMottoShown(current.id);
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final dashboardStyle = DashboardThemeStyle.of(
-              widget.hiveService.getDashboardTheme(),
-              palette: widget.hiveService.getDashboardPalette());
-          return AlertDialog(
-            title: const Text('💡 Daily Motivation'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(current.quote,
-                    style: TextStyle(
-                        color: dashboardStyle.textPrimary,
-                        fontSize: responsiveFont(context, 18),
-                        fontWeight: FontWeight.w700,
-                        height: 1.2)),
-                if (current.author.trim().isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text('— ${toTitleCase(current.author.trim())}',
-                      style: TextStyle(
-                          color: dashboardStyle.textMuted,
-                          fontStyle: FontStyle.italic,
-                          fontWeight: FontWeight.w700)),
-                ],
-                const SizedBox(height: 12),
-                Text(
-                    toTitleCaseMetadata([
-                      current.category,
-                      current.enabled ? 'Active' : 'Disabled'
-                    ]),
-                    style: TextStyle(
-                        color: dashboardStyle.textMuted,
-                        fontSize: responsiveFont(context, 12),
-                        fontWeight: FontWeight.w500)),
-              ],
-            ),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Close')),
-              TextButton(
-                onPressed: () async {
-                  final next = widget.hiveService
-                      .getNextMotivationMotto(excludeId: current.id);
-                  if (next == null) return;
-                  await widget.hiveService.markMotivationMottoShown(next.id);
-                  setDialogState(() => current = next);
-                },
-                child: const Text('Next Quote'),
-              ),
-              ElevatedButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Got It')),
-            ],
-          );
-        },
-      ),
-    );
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _MottoReminderDialog(
+            hiveService: widget.hiveService, initialMotto: motto),
+      );
+    } finally {
+      _mottoDialogOpen = false;
+      if (mounted) _scheduleMottoReminder();
+    }
   }
 
   @override
@@ -517,7 +547,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                           1 => PlanView(service: widget.hiveService),
                           2 => ProductivityTimelineView(
                               hiveService: widget.hiveService),
-                          _ => MoreView(service: widget.hiveService),
+                          _ => MoreView(
+                              service: widget.hiveService, localWeb: _localWeb),
                         },
                       ),
                     ),
@@ -590,12 +621,16 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                 ),
               ),
             ]),
-            bottomNavigationBar: wide
-                ? null
-                : NavigationBar(
-                    selectedIndex: _selectedIndex,
-                    onDestinationSelected: _selectDestination,
-                    destinations: const [
+            bottomNavigationBar: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_localWeb case final controller?)
+                  LocalWebBar(controller: controller),
+                if (!wide)
+                  NavigationBar(
+                      selectedIndex: _selectedIndex,
+                      onDestinationSelected: _selectDestination,
+                      destinations: const [
                         NavigationDestination(
                             icon: Icon(Icons.today_outlined), label: 'Today'),
                         NavigationDestination(
@@ -607,6 +642,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                         NavigationDestination(
                             icon: Icon(Icons.grid_view), label: 'More'),
                       ]),
+              ],
+            ),
           ));
     });
   }
@@ -618,6 +655,113 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       _selectedIndex = index;
       _visited.add(index);
     });
+  }
+}
+
+class _MottoReminderDialog extends StatefulWidget {
+  const _MottoReminderDialog(
+      {required this.hiveService, required this.initialMotto});
+
+  final HiveService hiveService;
+  final MotivationMotto initialMotto;
+
+  @override
+  State<_MottoReminderDialog> createState() => _MottoReminderDialogState();
+}
+
+class _MottoReminderDialogState extends State<_MottoReminderDialog> {
+  late MotivationMotto _current;
+  MotivationMotto? _retryMotto;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _current = widget.initialMotto;
+    unawaited(_recordShown(_current));
+  }
+
+  Future<void> _recordShown(MotivationMotto motto) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _retryMotto = null;
+    });
+    try {
+      await widget.hiveService.markMotivationMottoShown(motto.id);
+      if (mounted) _current = motto;
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('reminder.record_shown', error, stackTrace);
+      if (mounted) _retryMotto = motto;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _showNext() async {
+    if (_saving || _retryMotto != null) return;
+    final next =
+        widget.hiveService.getNextMotivationMotto(excludeId: _current.id);
+    if (next != null) await _recordShown(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DashboardThemeStyle.of(widget.hiveService.getDashboardTheme(),
+        palette: widget.hiveService.getDashboardPalette());
+    final retry = _retryMotto;
+    return AlertDialog(
+      title: const Text('💡 Daily Motivation'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_current.quote,
+                style: TextStyle(
+                    color: style.textPrimary,
+                    fontSize: responsiveFont(context, 18),
+                    fontWeight: FontWeight.w700,
+                    height: 1.2)),
+            if (_current.author.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('— ${toTitleCase(_current.author.trim())}',
+                  style: TextStyle(
+                      color: style.textMuted,
+                      fontStyle: FontStyle.italic,
+                      fontWeight: FontWeight.w700)),
+            ],
+            const SizedBox(height: 12),
+            Text(
+                toTitleCaseMetadata([
+                  _current.category,
+                  _current.enabled ? 'Active' : 'Disabled',
+                ]),
+                style: TextStyle(
+                    color: style.textMuted,
+                    fontSize: responsiveFont(context, 12),
+                    fontWeight: FontWeight.w500)),
+            if (retry != null)
+              const Text('Could not save reminder history. Please retry.'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close')),
+        if (retry != null)
+          TextButton(
+              onPressed: () => _recordShown(retry), child: const Text('Retry'))
+        else
+          TextButton(
+              onPressed: _saving ? null : _showNext,
+              child: const Text('Next Quote')),
+        ElevatedButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Got It')),
+      ],
+    );
   }
 }
 

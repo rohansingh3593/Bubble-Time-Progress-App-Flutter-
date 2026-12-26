@@ -34,8 +34,13 @@ def adb(args, *parts):
     return subprocess.run(cmd + list(parts), check=True, capture_output=True, timeout=60).stdout
 
 def visible_nodes(xml):
+    if isinstance(xml, bytes):
+        xml = xml.decode("utf-8-sig")
+    if "<!DOCTYPE" in xml or "<!ENTITY" in xml:
+        raise ValueError("Android UI captures must not contain a document type or entities.")
     nodes = []
-    for node in ET.fromstring(xml).iter("node"):
+    # The capture parser accepts UTF-8 with no DTD or entity declarations.
+    for node in ET.fromstring(xml).iter("node"):  # nosec B314
         if node.get("package") != PACKAGE:
             continue
         fields = {k: node.get(k, "") for k in

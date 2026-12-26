@@ -47,10 +47,10 @@ Identical task titles on a date are not assumed to be duplicates.
 ## Build separately
 
 Prepare the offline voice assets. Use a persistent backed-up signing key for
-the recovery package. Configure `MOMENTUM_KEYSTORE_PATH`,
-`MOMENTUM_KEY_ALIAS`, `MOMENTUM_KEYSTORE_PASSWORD`, and `MOMENTUM_KEY_PASSWORD`
+the recovery package. Configure `MOMENTUM_RECOVERY_KEYSTORE_PATH`,
+`MOMENTUM_RECOVERY_KEY_ALIAS`, `MOMENTUM_RECOVERY_KEYSTORE_PASSWORD`, and `MOMENTUM_RECOVERY_KEY_PASSWORD`
 in the build environment. The keystore defaults to PKCS12 and
-`MOMENTUM_KEYSTORE_TYPE` can select JKS. Keep cloud sync disabled.
+`MOMENTUM_RECOVERY_KEYSTORE_TYPE` can select JKS. Use the same signer if a recovery installation already exists.
 
     flutter pub get
     flutter build apk --flavor recovery --release --target lib/recovery_main.dart
@@ -61,9 +61,15 @@ explicit approval. Paste reviewed-import.json using a trusted local workflow,
 Validate, then Import. It rejects previously imported IDs, existing journal
 dates or existing recovery archive. Writes only to its own Hive box.
 Recovery entrypoint appears on each launch; Open Momentum shows normal UI.
-Ordinary I/O errors attempt rollback; power loss is not transaction-safe.
-Keep reviewed JSON independently backed up. Productivity may be recomputed
-and is NOT claimed to match old data. Startup dedupe skips imported IDs.
+After import, open **View recovery archive** to inspect the reviewed reward,
+productivity, instruction and settings records in this app. Expand a section
+and select a record to see its stored fields and evidence references. Open
+Momentum to see active tasks and journals.
+
+Keep the reviewed JSON in an independent private backup. If an import is
+interrupted, reopen Momentum Recovery so the import journal can roll back the
+partial writes before you retry. Productivity totals may be recomputed from
+the restored records. Startup dedupe skips imported IDs.
 
 ## Tests
 

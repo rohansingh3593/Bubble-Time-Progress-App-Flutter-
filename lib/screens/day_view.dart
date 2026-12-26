@@ -1,16 +1,17 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'voice_tasks_screen.dart';
 import '../widgets/quick_add_task_dialog.dart';
+import '../widgets/task_command_button.dart';
 import '../widgets/task_row.dart';
-import '../widgets/routine_occurrence_dialog.dart';
 import '../widgets/period_progress_bubble_map.dart';
 import '../services/hive_service.dart';
 import '../models/journal_entry.dart';
 import '../models/task_model.dart';
 import '../constants/dashboard_themes.dart';
+import '../utils/calendar_dates.dart';
 import '../utils/task_time_utils.dart';
+import 'calendar_task_editor.dart';
 import 'journal_view.dart';
 import '../utils/text_formatters.dart';
 
@@ -55,14 +56,14 @@ class _DayViewState extends State<DayView> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialDate != null &&
         widget.initialDate != oldWidget.initialDate) {
-      _currentDay = widget.initialDate!;
+      _currentDay = clampCalendarDate(widget.initialDate!);
     }
   }
 
   @override
   void initState() {
     super.initState();
-    _currentDay = widget.initialDate ?? DateTime.now();
+    _currentDay = clampCalendarDate(widget.initialDate ?? DateTime.now());
     _scheduleClockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() => _scheduleNow = DateTime.now());
     });
@@ -81,77 +82,18 @@ class _DayViewState extends State<DayView> {
     return '${hour - 12} PM';
   }
 
-  void _openJournalForTask(Task task) {
-    Navigator.of(context).push(
-      JournalView.route(
-          hiveService: widget.hiveService, initialDate: task.dueDate),
-    );
-  }
-
   void _openJournalForDate(DateTime date) {
     Navigator.of(context).push(
       JournalView.route(hiveService: widget.hiveService, initialDate: date),
     );
   }
 
-  Future<void> _editTask(Task task) async {
-    if (isRoutineTask(task) ||
-        hasTaskLinkedInstructions(widget.hiveService, task)) {
-      final action = await showRoutineOccurrenceDialog(
-          context: context, task: task, hiveService: widget.hiveService);
-      if (!mounted ||
-          action == null ||
-          action == RoutineOccurrenceAction.close) {
-        return;
-      }
-
-      switch (action) {
-        case RoutineOccurrenceAction.openJournal:
-          _openJournalForTask(task);
-          return;
-        case RoutineOccurrenceAction.disableRoutine:
-          await widget.hiveService
-              .setRecurringTaskEnabledByReference(task, false);
-          return;
-        case RoutineOccurrenceAction.editDetails:
-          await showTaskFormDialog(
-            context,
-            date: task.dueDate,
-            initialTask: task,
-            title: isRoutineTask(task)
-                ? 'Edit Routine Details'
-                : 'View Task Details',
-            actionLabel: isRoutineTask(task) ? 'Save Routine' : 'Save Task',
-            onSave: (edited) =>
-                widget.hiveService.saveTaskChanges(task, edited),
-          );
-          return;
-        case RoutineOccurrenceAction.missOccurrence:
-          final updated = task.copyWith(done: false, status: 'Missed');
-          await widget.hiveService.updateTaskByReference(task, updated);
-          return;
-        case RoutineOccurrenceAction.completeOccurrence:
-          final updated = task.copyWith(done: true, status: 'Completed');
-          await widget.hiveService.updateTaskByReference(task, updated);
-          return;
-        case RoutineOccurrenceAction.close:
-          return;
-      }
-    }
-
-    await showTaskFormDialog(
-      context,
-      date: _currentDay,
-      initialTask: task,
-      title: 'Update Task',
-      actionLabel: 'Save Task',
-      onSave: (updated) => widget.hiveService.saveTaskChanges(task, updated),
-      onRestore: () => widget.hiveService.addTask(task.dueDate, task),
-      onDelete: () async {
-        await widget.hiveService.deleteTaskByReference(task);
-      },
-    );
-  }
+  Future<void> _editTask(Task task) => showCalendarTaskEditor(
+        context,
+        hiveService: widget.hiveService,
+        task: task,
+        initialDate: _currentDay,
+      );
 
   Map<String, double> _calculateMatrix(List<Task> tasks) {
     final visibleTasks =
@@ -227,11 +169,16 @@ class _DayViewState extends State<DayView> {
   DateTime _dateOnly(DateTime date) =>
       DateTime(date.year, date.month, date.day);
 
+  void _goToDay(DateTime date) {
+    setState(() => _currentDay = date);
+    widget.onDateChanged?.call(date);
+  }
+
   bool _sameDate(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
   String _taskOccurrenceKey(Task task) {
-    return '${task.task.trim().toLowerCase()}|${task.category.trim().toLowerCase()}|${task.repeatFrequency?.trim().toLowerCase() ?? ''}';
+    return task.recurringSeriesKey;
   }
 
   bool _routineOccursOnDay(Task task, DateTime day) {
@@ -614,19 +561,15 @@ class _DayViewState extends State<DayView> {
         _currentDay.month == now.month &&
         _currentDay.day == now.day;
     final isPastDay = _currentDay.isBefore(todayStart);
+    final previousDay = addCalendarDays(_currentDay, -1);
+    final nextDay = addCalendarDays(_currentDay, 1);
 
     return Scaffold(
       appBar: !widget.showPeriodControls
           ? null
           : AppBar(
               actions: [
-                IconButton(
-                    tooltip: 'Add by voice',
-                    icon: const Icon(Icons.mic),
-                    onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                            builder: (_) => VoiceTasksScreen(
-                                hiveService: widget.hiveService))))
+                TaskCommandButton(service: widget.hiveService),
               ],
               title: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -634,11 +577,9 @@ class _DayViewState extends State<DayView> {
                   IconButton(
                     tooltip: 'Previous day',
                     icon: const Icon(Icons.chevron_left),
-                    onPressed: () {
-                      setState(() => _currentDay =
-                          _currentDay.subtract(const Duration(days: 1)));
-                      widget.onDateChanged?.call(_currentDay);
-                    },
+                    onPressed: isSupportedCalendarDate(previousDay)
+                        ? () => _goToDay(previousDay)
+                        : null,
                   ),
                   Expanded(
                       child: Text(
@@ -647,11 +588,9 @@ class _DayViewState extends State<DayView> {
                   IconButton(
                     tooltip: 'Next day',
                     icon: const Icon(Icons.chevron_right),
-                    onPressed: () {
-                      setState(() => _currentDay =
-                          _currentDay.add(const Duration(days: 1)));
-                      widget.onDateChanged?.call(_currentDay);
-                    },
+                    onPressed: isSupportedCalendarDate(nextDay)
+                        ? () => _goToDay(nextDay)
+                        : null,
                   ),
                 ],
               ),
@@ -1456,7 +1395,7 @@ class _DayViewState extends State<DayView> {
   }
 
   String _taskSubtitle(Task task) {
-    final phases = taskSteps(task);
+    final phases = taskLeafSteps(taskSteps(task));
     if (!task.repeatTask && phases.isNotEmpty) {
       final completed = phases.where((phase) => phase.isCompleted).length;
       TaskPhaseInfo? nextPhase;

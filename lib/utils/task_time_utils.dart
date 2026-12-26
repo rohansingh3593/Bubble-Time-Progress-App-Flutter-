@@ -4,6 +4,10 @@ import '../models/task_step.dart';
 const List<int> taskDurationOptions = [5, 10, 15, 30, 45, 60, 75, 90, 105, 120];
 const int defaultTaskDurationMinutes = 15;
 const String taskPhaseMarker = '---PHASES---';
+const String legacyScheduledTimeMarker = '⏰ Scheduled:';
+const String scheduleStartMarker = '⏰ Schedule Start:';
+const String scheduleEndMarker = '⏰ Schedule End:';
+const String scheduleBonusMarker = '⏰ Schedule Bonus:';
 
 // Compatibility name for callers that present phases rather than steps.
 typedef TaskPhaseInfo = TaskStep;
@@ -24,6 +28,39 @@ List<int> taskDurationChoices(int current) =>
 /// Structured steps are authoritative, even when the list is empty.
 List<TaskStep> taskSteps(Task task) =>
     task.steps ?? parseTaskPhases(task.description, idPrefix: task.id);
+
+/// Grouping steps describe work. Only leaves contribute time or rewards.
+List<TaskStep> taskLeafSteps(Iterable<TaskStep> steps) {
+  final parents = steps.map((step) => step.parentId).nonNulls.toSet();
+  return steps.where((step) => !parents.contains(step.id)).toList();
+}
+
+/// Display a hierarchy in sibling order even after edits by a flat editor.
+List<({TaskStep step, int depth})> taskStepTree(List<TaskStep> steps) {
+  final ids = steps.map((step) => step.id).toSet();
+  final children = <String?, List<TaskStep>>{};
+  for (final step in steps) {
+    (children[ids.contains(step.parentId) ? step.parentId : null] ??= [])
+        .add(step);
+  }
+  final visited = <String>{};
+  final result = <({TaskStep step, int depth})>[];
+  void append(TaskStep step, int depth) {
+    if (!visited.add(step.id)) return;
+    result.add((step: step, depth: depth));
+    for (final child in children[step.id] ?? const <TaskStep>[]) {
+      append(child, depth + 1);
+    }
+  }
+
+  for (final root in children[null] ?? const <TaskStep>[]) {
+    append(root, 0);
+  }
+  for (final step in steps) {
+    append(step, 0);
+  }
+  return result;
+}
 
 /// Legacy read path only. New/edited phases are stored as TaskStep records.
 List<TaskStep> parseTaskPhases(String description, {String? idPrefix}) {
@@ -90,6 +127,18 @@ String taskDescriptionForEditing(Task task) {
       .join('\n');
 }
 
+String stripTaskSchedule(String description) => description
+    .split('\n')
+    .where((line) {
+      final trimmed = line.trim();
+      return !trimmed.startsWith(legacyScheduledTimeMarker) &&
+          !trimmed.startsWith(scheduleStartMarker) &&
+          !trimmed.startsWith(scheduleEndMarker) &&
+          !trimmed.startsWith(scheduleBonusMarker);
+    })
+    .join('\n')
+    .trim();
+
 /// Kept for importing/exporting the old text format, never used for app storage.
 String serializeTaskPhase({
   required String name,
@@ -111,7 +160,7 @@ String serializeTaskPhase({
 
 int taskPlannedMinutes(Task task) {
   if (task.repeatTask) return normalizeTaskDuration(task.estimatedMinutes);
-  final steps = taskSteps(task);
+  final steps = taskLeafSteps(taskSteps(task));
   if (steps.isNotEmpty) {
     return steps.fold<int>(0, (sum, step) => sum + step.minutes);
   }
@@ -120,17 +169,17 @@ int taskPlannedMinutes(Task task) {
 
 int taskRecordedMinutesForDay(Task task) {
   if (!task.repeatTask) {
-    final steps = taskSteps(task);
+    final steps = taskLeafSteps(taskSteps(task));
     if (steps.isNotEmpty) {
       return steps
           .where((step) => step.isCompleted)
           .fold<int>(0, (sum, step) => sum + step.recordedMinutes);
     }
   }
-  return _isCompletedTask(task) ? taskPlannedMinutes(task) : 0;
+  return isTaskCompletedForTimeTracking(task) ? taskPlannedMinutes(task) : 0;
 }
 
-bool _isCompletedTask(Task task) =>
+bool isTaskCompletedForTimeTracking(Task task) =>
     task.done || task.status.trim().toLowerCase() == 'completed';
 bool _parseBool(String value) =>
     const ['true', 'yes', '1'].contains(value.trim().toLowerCase());

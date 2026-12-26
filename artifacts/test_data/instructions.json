@@ -1,0 +1,802 @@
+[
+  {
+    "id": "qa-rule-00",
+    "name": "Run targeted tests before review",
+    "description": "Before closing the work block: run targeted tests before review.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-09-26",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-0-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-0-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-11-27",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-01",
+    "name": "Check the edge case first",
+    "description": "Before closing the work block: check the edge case first.",
+    "linkedTask": "Review pending GitHub pull requests",
+    "linkedPhase": "",
+    "createdAt": "2026-09-27",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-1-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-1-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-11-27",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-02",
+    "name": "Keep interview answers concise",
+    "description": "Before closing the work block: keep interview answers concise.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-09-28",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-2-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-2-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-11-28",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-03",
+    "name": "Verify focus order",
+    "description": "Before closing the work block: verify focus order.",
+    "linkedTask": "Validate Flutter feature testing",
+    "linkedPhase": "",
+    "createdAt": "2026-09-29",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-3-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-3-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-11-28",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-04",
+    "name": "Record a learning takeaway",
+    "description": "Before closing the work block: record a learning takeaway.",
+    "linkedTask": "Study machine learning for 60 minutes",
+    "linkedPhase": "Set a learning goal",
+    "createdAt": "2026-09-30",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-4-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-4-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-11-29",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-05",
+    "name": "Warm up before training",
+    "description": "Before closing the work block: warm up before training.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-10-01",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-5-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-5-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-11-29",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-06",
+    "name": "Record blockers in the work log",
+    "description": "Before closing the work block: record blockers in the work log.",
+    "linkedTask": "Review weekly productivity",
+    "linkedPhase": "",
+    "createdAt": "2026-10-02",
+    "repeatType": "Weekly",
+    "enabled": false,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-6-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-6-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-11-30",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-07",
+    "name": "Reconcile the weekly budget",
+    "description": "Before closing the work block: reconcile the weekly budget.",
+    "linkedTask": "Plan monthly expenses",
+    "linkedPhase": "",
+    "createdAt": "2026-10-03",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-7-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-7-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-11-30",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-08",
+    "name": "Plan three simple meals",
+    "description": "Before closing the work block: plan three simple meals.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-10-04",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-8-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-8-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-01",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-09",
+    "name": "Leave the workspace ready",
+    "description": "Before closing the work block: leave the workspace ready.",
+    "linkedTask": "Organize the home workstation",
+    "linkedPhase": "",
+    "createdAt": "2026-10-05",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-9-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-9-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-01",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-10",
+    "name": "Keep guides accessible",
+    "description": "Before closing the work block: keep guides accessible.",
+    "linkedTask": "Prepare a coding meetup workshop",
+    "linkedPhase": "",
+    "createdAt": "2026-10-06",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-10-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-10-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-02",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-11",
+    "name": "Back up original photos",
+    "description": "Before closing the work block: back up original photos.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-10-07",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-11-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-11-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-02",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-12",
+    "name": "Write a minimal reproduction",
+    "description": "Before closing the work block: write a minimal reproduction.",
+    "linkedTask": "Replace the flaky export test",
+    "linkedPhase": "Read the failure log",
+    "createdAt": "2026-10-08",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-12-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-12-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-03",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-13",
+    "name": "Record estimates alongside scope",
+    "description": "Before closing the work block: record estimates alongside scope.",
+    "linkedTask": "Prepare the next sprint plan",
+    "linkedPhase": "",
+    "createdAt": "2026-10-09",
+    "repeatType": "Daily",
+    "enabled": false,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-13-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-13-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-03",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-14",
+    "name": "Use clear demo labels",
+    "description": "Before closing the work block: use clear demo labels.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-10-10",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-14-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-14-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-04",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-15",
+    "name": "Check assumptions before analysis",
+    "description": "Before closing the work block: check assumptions before analysis.",
+    "linkedTask": "Practice SQL query optimization",
+    "linkedPhase": "",
+    "createdAt": "2026-10-11",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-15-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-15-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-04",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-16",
+    "name": "Put screens away before bed",
+    "description": "Before closing the work block: put screens away before bed.",
+    "linkedTask": "Improve the evening sleep routine",
+    "linkedPhase": "Check the last seven nights",
+    "createdAt": "2026-10-12",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-16-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-16-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-05",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-17",
+    "name": "Review renewal terms",
+    "description": "Before closing the work block: review renewal terms.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-10-13",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-17-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-17-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-05",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-18",
+    "name": "Start meetings with a goal",
+    "description": "Before closing the work block: start meetings with a goal.",
+    "linkedTask": "Prepare the balcony herb garden",
+    "linkedPhase": "",
+    "createdAt": "2026-10-14",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-18-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-18-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-06",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-19",
+    "name": "Take a short reset between focus blocks",
+    "description": "Before closing the work block: take a short reset between focus blocks.",
+    "linkedTask": "Organize the library volunteer shift",
+    "linkedPhase": "",
+    "createdAt": "2026-10-15",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": true,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-19-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-19-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-06",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-20",
+    "name": "Check the refund terms",
+    "description": "Before closing the work block: check the refund terms.",
+    "linkedTask": "Plan the winter rail trip",
+    "linkedPhase": "Compare rail routes",
+    "createdAt": "2026-10-16",
+    "repeatType": "Daily",
+    "enabled": false,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-20-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-20-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-07",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-21",
+    "name": "Share the final head count",
+    "description": "Before closing the work block: share the final head count.",
+    "linkedTask": "Send the reunion reminder",
+    "linkedPhase": "",
+    "createdAt": "2026-10-17",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-21-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-21-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-07",
+        "status": "Missed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-22",
+    "name": "Confirm the drop-off address",
+    "description": "Before closing the work block: confirm the drop-off address.",
+    "linkedTask": "",
+    "linkedPhase": "",
+    "createdAt": "2026-10-18",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-22-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-22-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-08",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-23",
+    "name": "Keep the reference notes accessible",
+    "description": "Before closing the work block: keep the reference notes accessible.",
+    "linkedTask": "Cancel the duplicate course booking",
+    "linkedPhase": "",
+    "createdAt": "2026-10-19",
+    "repeatType": "Daily",
+    "enabled": true,
+    "archived": false,
+    "streakTracking": false,
+    "options": [
+      {
+        "id": "qa-option-23-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-23-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-08",
+        "status": "Followed"
+      }
+    ]
+  },
+  {
+    "id": "qa-rule-24",
+    "name": "Check the replacement part number",
+    "description": "Before closing the work block: check the replacement part number.",
+    "linkedTask": "Replace the workshop air filter",
+    "linkedPhase": "",
+    "createdAt": "2026-10-20",
+    "repeatType": "Weekly",
+    "enabled": true,
+    "archived": true,
+    "streakTracking": true,
+    "options": [
+      {
+        "id": "qa-option-24-0",
+        "name": "Completed the short check",
+        "bonusPoints": 10,
+        "pointsEarned": 5
+      },
+      {
+        "id": "qa-option-24-1",
+        "name": "Reviewed and recorded evidence",
+        "bonusPoints": 15,
+        "pointsEarned": 6
+      }
+    ],
+    "history": [
+      {
+        "date": "2026-12-09",
+        "status": "Missed"
+      }
+    ]
+  }
+]

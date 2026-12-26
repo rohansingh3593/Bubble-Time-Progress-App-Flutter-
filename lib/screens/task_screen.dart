@@ -4,7 +4,22 @@ import '../models/task_model.dart';
 import '../widgets/quick_add_task_dialog.dart';
 import '../widgets/task_row.dart';
 import '../widgets/recoverable_delete.dart';
-import 'voice_tasks_screen.dart';
+import '../widgets/task_command_button.dart';
+import 'magic_todo/magic_todo_screen.dart';
+
+Future<void> openMagicTodoLanguageTools(
+    BuildContext context, HiveService storage) async {
+  await showMagicTodo(
+    context,
+    title: '',
+    notes: '',
+    savedSteps: const [],
+    minutes: 15,
+    allowBreakdown: false,
+    standalone: true,
+    recoverDraft: (storage: storage, scope: 'language-tools'),
+  );
+}
 
 class TaskScreen extends StatefulWidget {
   final DateTime date;
@@ -24,6 +39,7 @@ class _TaskScreenState extends State<TaskScreen> {
   String _query = '';
   final _search = TextEditingController();
   final _filterScrollController = ScrollController();
+  bool _openingMagicTools = false;
   @override
   void initState() {
     super.initState();
@@ -51,15 +67,67 @@ class _TaskScreenState extends State<TaskScreen> {
       remove: () => widget.hiveService.deleteTaskByReference(task),
       restore: () => widget.hiveService.addTask(task.dueDate, task));
 
+  Future<void> _openMagicTools() async {
+    if (_openingMagicTools) return;
+    _openingMagicTools = true;
+    try {
+      await openMagicTodoLanguageTools(context, widget.hiveService);
+    } finally {
+      _openingMagicTools = false;
+    }
+  }
+
+  void _clearSearch() => setState(() {
+        _search.clear();
+        _query = '';
+      });
+
+  Widget _emptyResults(BuildContext context) {
+    final searching = _query.isNotEmpty;
+    final message = searching
+        ? 'No tasks match your search'
+        : switch (_filter) {
+            'Active' => 'No active tasks',
+            'Today' => 'No active tasks for today',
+            'Overdue' => 'No overdue tasks',
+            'Upcoming' => 'No upcoming tasks',
+            'Completed' => 'No completed tasks',
+            'Routines' => 'No routines',
+            _ => 'No tasks yet',
+          };
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 80),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium),
+            if (searching || _filter != 'All') ...[
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: searching
+                    ? _clearSearch
+                    : () => setState(() => _filter = 'All'),
+                child: Text(searching ? 'Clear search' : 'Show all tasks'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Tasks'), actions: [
           IconButton(
-              tooltip: 'Add by voice',
-              icon: const Icon(Icons.mic_none_outlined),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) =>
-                      VoiceTasksScreen(hiveService: widget.hiveService))))
+            tooltip: 'Magic Todo language tools',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            onPressed: _openMagicTools,
+          ),
+          TaskCommandButton(service: widget.hiveService),
         ]),
         floatingActionButton: FloatingActionButton.extended(
             onPressed: () => showQuickAddTaskDialog(
@@ -75,8 +143,10 @@ class _TaskScreenState extends State<TaskScreen> {
                   padding: const EdgeInsets.all(16),
                   child: TextField(
                       controller: _search,
-                      onChanged: (value) =>
-                          setState(() => _query = value.trim().toLowerCase()),
+                      onChanged: (value) {
+                        final query = value.trim().toLowerCase();
+                        if (query != _query) setState(() => _query = query);
+                      },
                       decoration: InputDecoration(
                           labelText: 'Search tasks',
                           prefixIcon: const Icon(Icons.search),
@@ -85,10 +155,7 @@ class _TaskScreenState extends State<TaskScreen> {
                               : IconButton(
                                   tooltip: 'Clear task search',
                                   icon: const Icon(Icons.close),
-                                  onPressed: () => setState(() {
-                                        _search.clear();
-                                        _query = '';
-                                      }))))),
+                                  onPressed: _clearSearch)))),
               Semantics(
                 container: true,
                 explicitChildNodes: true,
@@ -127,20 +194,17 @@ class _TaskScreenState extends State<TaskScreen> {
                   child: ValueListenableBuilder(
                       valueListenable: widget.hiveService.getBoxListenable(),
                       builder: (context, _, __) {
+                        final today = DateUtils.dateOnly(DateTime.now());
                         final tasks = widget.hiveService
-                            .getAllTasksByDate()
+                            .getAllTasksByDate(includeJournal: false)
                             .values
                             .expand((tasks) => tasks)
                             .where((task) {
-                          if (widget.hiveService.isDailyJournalTask(task)) {
-                            return false;
-                          }
                           if (!task.task.toLowerCase().contains(_query)) {
                             return false;
                           }
                           final complete =
                               task.done || task.status == 'Completed';
-                          final today = DateUtils.dateOnly(DateTime.now());
                           final due = DateUtils.dateOnly(task.dueDate);
                           final active = !complete &&
                               task.status != 'Cancelled' &&
@@ -159,12 +223,7 @@ class _TaskScreenState extends State<TaskScreen> {
                           };
                         }).toList()
                           ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
-                        if (tasks.isEmpty) {
-                          return const Center(
-                              child: Padding(
-                                  padding: EdgeInsets.all(24),
-                                  child: Text('No matching tasks')));
-                        }
+                        if (tasks.isEmpty) return _emptyResults(context);
                         return ListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
                             itemCount: tasks.length,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/offline_voice_service.dart';
+import '../../services/recovery_diagnostics.dart';
 import '../../widgets/voice_listening_indicator.dart';
 
 enum _RecordingState { ready, preparing, listening, transcribing, cancelling }
@@ -31,7 +32,7 @@ class _VoiceAssistantState extends State<VoiceAssistant>
   VoiceCapture? _capture;
   _RecordingState _state = _RecordingState.ready;
   Timer? _limit;
-  Future<void>? _pendingStart;
+  bool _captureNeedsReset = false;
   int _recordingId = 0;
   String _language = '';
   String? _message;
@@ -40,6 +41,7 @@ class _VoiceAssistantState extends State<VoiceAssistant>
   void initState() {
     super.initState();
     _capture = widget.capture;
+    _observeCapture();
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -49,8 +51,26 @@ class _VoiceAssistantState extends State<VoiceAssistant>
             state == AppLifecycleState.paused ||
             state == AppLifecycleState.detached) &&
         (_state == _RecordingState.listening ||
-            _state == _RecordingState.preparing)) {
-      unawaited(_cancel());
+            _state == _RecordingState.preparing ||
+            _state == _RecordingState.transcribing)) {
+      unawaited(_cancel(
+          message:
+              'Voice input stopped when Momentum left the foreground. Try again or type your command.'));
+    }
+  }
+
+  void _observeCapture() {
+    if (_capture case final OfflineVoiceService capture) {
+      capture.interrupted.addListener(_onInterruption);
+    }
+  }
+
+  void _onInterruption() {
+    if (_capture case final OfflineVoiceService capture
+        when capture.interrupted.value && _state == _RecordingState.listening) {
+      unawaited(_cancel(
+          message:
+              'The microphone was interrupted. Try again or type your command.'));
     }
   }
 
@@ -65,22 +85,36 @@ class _VoiceAssistantState extends State<VoiceAssistant>
   }
 
   Future<void> _start() async {
+    if (_state != _RecordingState.ready ||
+        !widget.enabled ||
+        _captureNeedsReset) {
+      return;
+    }
     final recordingId = ++_recordingId;
     _showState(_RecordingState.preparing);
     try {
-      final capture = _capture ??= OfflineVoiceService();
-      _pendingStart = capture.start();
-      await _pendingStart;
+      if (_capture == null) {
+        _capture = OfflineVoiceService();
+        _observeCapture();
+      }
+      await _capture!.start().timeout(const Duration(seconds: 60));
       if (!mounted || recordingId != _recordingId) return;
       _showState(_RecordingState.listening);
       _limit =
           Timer(const Duration(seconds: OfflineVoiceService.maxSeconds), _stop);
-    } catch (error) {
+    } on TimeoutException catch (error, stackTrace) {
+      recordRecoveryFailure('voice.prepare', error, stackTrace,
+          category: 'timeout');
+      if (mounted && recordingId == _recordingId) {
+        await _cancel(
+            message:
+                'Microphone setup timed out. Try again or type your command.');
+      }
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('voice.prepare', error, stackTrace);
       if (mounted && recordingId == _recordingId) {
         _showState(_RecordingState.ready, message: _errorMessage(error));
       }
-    } finally {
-      _pendingStart = null;
     }
   }
 
@@ -91,8 +125,20 @@ class _VoiceAssistantState extends State<VoiceAssistant>
     _showState(_RecordingState.transcribing);
     String transcript;
     try {
-      transcript = await _capture!.stopAndTranscribe(language: _language);
-    } catch (error) {
+      transcript = await _capture!
+          .stopAndTranscribe(language: _language)
+          .timeout(const Duration(seconds: 50));
+    } on TimeoutException catch (error, stackTrace) {
+      recordRecoveryFailure('voice.transcribe', error, stackTrace,
+          category: 'timeout');
+      if (mounted && recordingId == _recordingId) {
+        await _cancel(
+            message:
+                'Transcription timed out. Try a shorter recording or type your command.');
+      }
+      return;
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('voice.transcribe', error, stackTrace);
       if (mounted && recordingId == _recordingId) {
         _showState(_RecordingState.ready, message: _errorMessage(error));
       }
@@ -108,24 +154,32 @@ class _VoiceAssistantState extends State<VoiceAssistant>
     widget.onTranscript(transcript);
   }
 
-  Future<void> _cancel() async {
+  Future<void> _cancel({String? message}) async {
+    if (_state == _RecordingState.ready ||
+        _state == _RecordingState.cancelling) {
+      return;
+    }
     final recordingId = ++_recordingId;
     _limit?.cancel();
     _showState(_RecordingState.cancelling);
-    var message = 'Recording cancelled. Tap the microphone to try again.';
+    var feedback =
+        message ?? 'Recording cancelled. Tap the microphone to try again.';
     try {
-      await _capture?.cancel();
-    } catch (error) {
-      message = _errorMessage(error);
-    }
-    await _pendingStart?.catchError((Object _) {});
-    if (mounted && recordingId == _recordingId) {
-      _showState(_RecordingState.ready, message: message);
+      await _capture?.cancel().timeout(const Duration(seconds: 5));
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('voice.cancel', error, stackTrace);
+      if (mounted) _captureNeedsReset = true;
+      feedback =
+          'The microphone could not reset. Close voice input or type your command.';
+    } finally {
+      if (mounted && recordingId == _recordingId) {
+        _showState(_RecordingState.ready, message: feedback);
+      }
     }
   }
 
   String _errorMessage(Object error) {
-    if (error is StateError) return error.message;
+    if (error is VoiceCaptureFailure) return error.message;
     if (error is UnsupportedError) {
       return 'Offline recording is available on Android and Windows. '
           'You can type a command here.';
@@ -139,15 +193,35 @@ class _VoiceAssistantState extends State<VoiceAssistant>
     _recordingId++;
     _limit?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_capture?.dispose().catchError((Object _) {}));
+    if (_capture case final capture?) {
+      if (capture is OfflineVoiceService) {
+        capture.interrupted.removeListener(_onInterruption);
+      }
+      unawaited(_disposeCapture(capture));
+    }
     super.dispose();
+  }
+
+  Future<void> _disposeCapture(VoiceCapture capture) async {
+    try {
+      await capture.dispose();
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('voice.dispose', error, stackTrace);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.capture == null && !OfflineVoiceService.recordingSupported) {
+      return const Text(
+          'Offline recording is available on Android and Windows. Type your command below.');
+    }
     final scheme = Theme.of(context).colorScheme;
-    final ready = _state == _RecordingState.ready && widget.enabled;
+    final ready = _state == _RecordingState.ready &&
+        widget.enabled &&
+        !_captureNeedsReset;
     final listening = _state == _RecordingState.listening;
+    final working = _state != _RecordingState.ready && !listening;
     final label = switch (_state) {
       _RecordingState.ready => 'Record a command',
       _RecordingState.preparing => 'Preparing offline voice…',
@@ -192,13 +266,20 @@ class _VoiceAssistantState extends State<VoiceAssistant>
                   child: Icon(listening ? Icons.stop : Icons.mic, size: 30),
                 ),
                 const SizedBox(height: 8),
-                Text(label, textAlign: TextAlign.center),
+                Semantics(
+                  liveRegion: working,
+                  child: Text(label, textAlign: TextAlign.center),
+                ),
               ],
             ),
           ),
         ),
-        if (_state != _RecordingState.ready && !listening)
-          const LinearProgressIndicator(),
+        if (working && !MediaQuery.disableAnimationsOf(context))
+          const ExcludeSemantics(child: LinearProgressIndicator()),
+        if (_state == _RecordingState.preparing ||
+            _state == _RecordingState.transcribing)
+          TextButton(
+              onPressed: _cancel, child: const Text('Cancel voice input')),
         if (listening) ...[
           VoiceListeningIndicator(
             level: _capture!.level,

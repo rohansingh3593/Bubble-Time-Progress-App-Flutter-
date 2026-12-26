@@ -35,52 +35,46 @@ class TaskAdapter extends TypeAdapter<Task> {
         return TaskStep.fromMap((step as Map).cast<String, dynamic>());
       }).toList(),
       legacyCloudId: fields[18] as String?,
+      recurringSeriesId: fields[19] as String?,
+      magicEstimate: TaskEstimate.fromMap(fields[20]),
+      preserveLegacySeries: true,
     );
   }
 
   @override
   void write(BinaryWriter writer, Task obj) {
-    writer
-      ..writeByte(19)
-      ..writeByte(0)
-      ..write(obj.task)
-      ..writeByte(1)
-      ..write(obj.done)
-      ..writeByte(2)
-      ..write(obj.description)
-      ..writeByte(3)
-      ..write(obj.dueDate)
-      ..writeByte(4)
-      ..write(obj.priority)
-      ..writeByte(5)
-      ..write(obj.status)
-      ..writeByte(6)
-      ..write(obj.category)
-      ..writeByte(7)
-      ..write(obj.delegatedTo)
-      ..writeByte(8)
-      ..write(obj.repeatTask)
-      ..writeByte(9)
-      ..write(obj.repeatFrequency)
-      ..writeByte(10)
-      ..write(obj.urgent)
-      ..writeByte(11)
-      ..write(obj.important)
-      ..writeByte(12)
-      ..write(obj.estimatedMinutes)
-      ..writeByte(13)
-      ..write(obj.hourSlot)
-      ..writeByte(14)
-      ..write(obj.colorValue)
-      ..writeByte(15)
-      ..write(obj.routineEnabled)
-      ..writeByte(16)
-      ..write(obj.id)
-      ..writeByte(17)
-      ..write(obj.steps?.map((step) => step.toMap()).toList())
-      ..writeByte(18)
-      ..write(obj.legacyCloudId);
+    final fields = persistedFields(obj);
+    writer.writeByte(fields.length);
+    for (final entry in fields.entries) {
+      writer
+        ..writeByte(entry.key)
+        ..write(entry.value);
+    }
   }
+
+  static Map<int, Object?> persistedFields(Task task) => {
+        0: task.task,
+        1: task.done,
+        2: task.description,
+        3: task.dueDate,
+        4: task.priority,
+        5: task.status,
+        6: task.category,
+        7: task.delegatedTo,
+        8: task.repeatTask,
+        9: task.repeatFrequency,
+        10: task.urgent,
+        11: task.important,
+        12: task.estimatedMinutes,
+        13: task.hourSlot,
+        14: task.colorValue,
+        15: task.routineEnabled,
+        16: task.id,
+        17: task.steps?.map((step) => step.toMap()).toList(),
+        18: task.legacyCloudId,
+        19: task.recurringSeriesId,
+        20: task.magicEstimate?.toMap(),
+      };
 
   @override
   int get hashCode => typeId.hashCode;

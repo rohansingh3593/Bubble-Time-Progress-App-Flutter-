@@ -76,6 +76,7 @@ $browseAddress = if ($bindAddress.Equals([Net.IPAddress]::Any)) { [Net.IPAddress
     else { $bindAddress }
 
 $root = Split-Path -Parent $PSScriptRoot
+Import-Module -Name (Join-Path $PSScriptRoot 'LaunchChecks.psm1')
 
 function Invoke-Native {
     param(
@@ -187,20 +188,17 @@ function Resolve-WebPort {
 
 Push-Location $root
 try {
-    if (-not $SkipConfig) {
-        Write-Host "[run] enabling Flutter web"
-        Invoke-Native -FilePath flutter -Arguments @("config", "--enable-web")
-    }
-    else {
-        Write-Host "[warn] skipped flutter config --enable-web"
-    }
-
-    if (-not $SkipPubGet) {
-        Write-Host "[run] fetching Flutter packages"
-        Invoke-Native -FilePath flutter -Arguments @("pub", "get")
-    }
-    else {
-        Write-Host "[warn] skipped flutter pub get"
+    $webBuildPath = Join-Path $root 'build/web'
+    if ($StaticBuild -and $SkipBuild) {
+        if (-not (Test-Path -LiteralPath (Join-Path $webBuildPath 'index.html') -PathType Leaf)) {
+            throw "Web build was not found at $webBuildPath. Run without -SkipBuild first."
+        }
+    } else {
+        if (-not $SkipConfig) {
+            Write-Host "[run] enabling Flutter web"
+            Invoke-Native -FilePath flutter -Arguments @("config", "--enable-web")
+        }
+        Initialize-MomentumFlutterPackages -ProjectRoot $root -SkipPubGet:$SkipPubGet
     }
 
     $resolvedPort = Resolve-WebPort -Address $HostAddress -RequestedPort $Port
@@ -209,15 +207,14 @@ try {
     if ($StaticBuild) {
         if (-not $SkipBuild) {
             Write-Host "[run] building Flutter web"
-            Invoke-Native -FilePath flutter -Arguments @("build", "web", "--no-pub")
+            Invoke-Native -FilePath flutter -Arguments @("build", "web", "--no-pub", "--no-web-resources-cdn")
         }
         else {
             Write-Host "[warn] skipped flutter build web"
         }
 
-        $webBuildPath = Join-Path $root "build\web"
-        if (-not (Test-Path -LiteralPath $webBuildPath)) {
-            throw "Web build folder was not found at $webBuildPath. Run without -SkipBuild first."
+        if (-not (Test-Path -LiteralPath (Join-Path $webBuildPath 'index.html') -PathType Leaf)) {
+            throw "Web build was not found at $webBuildPath. Check the Flutter build output."
         }
 
         $python = Get-PythonCommand
@@ -255,6 +252,7 @@ try {
         "--no-pub",
         "-d",
         "web-server",
+        "--no-web-resources-cdn",
         "--web-hostname",
         $HostAddress,
         "--web-port",

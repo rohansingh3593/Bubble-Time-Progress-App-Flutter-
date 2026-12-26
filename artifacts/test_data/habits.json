@@ -1,0 +1,162 @@
+[
+  {
+    "taskId": "qa-task-030",
+    "name": "Complete morning mobility",
+    "repeatTask": true,
+    "repeatFrequency": "Daily",
+    "recurringSeriesId": "qa-series-00",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-032",
+    "name": "Read a technical paper",
+    "repeatTask": true,
+    "repeatFrequency": "Weekly",
+    "recurringSeriesId": "qa-series-01",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-034",
+    "name": "Prepare a weekday lunch",
+    "repeatTask": true,
+    "repeatFrequency": "Monthly",
+    "recurringSeriesId": "qa-series-02",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-035",
+    "name": "Review the sprint board",
+    "repeatTask": true,
+    "repeatFrequency": "Yearly",
+    "recurringSeriesId": "qa-series-03",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-036",
+    "name": "Exercise the smoke suite",
+    "repeatTask": true,
+    "repeatFrequency": "Daily",
+    "recurringSeriesId": "qa-series-04",
+    "routineEnabled": false
+  },
+  {
+    "taskId": "qa-task-038",
+    "name": "Take a walking break",
+    "repeatTask": true,
+    "repeatFrequency": "Weekly",
+    "recurringSeriesId": "qa-series-05",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-040",
+    "name": "Plan tomorrow's focus block",
+    "repeatTask": true,
+    "repeatFrequency": "Monthly",
+    "recurringSeriesId": "qa-series-06",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-041",
+    "name": "Review household expenses",
+    "repeatTask": true,
+    "repeatFrequency": "Yearly",
+    "recurringSeriesId": "qa-series-07",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-042",
+    "name": "Water the balcony herbs",
+    "repeatTask": true,
+    "repeatFrequency": "Daily",
+    "recurringSeriesId": "qa-series-08",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-044",
+    "name": "Run an easy neighborhood loop",
+    "repeatTask": true,
+    "repeatFrequency": "Weekly",
+    "recurringSeriesId": "qa-series-09",
+    "routineEnabled": false
+  },
+  {
+    "taskId": "qa-task-046",
+    "name": "Practice Python exercises",
+    "repeatTask": true,
+    "repeatFrequency": "Monthly",
+    "recurringSeriesId": "qa-series-10",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-047",
+    "name": "Write a page of field notes",
+    "repeatTask": true,
+    "repeatFrequency": "Yearly",
+    "recurringSeriesId": "qa-series-11",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-048",
+    "name": "Review interview flashcards",
+    "repeatTask": true,
+    "repeatFrequency": "Daily",
+    "recurringSeriesId": "qa-series-12",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-049",
+    "name": "Check in with the study group",
+    "repeatTask": true,
+    "repeatFrequency": "Weekly",
+    "recurringSeriesId": "qa-series-13",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-050",
+    "name": "Review screen time",
+    "repeatTask": true,
+    "repeatFrequency": "Monthly",
+    "recurringSeriesId": "qa-series-14",
+    "routineEnabled": false
+  },
+  {
+    "taskId": "qa-task-102",
+    "name": "Check rail fare alerts",
+    "repeatTask": true,
+    "repeatFrequency": "Daily",
+    "recurringSeriesId": "qa-series-15",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-105",
+    "name": "Call a family member",
+    "repeatTask": true,
+    "repeatFrequency": "Weekly",
+    "recurringSeriesId": "qa-series-16",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-108",
+    "name": "Count donated supplies",
+    "repeatTask": true,
+    "repeatFrequency": "Monthly",
+    "recurringSeriesId": "qa-series-17",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-111",
+    "name": "Renew the library membership",
+    "repeatTask": true,
+    "repeatFrequency": "Yearly",
+    "recurringSeriesId": "qa-series-18",
+    "routineEnabled": true
+  },
+  {
+    "taskId": "qa-task-114",
+    "name": "Inspect the tool cabinet",
+    "repeatTask": true,
+    "repeatFrequency": "Daily",
+    "recurringSeriesId": "qa-series-19",
+    "routineEnabled": false
+  }
+]

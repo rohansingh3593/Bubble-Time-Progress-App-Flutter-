@@ -1,0 +1,9 @@
+lib/recovery_main.dart
+lib/screens/magic_todo/magic_todo_screen.dart
+lib/services/hive_service.dart
+lib/widgets/quick_add_task_dialog.dart
+local_testing/scripts/seed_fixture_test.dart
+test/recovery_import_test.dart
+test/task_form_test.dart
+test/task_foundation_test.dart
+tool/capture_screenshots_test.dart

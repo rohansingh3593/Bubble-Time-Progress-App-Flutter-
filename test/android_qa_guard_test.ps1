@@ -100,4 +100,3 @@ $options.InvokeLogged = {
 }
 Assert-Rejected { Invoke-VerifiedVoiceAndroidOperation @options } 'protected release package changed'
 Write-Output 'PASS unexpected release package change fails closed'
-

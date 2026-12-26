@@ -1,0 +1,39 @@
+{
+  "result": "navigation_marker_timeout",
+  "plannedMeasuredCycles": 1010,
+  "plannedCyclePeriodMs": 1800,
+  "failedMarker": {
+    "role": "heading",
+    "name": "More",
+    "exact": true,
+    "timeoutMs": 10000
+  },
+  "error": "locator.waitFor: Timeout 10000ms exceeded. Waiting for the More heading to be visible.",
+  "screenStateAtFailure": "The screenshot showed the More screen, its search field, Quick access section and selected More tab. The More tab hover tooltip remained visible.",
+  "observedNavigation": "The More screen appeared. The exact accessibility heading assertion timed out.",
+  "completedMeasuredCycles": null,
+  "completedMeasuredTransitions": null,
+  "elapsedMonotonicMs": null,
+  "rawJsonBytes": 0,
+  "limitation": "This attempt exited before emitting samples or summaries. Its completed duration and counts are unavailable.",
+  "retry": {
+    "result": "navigation_marker_timeout",
+    "fixtureChange": "Used the More search textbox confirmed in the release accessibility tree and moved the pointer away after each click.",
+    "pilotCompletedCycles": 25,
+    "pilotCompletedTransitions": 100,
+    "pilotApplicationErrors": 0,
+    "failedMarker": {
+      "role": "heading",
+      "name": "Progress",
+      "exact": true,
+      "timeoutMs": 10000
+    },
+    "error": "locator.waitFor: Timeout 10000ms exceeded. Waiting for the Progress heading to be visible.",
+    "screenStateAtFailure": "The screenshot showed the Progress screen, its productivity trend and points cards, and the selected Progress tab.",
+    "completedMeasuredCycles": 85,
+    "completedMeasuredTransitions": 341,
+    "elapsedMonotonicMs": 164842,
+    "rawJsonBytes": 0,
+    "limitation": "The retry ended at the accessibility marker wait. The counters record verified transitions before the timeout. Latency and resource summaries are unavailable."
+  }
+}

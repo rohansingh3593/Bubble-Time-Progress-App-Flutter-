@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" translate="no" spellcheck="false">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Momentum · Local Web</title>
+    <link href="/style.css" rel="stylesheet" />
+    <script src="/icons.js" defer></script>
+    <script src="/dashboard.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="frame top">
+        <button class="brand" data-go="home">
+          <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+            <ellipse cx="19" cy="6" rx="8" ry="5" fill="#ee9663" transform="rotate(9 19 6)" />
+            <ellipse cx="15" cy="16" rx="12" ry="5.5" fill="#efbd58" transform="rotate(-5 15 16)" />
+            <ellipse cx="18" cy="27" rx="16" ry="7" fill="#296354" /></svg
+          >Momentum
+        </button>
+        <nav hidden id="nav" aria-label="Main navigation"></nav>
+        <div hidden class="tools" id="tools"></div>
+      </div>
+    </header>
+    <main class="frame">
+      <section id="pairing" class="banner">
+        <div class="welcome" aria-hidden="true"></div>
+        <form id="pair" autocomplete="off">
+          <h1>Pair your phone</h1>
+          <p>Open <strong>More → Local Web → Start Local Web</strong> in Momentum.</p>
+          <label for="code">One-time code</label>
+          <input
+            id="code"
+            type="text"
+            pattern="[0-9]{8}"
+            maxlength="8"
+            inputmode="numeric"
+            placeholder="00000000"
+            title="Enter all 8 digits"
+            required
+            autofocus
+          />
+          <p id="pair-error" role="alert"></p>
+          <button class="action full">Connect</button>
+          <p class="faint">
+            Use a trusted private network. HTTP is unencrypted. Keep Momentum in the foreground
+            while sharing.
+          </p>
+        </form>
+      </section>
+      <div id="planner" hidden>
+        <section class="banner" aria-label="Daily overview">
+          <div class="welcome">
+            <div class="greeting">
+              <div id="date"></div>
+              <h1 tabindex="-1" id="hello"></h1>
+              <div id="stats"></div>
+            </div>
+            <div class="orbset">
+              <i></i><i></i><i></i><i></i>
+              <button class="orb" data-go="Progress" title="View daily progress">
+                <span class="liquid"
+                  ><svg viewBox="0 0 370 34" preserveAspectRatio="none" aria-hidden="true">
+                    <path
+                      fill="#6bb89d"
+                      opacity=".77"
+                      d="M0 11Q46 -4 92.5 11T185 11Q231 -4 277.5 11T370 11V34H0Z"
+                    />
+                    <path
+                      fill="#388568"
+                      d="M0 16Q46 32 92.5 16T185 16Q231 32 277.5 16T370 16V34H0Z"
+                    /></svg
+                ></span>
+                <span class="score"><b id="percent"></b><span id="count"></span></span>
+              </button>
+            </div>
+          </div>
+          <div id="week" aria-label="Choose a day"></div>
+        </section>
+        <section id="cats" class="trio" aria-label="Category progress"></section>
+        <div class="trio dashboard">
+          <section class="panel agenda" id="schedule"></section>
+          <div class="stack">
+            <section class="panel" id="trackers"></section>
+            <section class="panel note" id="notes"></section>
+          </div>
+          <div class="stack">
+            <section class="panel" id="tasks"></section>
+            <section class="panel" id="habits"></section>
+          </div>
+        </div>
+        <footer>
+          <span id="sync" role="status">Saved on your phone</span
+          ><button id="disconnect" data-go="disconnect">Disconnect</button>
+        </footer>
+      </div>
+    </main>
+    <div id="shelf" hidden><aside id="dock" aria-label="Quick actions"></aside></div>
+    <dialog id="sheet" aria-labelledby="popname"></dialog>
+    <div role="status" id="toast"></div>
+  </body>
+</html>

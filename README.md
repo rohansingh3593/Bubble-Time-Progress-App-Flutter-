@@ -7,6 +7,12 @@ A modern **Flutter-based mobile application** that visualizes **time progress** 
 
 ## 🚀 Features
 
+### Local Web for Android
+
+Open **More → Local Web → Start Local Web** on your phone. On a laptop connected to the same trusted Wi-Fi or phone hotspot, open the displayed HTTP address and enter the eight-digit code. The phone serves the dashboard and saves your changes locally. Edit tasks and routines, plan to the minute, and check progress from your laptop. Open **More → Reflect → Daily trackers** on Android for the same water, mood, energy, daily note and focus timer. Your private Journal stays on the phone.
+
+Keep Momentum in the foreground. Use only a private network you trust because the connection is unencrypted. On Windows, double-click **Start-Momentum.cmd** to run the emulator build. Each tap on **Start Local Web** opens the pairing page in your default browser. If you launch the app through Android Studio, double-click **Local-Web.cmd** once per emulator session. See [setup, data limits and device checks](docs/local-web.md).
+
 ### 📅 Year View
 
 * Displays all **365/366 days** as bubbles
@@ -153,7 +159,7 @@ lib/
 ## 📚 Documentation
 
 - [Complete Task Management Guide](docs/COMPLETE_TASK_MANAGEMENT_GUIDE.md)
-- [Production Architecture Roadmap](docs/PRODUCTION_ARCHITECTURE.md)
+- [Local Web architecture](docs/architecture.md#local-web)
 - [Dashboard theme palettes and color codes](docs/THEME_PALETTES.md)
 
 ---
@@ -164,7 +170,7 @@ lib/
 git clone <your-repo-url>
 cd your-project
 flutter pub get
-flutter run
+flutter run -d chrome --no-web-resources-cdn
 ```
 
 ---
@@ -183,75 +189,46 @@ the note about labels and color swatches present in the supplied images.
 
 ---
 
-## 🔄 Working Sync Starter
+## Offline operation
 
-This repository includes a FastAPI and MongoDB backend. Flutter writes tasks
-through the REST API and listens for changes over WebSocket.
+Momentum stores data on the device. The installed app and the phone's Local Web
+dashboard work on a private Wi-Fi network or on the phone's hotspot with mobile
+data turned off. Open the complete address shown on the phone and pair from the
+laptop. See [Local Web setup and troubleshooting](docs/local-web.md).
 
-Generate a separate random token for each sync owner with
-`python -c "import secrets; print(secrets.token_urlsafe(32))"`. Deliver each
-token privately and configure `MOMENTUM_SYNC_TOKEN_DIGESTS` on the server as a
-JSON object mapping owner IDs to lowercase SHA-256 digests of those tokens.
-REST accepts `Authorization: Bearer <token>`. The first WebSocket message is
-`{"event":"authenticate","token":"<token>"}`. Use HTTPS and WSS outside debug
-builds. Enter the token in **Settings → Connect cloud sync** for each app
-session. The local database remembers the linked server and owner.
+The Flutter toolchain, build dependencies and any speech model downloads are
+development setup. For the standalone Chrome app, use
+`flutter run -d chrome --no-web-resources-cdn` or serve a
+`flutter build web --no-web-resources-cdn` build from a local web server. Chrome
+stores the standalone app's data in its own browser profile. Use the phone's
+displayed address to edit the phone's data from Chrome.
 
-For a legacy single-owner collection, set `MOMENTUM_LEGACY_TASK_OWNER` to its
-verified owner ID before starting the updated service. Startup backfills tasks
-with missing or null ownership. It leaves existing owners intact and stops on
-duplicate task IDs within that owner. Reconcile collisions before retrying.
-For a collection with several legacy owners, establish ownership from records
-or backups before migration.
-
-```bash
-cd backend
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-```
-
-On Windows/PowerShell, run the repository checks with:
-
-```powershell
-.\script\run.ps1
-```
-
-- Backend health check: `http://localhost:8000`
-- REST API endpoint: `http://<your-windows-ip>:8000/tasks`
-- WebSocket endpoint: `ws://<your-windows-ip>:8000/ws`
-- Production API endpoint: `https://api.momentum.com`
-- Production WebSocket endpoint: `wss://api.momentum.com/ws`
-- Flutter REST client: `lib/services/api_client.dart`
-- Flutter sync helper: `lib/services/sync_service.dart`
-
-Working flow:
-
-```text
-Flutter → Hive → REST API → FastAPI → MongoDB
-FastAPI → WebSocket notification → other Flutter clients refresh via REST
-```
+The earlier backend and cloud client are preserved in `feature/future-backend`.
 
 ---
+
 ## 🐛 Troubleshooting
 
 ### Windows plugin symlink error
 
-Run `Start-Process 'ms-settings:developers'` and enable **Developer Mode** in Windows Settings. Then rerun `.\script\activate.ps1`.
+Run `Start-Process 'ms-settings:developers'` and enable **Developer Mode** in Windows Settings. Then rerun `.\script\activate.ps1 -Windows`.
 
 ### Flutter cannot find a Visual Studio toolchain
 
 Install Visual Studio with the **Desktop development with C++** workload. Run `flutter doctor -v` to verify that Flutter detects the toolchain. [Flutter Windows setup guide](https://docs.flutter.dev/platform-integration/windows/setup)
 
-To test the app in Chrome, run `.\script\activate.ps1 -Chrome`. Flutter runs in a separate PowerShell window for hot reload and logs.
+Use `.\script\activate.ps1 -Windows` for the native Windows app. For Chrome, run `.\script\activate.ps1 -Chrome -RunInCurrentTerminal` to see the launch result and use hot reload in the same terminal.
 
 ### Windows `LNK1168` / `momentum.exe` cannot be opened for writing?
 - This means the previous Windows app process is still running and locking `build\windows\x64\runner\Debug\momentum.exe`.
 - Close the running Momentum/Bubble Time Progress window, or stop it from Task Manager.
-- If needed, run `taskkill /F /IM momentum.exe`, then run `flutter clean` and launch again with `flutter run -d windows`.
+- Rerun `.\script\activate.ps1 -Windows` after the previous process exits.
 
 ### Android Kotlin daemon `Could not close incremental caches`?
 - This is usually a stale Gradle/Kotlin daemon or corrupted generated cache, often under `build\image_picker_android\kotlin`.
-- Run `powershell -ExecutionPolicy Bypass -File .\script\activate.ps1`. The script restores dependencies, runs the Flutter tests, and opens the Windows app. After the Windows session closes, it tries to start a configured Android emulator.
+- Run `.\script\activate.ps1 -AndroidEmulator -RunInCurrentTerminal` for hot reload. Use `.\script\android_activate.ps1` for a clean safe debug build, verified install, and launch. Run `flutter doctor -v` and fix the first reported JDK, SDK, or Gradle error before retrying.
+
+Run the tracked launchers in `script\` from the repository root. With no switches, `.\script\activate.ps1` restores packages, runs the Flutter tests, launches Chrome, and then attempts the optional Android launch. The Windows and Android launchers restore missing offline speech assets using Python. Before a direct Windows or Android Flutter build, run `python tool/prepare_voice_model.py` if these assets are missing.
 
 ### Clean local project files
 
@@ -268,49 +245,60 @@ Preview either mode before running it:
 
 Git-visible untracked files stay in both modes unless named explicitly with `-AdditionalPath`. For example, preview removal of one scratch file with `.\script\clean_up.ps1 -AdditionalPath 'scratch.txt' -WhatIf`.
 
-### Test mobile/laptop API sync locally
-
-Start the API:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\script\server_run.ps1
-```
-
-Start a local MongoDB instance on port 27017, or supply a development connection via
-`-MongoUrl` or `MONGO_URL`. The launcher also reads `MONGO_URL` and `MONGO_DATABASE`
-from the backend's `.env`, with explicit command-line values taking precedence.
-
-Run the Flutter app with cloud sync pointed at your laptop LAN IP:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\script\mobile_api_run.ps1 -DeviceId <device-id> -Flavor safe
-```
-
-When enabled, task add/edit/complete/delete changes save to Hive first, then sync to FastAPI/MongoDB. Other clients pull `/tasks` and refresh when FastAPI broadcasts task WebSocket events.
-
-Current clients request `/tasks?snapshot=true` to reconcile deletions. They remove a previously synchronized task only after receiving a complete snapshot for the authenticated owner with every record validated. Pending local edits stay on the device and appear as unresolved if their server task was deleted. Older servers can still supply updates through the original list response.
-
-Sparse legacy records preserve fields omitted from the response. An explicit empty string clears notes, an empty list clears steps, and null clears nullable fields. A legacy time-only record can reuse a date from an existing task with the same verified identity. Unresolved records stay on the server and appear in the sync status, while valid records still download. For scheduled records, `due_date` carries the calendar date, time and any supplied UTC offset. The app displays that instant in its local time zone. Offset-free legacy timestamps keep their local wall-clock time.
-
 ### Build an Android update
 
-Use the APK that is already distributed as the signing and version reference.
-Run `./pro.ps1 -InstalledApk <previous.apk> -KeystorePath <existing-keystore> -KeyAlias <alias>`.
-Pass `-KeystoreType JKS` for a JKS keystore. The script reads the version from
-`pubspec.yaml` unless overridden with `-BuildName` and `-BuildNumber`.
-It verifies the package ID and certificate, requires a higher version code,
-and writes the verified APK and checksum to a versioned release directory.
+Use the protected GitHub Actions workflow in the [Android release runbook](docs/ANDROID_RELEASE.md).
+Once the production environment is configured, an authorized operator can stage
+a candidate from any computer with `.\script\pro.ps1 -Commit <full-sha> -Bump patch -StageOnly`
+or use the GitHub Actions web interface. After historical upgrade verification
+and production approval, promote the tested candidate and download the APK and
+checksum from GitHub Releases.
 
 See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
-database snapshots, schema compatibility, and legacy cloud identity conflicts.
+database snapshots, schema compatibility, and recovery.
 
 ---
 
 ## 📱 Build APK
 
+Run `.\script\activate.ps1 -AndroidApks` to build Safe debug and profile APKs from the current checkout for local testing. The script prints the APK paths in `artifacts/apk/`, which Git ignores.
+
+Run `.\script\android_activate.ps1` to build the Safe debug APK, save it as `artifacts/apk/app-safe-debug.apk`, and install it on the selected Android emulator.
+
+When `check_script.ps1` runs either build in a temporary checkout, it saves the resulting APKs under `artifacts/apk/<run>/<case>/` and lists the directory in the report.
+
+To build directly with Flutter, run these commands.
+
 ```bash
-flutter build apk
+python tool/prepare_voice_model.py
+flutter pub get
+flutter build apk --debug --flavor safe
 ```
+
+The safe debug and profile packages are `com.example.momentum.dev` and
+`com.example.momentum.profile`. The production release uses `com.example.momentum`.
+Recovery and release-shaped QA use `com.example.momentum.recovery` and
+`com.example.momentum.upgrade`. Verify the package before device QA.
+Magic Todo uses the built-in offline breakdown without the optional language runtime. Rewrite, Tone,
+Explain, and Decide require a build with the native bridge and a supported GGUF model imported on the device.
+For Android, build [the bridge](native/magic_todo/CMakeLists.txt) with the Android NDK for each distributed ABI
+and set `MOMENTUM_MAGIC_ANDROID_LIBS` to the directory containing the ABI subdirectories and their
+`libmomentum_magic_llm.so` files. On Windows, set `MOMENTUM_LLAMA_SOURCE` to the reviewed llama.cpp source
+directory before configuring the build. Use the audited llama.cpp revision pinned in the repository checks
+workflow and verify the packaged bridge, model import, and generation on each target ABI before distribution.
+[Repository checks](docs/CI.md) · [llama.cpp security advisories](https://github.com/ggml-org/llama.cpp/security/advisories)
+
+In Magic Todo, choose up to three Rewrite tones, then compare the alternatives
+against the original. Select an alternative to edit, copy, or apply. You can reject
+individual alternatives and regenerate with the selected tones.
+
+Open a task's **Saved checklist** and select **Export checklist** to preview or
+save a Markdown, Todoist CSV, or Notion CSV file. Markdown retains nested
+checkboxes. Todoist CSV represents the original status in descriptions and
+imports tasks as open. Notion CSV records parent IDs, positions, and depth as
+properties so the hierarchy can be reconstructed after import. Download or save
+the file locally, then import it in the destination app if desired.
+[Todoist CSV format](https://www.todoist.com/help/account-and-billing/security/import-or-export-a-project-as-a-csv-file-in-todoist-YC8YvN) · [Notion CSV import](https://www.notion.com/help/import-data-into-notion#csv)
 
 ---
 
@@ -360,15 +348,15 @@ Container(
 * 🔄 Auto-refresh UI
 * 📱 Live wallpaper integration
 * ✨ Animations
-* ☁️ Cloud sync (Firebase)
 
 ---
 
 
 ## Project documentation
 
-Project analysis and plans live in [docs/](docs/). Consult them when investigating
-or extending the app, and check the implementation-status notes against current code.
+Current architecture, setup, and recovery guides are in [docs/](docs/). Earlier
+audit reports and plans describe the branch they tested. On this branch, use
+the Local Web guide for connectivity and the CI guide for runnable checks.
 
 - [Repository analysis and verified changes](docs/details.md)
 - [Product requirements](docs/PRD.md)

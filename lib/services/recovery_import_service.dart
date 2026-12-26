@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:hive/hive.dart';
 import '../models/task_model.dart';
 import '../models/journal_entry.dart';
+import 'hive_service.dart';
+import 'recovery_import_journal.dart';
 
 /// Only reviewed tasks and journals are materialized in this first version.
 /// Other sections are archived until their model mappings are verified.
@@ -15,6 +17,7 @@ class RecoveryImportService {
     'settings'
   ];
   static const archiveKey = '__recovery_reviewed_sections_v1__';
+  static final _activeImports = Expando<bool>();
   final Box<List> box;
   RecoveryImportService(this.box);
 
@@ -63,7 +66,10 @@ class RecoveryImportService {
         decoded['sections'] is! Map) {
       throw const FormatException('Invalid reviewed recovery bundle');
     }
-    final source = decoded['sections'] as Map;
+    return _parseSections(decoded['sections'] as Map);
+  }
+
+  static Map<String, List<Map>> _parseSections(Map source) {
     final result = <String, List<Map>>{};
     for (final section in sections) {
       final rows = source[section];
@@ -87,8 +93,34 @@ class RecoveryImportService {
     return result;
   }
 
+  Map<String, List<Map>> archivedSections() {
+    final stored = box.get(archiveKey);
+    if (stored == null) return const {};
+    if (stored.length != 1 || stored.single is! String) {
+      throw const FormatException('Invalid reviewed recovery archive');
+    }
+    final decoded = jsonDecode(stored.single as String);
+    if (decoded is! Map) {
+      throw const FormatException('Invalid reviewed recovery archive');
+    }
+    return _parseSections(decoded)
+      ..remove('tasks')
+      ..remove('journals');
+  }
+
   Map<String, List> plan(String input) {
     final records = parse(input);
+    return _wasImported(records) ? {} : _plan(records);
+  }
+
+  bool _wasImported(Map<String, List<Map>> records) {
+    final archive = box.get(archiveKey);
+    return archive != null &&
+        archive.length == 1 &&
+        archive.single == jsonEncode(records);
+  }
+
+  Map<String, List> _plan(Map<String, List<Map>> records) {
     final writes = <String, List>{};
     final existingIds = <String>{};
     for (final key in box.keys) {
@@ -115,6 +147,7 @@ class RecoveryImportService {
         status: requiredText(row, 'status'),
         done: boolField(row, 'done'),
         repeatTask: boolField(row, 'repeatTask'),
+        preserveLegacySeries: true,
         repeatFrequency: row['repeatFrequency'] == null
             ? null
             : textField(row, 'repeatFrequency'),
@@ -163,28 +196,26 @@ class RecoveryImportService {
       throw const FormatException('No reviewed records');
     }
     writes[archiveKey] = [jsonEncode(records)];
+    for (final section in [records['tasks']!, records['journals']!]) {
+      for (final row in section) {
+        writes[HiveService.dirtyProductivityKey(requiredText(row, 'date'))] =
+            const [];
+      }
+    }
     return writes;
   }
 
   Future<void> importReviewed(String input) async {
-    final writes = plan(input);
-    final previous = <String, List?>{
-      for (final key in writes.keys) key: box.get(key)
-    };
+    if (_activeImports[box] == true) {
+      throw StateError('A recovery import is already in progress.');
+    }
+    _activeImports[box] = true;
     try {
-      await box.putAll(writes);
-      await box.flush();
-    } catch (_) {
-      // Best effort rollback for ordinary I/O errors; not crash-atomic.
-      for (final entry in previous.entries) {
-        if (entry.value == null) {
-          await box.delete(entry.key);
-        } else {
-          await box.put(entry.key, entry.value!);
-        }
-      }
-      await box.flush();
-      rethrow;
+      await recoverInterruptedImport(box);
+      final writes = plan(input);
+      if (writes.isNotEmpty) await applyRecoveryImport(box, writes);
+    } finally {
+      _activeImports[box] = null;
     }
   }
 }

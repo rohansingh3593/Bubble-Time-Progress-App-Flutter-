@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "anchor": "2026-12-15",
+  "files": {
+    "tasks.json": {
+      "sha256": "0632e688afabc42489ccd9a87f95f60190dc505d0b77836a194747e6d4149eaf",
+      "count": 115
+    },
+    "magic_todo.json": {
+      "sha256": "d88eb21ae2f7695b8f731fb7054324173e9f9a6d0e536c1f50e3638240f15057",
+      "count": 35
+    },
+    "subtasks.json": {
+      "sha256": "dd1df1290082fc493dcf03b088ee6b3a8cff6766fa36bb99b21487d2fe19decb",
+      "count": 175
+    },
+    "journals.json": {
+      "sha256": "0bce8c1ee9df86bf2bfcd38a81cac1212bf13ccdc01773120f7ddb1b8d59d40c",
+      "count": 65
+    },
+    "rewards.json": {
+      "sha256": "8f6e7b3188ae4d4a0885dac4483de0b06b6a7b53fae5ed39bd799f440f158655",
+      "count": 25
+    },
+    "productivity.json": {
+      "sha256": "0d2e47c1189581a484efb95547b00ece060019009b49d8f90c55fa4813d48ca5",
+      "count": 95
+    },
+    "categories.json": {
+      "sha256": "a6800301f62093b063118793322fc96859f00c1d476113f668affcf7cbd8eacb",
+      "count": 17
+    },
+    "habits.json": {
+      "sha256": "4bfafda46713ba5d804d2ebf02ccdd4c51e76d43fd180ffdd8f67e99000d099f",
+      "count": 20
+    },
+    "instructions.json": {
+      "sha256": "c16ef0e04e3694481fce796c9f79b7dbe8ddab027e657989982a8363e78c1d39",
+      "count": 25
+    },
+    "settings.json": {
+      "sha256": "a79af518e6bfdbbbc1b8ca04c5c1ee45b5ee102de6700a6f033e3855218ba17e",
+      "count": 1
+    },
+    "journey.json": {
+      "sha256": "f21c9b2bb83688597e66d0bce6de732fa12f9d1a1d8c811f02c0cf8cca6c9352",
+      "count": 17
+    },
+    "mottos.json": {
+      "sha256": "a07938e99751fe5df7165534fe1b807690fecbdadc1e46ba688acd6b52bc959f",
+      "count": 11
+    }
+  }
+}

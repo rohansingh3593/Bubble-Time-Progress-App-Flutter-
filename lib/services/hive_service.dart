@@ -1,82 +1,46 @@
-import 'dart:async';
+import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:http/http.dart' show ClientException;
 import '../models/instruction.dart';
 import '../models/journal_entry.dart';
 import '../models/journey_entry.dart';
+import '../models/magic_focus_checkpoint.dart';
 import '../models/motivation_motto.dart';
 import '../models/productivity_snapshot.dart';
 import '../models/reward_money.dart';
 import '../models/task_model.dart';
 import '../models/task_step.dart';
+import '../utils/calendar_dates.dart';
 import '../utils/entity_id.dart';
 import '../models/user_profile.dart';
 import '../constants/dashboard_themes.dart';
-import '../services/api_client.dart';
+import 'durable_image_store.dart';
 import 'hive_migration_backup.dart';
-import '../services/sync_service.dart';
+import 'hive_schema_migration.dart';
+import 'local_recovery.dart';
+import 'recovery_diagnostics.dart';
+import 'productivity_calculator.dart';
+import 'routine_schedule.dart';
 import '../utils/task_time_utils.dart';
 
-enum CloudSyncState {
-  disconnected,
-  connecting,
-  synchronizing,
-  connected,
-  connectedWithIssues,
-  failed
-}
-
-typedef _CloudTask = ({
-  Task task,
-  String entityId,
-  bool hasEntityId,
-  List<(String, Task)> records,
-});
-typedef _CloudSnapshotResult = ({
-  Set<String> blocked,
-  Set<String> present,
-  bool canReconcile,
-  int unresolved,
-});
-
-class CloudSyncException implements Exception {
-  const CloudSyncException(this.message);
-
-  final String message;
-}
+part 'local_web_focus.dart';
+part 'local_web_tasks.dart';
+part 'local_web_wellness.dart';
 
 class HiveService {
-  HiveService._privateConstructor({
-    this.boxName = 'tasksBox',
-    this.cloudSyncAvailable = _cloudSyncEnabled,
-    this.apiBaseUrl = _cloudApiBaseUrl,
-    this.webSocketUrl = _cloudWebSocketUrl,
-  });
+  HiveService._privateConstructor({this.boxName = 'tasksBox'});
 
   @visibleForTesting
-  HiveService.forTesting({
-    required String boxName,
-    required String apiBaseUrl,
-    required String webSocketUrl,
-  }) : this._privateConstructor(
-          boxName: boxName,
-          cloudSyncAvailable: true,
-          apiBaseUrl: apiBaseUrl,
-          webSocketUrl: webSocketUrl,
-        );
+  HiveService.forTesting({required String boxName})
+      : this._privateConstructor(boxName: boxName);
 
   static final HiveService instance = HiveService._privateConstructor();
 
   final String boxName;
-  final bool cloudSyncAvailable;
-  final String apiBaseUrl;
-  final String webSocketUrl;
 
-  static const _categoriesKey = '__meta_categories__';
-  static const _delegatesKey = '__meta_delegates__';
   static const _usernameKey = '__meta_username__';
   static const _userProfileKey = '__meta_user_profile__';
   static const _journalPrefix = '__journal__';
@@ -87,11 +51,6 @@ class HiveService {
       '⏰ Schedule Start: 22:00\n'
       '⏰ Schedule End: 00:00\n'
       '⏰ Schedule Bonus: 20 points';
-  static const _legacyScheduledTimeMarker = '⏰ Scheduled:';
-  static const _scheduleStartMarker = '⏰ Schedule Start:';
-  static const _scheduleEndMarker = '⏰ Schedule End:';
-  static const _scheduleBonusMarker = '⏰ Schedule Bonus:';
-  static const _defaultScheduleBonusPoints = 20;
   static const _journeyPrefix = '__journey__';
   static const _productivityPrefix = '__productivity_snapshot__';
   static const _instructionPrefix = '__instruction__';
@@ -100,8 +59,14 @@ class HiveService {
   static const _mottoListKey = '__motivation_mottos__';
   static const _mottoSettingsKey = '__motivation_motto_settings__';
   static const _autoJourneyPrefix = 'auto_journey_';
-  static const _schemaVersionKey = '__meta_schema_version__';
+
+  static const _magicFocusKey = '__meta_magic_focus__';
+  static const _magicDraftKey = '__meta_magic_input__';
   static const _pendingTaskMoveKey = '__pending_task_move__';
+  static const _dirtyProductivityPrefix = '__meta_dirty_productivity__';
+  static String dirtyProductivityKey(String date) =>
+      '$_dirtyProductivityPrefix$date';
+  static const _pendingRewardFundingKey = '__meta_pending_reward_funding__';
   static const _dashboardThemeKey = '__meta_dashboard_theme__';
   static const _dashboardPaletteKey = '__meta_dashboard_palette__';
   static const _appFontFamilyKey = '__meta_app_font_family__';
@@ -116,22 +81,7 @@ class HiveService {
   static const _followSystemThemeKey = '__meta_follow_system_theme__';
   static const _autoDayNightKey = '__meta_auto_day_night__';
   static const _adaptiveColorsKey = '__meta_adaptive_colors__';
-  static const int _currentSchemaVersion = 4;
-  static const _legacyCloudConflictsKey = '__meta_legacy_cloud_conflicts__';
-  static const bool _cloudSyncEnabled = bool.fromEnvironment(
-    'MOMENTUM_CLOUD_SYNC_ENABLED',
-    defaultValue: false,
-  );
-  static const String _cloudApiBaseUrl = String.fromEnvironment(
-    'MOMENTUM_API_BASE_URL',
-    defaultValue: 'https://api.momentum.com',
-  );
-  static const String _cloudWebSocketUrl = String.fromEnvironment(
-    'MOMENTUM_WS_URL',
-    defaultValue: 'wss://api.momentum.com/ws',
-  );
-  static const _cloudAccountKey = '__meta_cloud_account__';
-  static const _knownCloudTasksKey = '__meta_known_cloud_tasks__';
+
   static final _occurrenceIdSuffix = RegExp(r':occ:\d{4}-\d{2}-\d{2}$');
 
   static const List<String> _defaultCategories = [
@@ -139,30 +89,17 @@ class HiveService {
     'Personal',
     'Study',
     'Health',
+    'Fitness',
+    'Self-care',
     'Finance',
     _dailyJournalCategory,
   ];
   late Box<List> _box;
-  final _cloudState = ValueNotifier(CloudSyncState.disconnected);
-  ValueListenable<CloudSyncState> get cloudSyncState => _cloudState;
-  String? cloudSyncError;
-  int cloudSyncIssueCount = 0;
-
-  bool get _hasCloudSession =>
-      _cloudState.value == CloudSyncState.connected ||
-      _cloudState.value == CloudSyncState.connectedWithIssues;
-
-  ApiClient? _cloudApiClient;
-  SyncService? _cloudSyncService;
-  bool _connectingCloud = false;
-  bool _refreshRequested = false;
-  Timer? _cloudPullDebounce;
-  String? _cloudOwner;
-  Future<void> _cloudQueue = Future<void>.value();
-  Future<void> _cloudShutdown = Future<void>.value();
+  bool _localStoreReady = false;
   Future<void> _taskWriteQueue = Future<void>.value();
 
-  Future<void> init() async {
+  Future<void> init({String? storagePath}) async {
+    _localStoreReady = false;
     if (!Hive.isAdapterRegistered(1)) {
       Hive.registerAdapter(TaskStepAdapter());
     }
@@ -170,456 +107,62 @@ class HiveService {
       Hive.registerAdapter(TaskAdapter());
     }
 
-    _box = await Hive.openBox<List>(boxName, crashRecovery: false);
-    await _runMigrationsIfNeeded();
-    await _recoverPendingTaskMove();
-    await refreshProductivitySnapshotsFromTasks();
-  }
-
-  static const _pendingCloudPrefix = '__cloud_pending__';
-
-  Future<void> connectCloudSync(String token) async {
-    if (!cloudSyncAvailable || _connectingCloud) {
-      throw const CloudSyncException(
-          'A synchronization attempt is already in progress or unavailable.');
-    }
-    if (!kDebugMode &&
-        (Uri.parse(apiBaseUrl).scheme != 'https' ||
-            Uri.parse(webSocketUrl).scheme != 'wss')) {
-      throw const CloudSyncException('Cloud sync requires HTTPS and WSS.');
-    }
-
-    _connectingCloud = true;
-    _closeCloudSession();
-    _cloudState.value = CloudSyncState.connecting;
-    cloudSyncError = null;
-    cloudSyncIssueCount = 0;
-    final apiClient = ApiClient(baseUrl: apiBaseUrl, accessToken: token);
-    final sync = SyncService(websocketUrl: webSocketUrl, apiClient: apiClient);
+    if (storagePath != null) await guardNativeDatabase(storagePath, boxName);
+    if (kIsWeb) await guardBrowserDatabase(boxName, currentHiveSchemaVersion);
+    final Box<List> box;
     try {
-      await _cloudShutdown;
-      _cloudApiClient = apiClient;
-      _cloudSyncService = sync;
-      final owner = await _retryCloudRequest(apiClient.fetchOwner);
-      final account = [apiBaseUrl, owner];
-      final existing = _box.get(_cloudAccountKey);
-      if (existing != null && !listEquals(existing, account)) {
-        throw const CloudSyncException(
-            'This local database is linked to another sync account.');
-      }
-
-      _cloudState.value = CloudSyncState.synchronizing;
-      await sync.connect(
-        onEvent: _handleCloudEvent,
-        onDisconnected: () {
-          if (identical(sync, _cloudSyncService) && !_connectingCloud) {
-            _cloudFailed(const CloudSyncException(
-                'Cloud sync was disconnected. Reconnect to retry.'));
-          }
-        },
+      box = await openHiveWithoutCrashRecovery(boxName, path: storagePath);
+    } on HiveError catch (_, stackTrace) {
+      Error.throwWithStackTrace(
+        const HiveMigrationException(
+            'The database could not be read. Keep the database and its backups, close other Momentum windows, then use the storage recovery guide if retrying fails.'),
+        stackTrace,
       );
-      _cloudOwner = owner;
-      await _queueCloudOperation(() => _synchronizeCloud(apiClient, owner));
-      if (!sync.isConnected || !identical(sync, _cloudSyncService)) {
-        throw const CloudSyncException(
-            'The live connection closed during sync. Reconnect to retry.');
-      }
-      _reportCloudOutcome();
-      if (_refreshRequested) _scheduleCloudPull();
-    } catch (error) {
-      final failure = _cloudFailed(error);
-      throw failure;
-    } finally {
-      _connectingCloud = false;
     }
-  }
-
-  Future<void> disconnectCloudSync() async {
-    _closeCloudSession();
-    cloudSyncError = null;
-    _cloudState.value = CloudSyncState.disconnected;
-    await _cloudShutdown;
-    await _cloudQueue;
-  }
-
-  void _closeCloudSession() {
-    _cloudPullDebounce?.cancel();
-    _cloudOwner = null;
-    _refreshRequested = false;
-    final sync = _cloudSyncService;
-    _cloudSyncService = null;
-    _cloudApiClient = null;
-    if (sync != null) _cloudShutdown = sync.dispose();
-  }
-
-  CloudSyncException _cloudFailed(Object error) {
-    final message = switch (error) {
-      CloudSyncException(:final message) => message,
-      ApiException(statusCode: 401 || 403) =>
-        'The server rejected the token. Check it and reconnect.',
-      ApiException(statusCode: 409) =>
-        'A remote task has a conflicting identity. Review the records before retrying.',
-      FormatException() =>
-        'The server returned incomplete task data. Local tasks are still available.',
-      _ =>
-        'Cloud sync could not finish. Check the server and reconnect to retry.',
-    };
-    _closeCloudSession();
-    cloudSyncError = message;
-    _cloudState.value = CloudSyncState.failed;
-    return CloudSyncException(message);
-  }
-
-  Future<T> _retryCloudRequest<T>(Future<T> Function() request) async {
-    const delays = [
-      Duration(milliseconds: 200),
-      Duration(milliseconds: 500),
-    ];
-    for (var attempt = 0;; attempt++) {
-      try {
-        return await request().timeout(const Duration(seconds: 8));
-      } catch (error) {
-        final retryable = error is TimeoutException ||
-            error is ClientException ||
-            (error is ApiException &&
-                (error.statusCode == 408 ||
-                    error.statusCode == 429 ||
-                    error.statusCode >= 500));
-        if (!retryable || attempt == delays.length) rethrow;
-        await Future<void>.delayed(delays[attempt]);
-      }
-    }
-  }
-
-  Future<void> _queueCloudOperation(Future<void> Function() action) {
-    final operation = _cloudQueue.then((_) => action());
-    _cloudQueue = operation.catchError((Object _) {});
-    return operation;
-  }
-
-  Future<void> pullCloudTasks() async {
-    final apiClient = _cloudApiClient;
-    final owner = _cloudOwner;
-    if (apiClient == null || owner == null || !_hasCloudSession) return;
+    _box = box;
     try {
-      await _queueCloudOperation(() async {
-        if (!identical(apiClient, _cloudApiClient)) return;
-        _refreshRequested = false;
-        await _synchronizeCloud(apiClient, owner);
-        if (identical(apiClient, _cloudApiClient)) _reportCloudOutcome();
-      });
-    } catch (error) {
-      if (identical(apiClient, _cloudApiClient)) _cloudFailed(error);
-    }
-  }
-
-  Future<void> _synchronizeCloud(ApiClient client, String owner) async {
-    Future<_CloudSnapshotResult> refresh() async {
-      final snapshot =
-          await _retryCloudRequest(() => client.fetchTaskSnapshot(owner));
-      return _applyCloudSnapshot(client, owner, snapshot.records,
-          authoritative: snapshot.authoritative);
-    }
-
-    var snapshot = await refresh();
-    final writes = await _sendPendingCloudWrites(client, snapshot);
-    if (writes.sent) snapshot = await refresh();
-    cloudSyncIssueCount = snapshot.unresolved + writes.unresolved;
-  }
-
-  void _reportCloudOutcome() {
-    _cloudState.value = cloudSyncIssueCount == 0
-        ? CloudSyncState.connected
-        : CloudSyncState.connectedWithIssues;
-  }
-
-  void _handleCloudEvent(String event, Map<String, dynamic> data) {
-    // Deletion notifications can arrive late or be missed entirely. Only
-    // the authenticated complete snapshot can confirm a known task is gone.
-    if (const {
-      'task_created',
-      'task_updated',
-      'task_completed',
-      'schedule_changed',
-      'task_deleted',
-    }.contains(event)) {
-      _refreshRequested = true;
-      if (!_connectingCloud) _scheduleCloudPull();
-    }
-  }
-
-  void _scheduleCloudPull() {
-    _cloudPullDebounce?.cancel();
-    _cloudPullDebounce = Timer(const Duration(milliseconds: 220), () {
-      unawaited(pullCloudTasks());
-    });
-  }
-
-  Map<String, List<(String, Task)>> _localCloudIndex() {
-    final index = <String, List<(String, Task)>>{};
-    for (final key in _taskDateKeys) {
-      for (final task in _box.get(key)!.cast<Task>()) {
-        if (_isDailyJournalTask(task)) continue;
-        for (final id in {_cloudTaskId(task), task.id}) {
-          (index[id] ??= []).add((key, task));
-        }
+      if (kIsWeb && box.isEmpty) {
+        await guardBrowserDatabase(boxName, currentHiveSchemaVersion,
+            activeIsEmpty: true);
       }
-    }
-    return index;
-  }
-
-  List<(String, Task)> _matchingCloudRecords(
-      Map<String, List<(String, Task)>> index, String key, String entityId,
-      {required bool hasEntityId}) {
-    final records = {...?index[key], ...?index[entityId]}.toList();
-    if (records.map((item) => item.$2.id).toSet().length > 1 ||
-        (hasEntityId && records.any((item) => item.$2.id != entityId))) {
-      throw const FormatException('A remote task has a conflicting identity.');
-    }
-    return records;
-  }
-
-  Map<String, String> get _knownCloudTasks => {
-        for (final entry in (_box.get(_knownCloudTasksKey) ?? []))
-          entry[0] as String: entry[1] as String,
-      };
-
-  Future<void> _saveKnownCloudTasks(Map<String, String> known) => _box.put(
-      _knownCloudTasksKey,
-      known.entries.map((entry) => [entry.key, entry.value]).toList());
-
-  Future<_CloudSnapshotResult> _applyCloudSnapshot(
-      ApiClient client, String owner, List<dynamic> records,
-      {required bool authoritative}) async {
-    return _serializeTaskWrites(() async {
-      if (!identical(client, _cloudApiClient) || owner != _cloudOwner) {
-        throw const CloudSyncException(
-            'Cloud sync was interrupted. Reconnect to retry.');
-      }
-      final account = [apiBaseUrl, owner];
-      final linked = _box.get(_cloudAccountKey);
-      if (linked != null && !listEquals(linked, account)) {
-        throw const CloudSyncException(
-            'The snapshot belongs to a different account.');
-      }
-
-      final index = _localCloudIndex();
-      final retired = _legacyCloudConflicts;
-      final blocked = <String>{};
-      final present = <String>{};
-      final tasks = <String, _CloudTask>{};
-      final keysByLocalId = <String, List<String>>{};
-      var unresolved = 0;
-      for (final (position, record) in records.indexed) {
-        String? key;
-        try {
-          if (record is! Map<String, dynamic>) {
-            throw const FormatException('Invalid task record.');
-          }
-          key = ApiClient.requiredTaskId(record);
-          if (!present.add(key)) {
-            throw const FormatException('Duplicate remote task key.');
-          }
-          if (retired.contains(key)) continue;
-          final entityId = ApiClient.taskEntityId(record);
-          final hasEntityId = record['entity_id'] != null;
-          final matches = _matchingCloudRecords(index, key, entityId,
-              hasEntityId: hasEntityId);
-          final task = ApiClient.taskFromPayload(record,
-              existing: matches.firstOrNull?.$2);
-          tasks[key] = (
-            task: task,
-            entityId: entityId,
-            hasEntityId: hasEntityId,
-            records: matches
-          );
-          (keysByLocalId[task.id] ??= []).add(key);
-        } on FormatException catch (error) {
-          debugPrint('Cloud task row ${position + 1}: ${error.message}');
-          if (key != null) blocked.add(key);
-          unresolved++;
-        }
-      }
-
-      for (final keys
-          in keysByLocalId.values.where((keys) => keys.length > 1)) {
-        final entity = tasks[keys.first]!.entityId;
-        if (keys.contains(entity) &&
-            !blocked.contains(entity) &&
-            keys.every((key) =>
-                tasks[key]!.hasEntityId && tasks[key]!.entityId == entity)) {
-          // A repaired entity can retain an archival alias on the server.
-          retired.addAll(keys.where((key) => key != entity));
-        } else {
-          blocked.addAll(keys);
-          unresolved++;
-          debugPrint('Cloud snapshot contains conflicting task identities.');
-        }
-      }
-      tasks.removeWhere(
-          (key, _) => blocked.contains(key) || retired.contains(key));
-      if (tasks.isEmpty && unresolved > 0) {
-        throw const CloudSyncException(
-            'The server returned no usable task records. Review the remote records before retrying.');
-      }
-
-      if (linked == null) await _box.put(_cloudAccountKey, account);
-      final known = _knownCloudTasks;
-      final canReconcile = authoritative && unresolved == 0;
-      for (final entry in tasks.entries) {
-        final matches = entry.value.records;
-        final updated = _withNormalizedTaskName(entry.value.task);
-        final original = matches.firstOrNull?.$2;
-        final localKey = original == null ? entry.key : _cloudTaskId(original);
-        if (_box.containsKey('$_pendingCloudPrefix$localKey') ||
-            _box.containsKey('$_pendingCloudPrefix${entry.key}')) {
-          // A validated row for the same entity means a queued edit must
-          // update it, even if the first upload raced the snapshot.
-          if (localKey == entry.key) known[entry.key] = updated.id;
-          continue;
-        }
-        final target = _formatKey(updated.dueDate);
-        if (matches.length != 1 ||
-            matches.single.$1 != target ||
-            !mapEquals(
-              ApiClient.taskToPayload(original!)..remove('steps'),
-              ApiClient.taskToPayload(updated)..remove('steps'),
-            ) ||
-            !_sameCloudSteps(original, updated)) {
-          await _recordTaskMove(
-              matches.map((item) => item.$1).toSet().toList(), updated);
-        }
-        known[entry.key] = updated.id;
-      }
-      if (canReconcile) {
-        for (final id
-            in known.keys.toSet().difference(present).difference(retired)) {
-          if (_box.containsKey('$_pendingCloudPrefix$id')) continue;
-          for (final key in _taskDateKeys.toList()) {
-            final previous = _box.get(key)!.cast<Task>();
-            final remaining = previous
-                .where((task) =>
-                    task.id != known[id] ||
-                    _cloudTaskId(task) != id ||
-                    _isDailyJournalTask(task))
-                .toList();
-            if (remaining.length == previous.length) continue;
-            await _box.put(key, remaining);
-            await recalculateProductivitySnapshotForDate(DateTime.parse(key));
-          }
-          known.remove(id);
-        }
-      }
-      await _saveKnownCloudTasks(known);
-      if (retired.isNotEmpty) {
-        await _box.put(_legacyCloudConflictsKey, retired.toList());
-      }
-      return (
-        blocked: blocked,
-        present: present,
-        canReconcile: canReconcile,
-        unresolved: unresolved
-      );
-    });
-  }
-
-  bool _sameCloudSteps(Task left, Task right) {
-    final a = left.steps;
-    final b = right.steps;
-    if (a == null || b == null) return a == b;
-    return a.length == b.length &&
-        a.indexed
-            .every((entry) => mapEquals(entry.$2.toMap(), b[entry.$1].toMap()));
-  }
-
-  Iterable<String> get _pendingCloudKeys => _box.keys
-      .whereType<String>()
-      .where((key) => key.startsWith(_pendingCloudPrefix));
-
-  Future<({bool sent, int unresolved})> _sendPendingCloudWrites(
-      ApiClient client, _CloudSnapshotResult snapshot) async {
-    var sent = false;
-    var unresolved = 0;
-    for (final key in _pendingCloudKeys.toList()) {
-      if (!identical(client, _cloudApiClient)) break;
-      final pending = _box.get(key);
-      if (pending == null) continue;
-      final task = pending[1] as Task;
-      final id = _cloudTaskId(task);
-      final delete = pending[0] == true;
-      final knownId = _knownCloudTasks[id];
-      final known = knownId == task.id;
-      if (_legacyCloudConflicts.contains(id) ||
-          snapshot.blocked.contains(id) ||
-          (knownId != null && !known) ||
-          (!delete &&
-              known &&
-              snapshot.canReconcile &&
-              !snapshot.present.contains(id))) {
-        // Keep the pending local record for review. An edit is never used
-        // to recreate a task the authoritative server says is gone.
-        unresolved++;
-        continue;
-      }
-
       try {
-        if (delete) {
-          await _retryCloudRequest(() => client.deleteTask(task));
-        } else if (known || snapshot.present.contains(id)) {
-          // A deletion can race the snapshot. PUT fails if the task is gone;
-          // POST would recreate it and undo the remote deletion.
-          await _retryCloudRequest(() => client.updateTask(task));
-        } else {
-          await _retryCloudRequest(() => client.createTask(task));
-        }
-      } on ApiException catch (error) {
-        if (error.statusCode == 409 || (!delete && error.statusCode == 404)) {
-          unresolved++;
-          continue;
-        }
-        if (!delete || error.statusCode != 404) rethrow;
-        // An earlier delete can have committed before its response was lost.
+        await migrateHiveSchema(_box,
+            recoverPendingTaskMove: _recoverPendingTaskMove);
+      } on HiveMigrationException {
+        rethrow;
+      } catch (error, stackTrace) {
+        if (isStorageFull(error)) rethrow;
+        Error.throwWithStackTrace(
+          const HiveMigrationException(
+              'The database upgrade could not finish. Keep your app data, check available storage and retry. If it still fails, use the storage recovery guide.'),
+          stackTrace,
+        );
       }
-      sent = true;
-      await _serializeTaskWrites(() async {
-        final known = _knownCloudTasks;
-        if (delete) {
-          known.remove(id);
-        } else {
-          known[id] = task.id;
-        }
-        await _saveKnownCloudTasks(known);
-        if (identical(_box.get(key), pending)) await _box.delete(key);
-      });
+      await _recoverPendingTaskMove();
+      await _recoverRewardFunding();
+      await _migrateAttachments();
+      await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
+    } catch (_) {
+      try {
+        await box.close();
+      } catch (error, stackTrace) {
+        recordRecoveryFailure('startup.storage.close', error, stackTrace);
+      }
+      rethrow;
     }
-    return (sent: sent, unresolved: unresolved);
+    _localStoreReady = true;
   }
-
-  Future<void> _syncCloudUpsert(Task task) => _queueCloudWrite(task, false);
-  Future<void> _syncCloudDelete(Task task) => _queueCloudWrite(task, true);
-
-  Future<void> _queueCloudWrite(Task task, bool delete) async {
-    if (!cloudSyncAvailable ||
-        !_box.containsKey(_cloudAccountKey) ||
-        _isDailyJournalTask(task)) {
-      return;
-    }
-    await _box.put('$_pendingCloudPrefix${_cloudTaskId(task)}', [delete, task]);
-    if (_hasCloudSession) _scheduleCloudPull();
-  }
-
-  String _cloudTaskId(Task task) => ApiClient.taskCloudId(task);
 
   Task _withNormalizedTaskName(Task task) {
     return task.copyWith(task: task.task.trim(), steps: taskSteps(task));
   }
 
-  List<Task> _dedupeRecurringTasksForDate(List<Task> tasks) {
+  List<Task> _dedupeRecurringTasksForDate(Iterable<Task> tasks) {
     final result = <Task>[];
     final recurringIndex = <String, int>{};
 
     for (final task in tasks) {
-      if (!task.repeatTask || task.id.startsWith('recovery:')) {
+      if (!task.repeatTask || task.recurringSeriesId == null) {
         result.add(task);
         continue;
       }
@@ -649,141 +192,14 @@ class HiveService {
   String _recurringIdentityKey(Task task) {
     final due =
         DateTime(task.dueDate.year, task.dueDate.month, task.dueDate.day);
-    return '${task.task.trim().toLowerCase()}|${task.category.trim().toLowerCase()}|${_normalizedRepeatFrequency(task.repeatFrequency)}|${_formatKey(due)}';
+    return '${task.recurringSeriesKey}|${_formatKey(due)}';
   }
 
-  Future<void> _runMigrationsIfNeeded() async {
-    final storedVersion = _readStoredSchemaVersion();
-    if (storedVersion > _currentSchemaVersion || storedVersion < 0) {
-      throw const HiveMigrationException(
-          'This database requires a different Momentum version.');
-    }
-    if (storedVersion == _currentSchemaVersion) return;
-
-    await backupBeforeMigration(_box, storedVersion);
-    await _recoverPendingTaskMove();
-    if (storedVersion < 1) {
-      await _migrateToV1();
-    }
-
-    await _migrateTaskIdentityAndSteps(generateLegacyAlias: storedVersion < 3);
-    // Hive readers decode the append-only history as well as current rows.
-    // Remove superseded type-1 frames after the live records and backup are safe.
-    await _box.compact();
-    await _box.put(_schemaVersionKey, <int>[_currentSchemaVersion]);
-    await _box.flush();
-  }
-
-  /// Writes every legacy date list before the version marker. A retry preserves
-  /// IDs already written, and the original descriptions are never discarded.
-  Future<void> _migrateTaskIdentityAndSteps(
-      {required bool generateLegacyAlias}) async {
-    final dateKeys = _taskDateKeys.toList();
-    final reserved = <String, Set<String>>{};
-    final originalIds = <String>{};
-    String? aliasFor(Task task) =>
-        task.legacyCloudId ??
-        (generateLegacyAlias ? ApiClient.legacyTaskCloudId(task) : null);
-    for (final key in dateKeys) {
-      for (final task in _box.get(key)!.cast<Task>()) {
-        originalIds.add(task.id);
-        (reserved[aliasFor(task) ?? task.id] ??= {}).add(task.id);
-      }
-    }
-    final conflicts = _legacyCloudConflicts;
-    conflicts.addAll(reserved.entries
-        .where((entry) => entry.value.length > 1)
-        .map((e) => e.key));
-    if (conflicts.isNotEmpty) {
-      await _box.put(_legacyCloudConflictsKey, conflicts.toList());
-      await _box.flush();
-    }
-    final taskIds = <String>{};
-    final stepIds = <String>{};
-    final remoteIds = <String>{};
-    for (final key in dateKeys) {
-      final records = _box.get(key)!.cast<Task>();
-      final migrated = <Task>[];
-      for (final task in records) {
-        var id = task.id;
-        if (!taskIds.add(id)) {
-          do {
-            id = newEntityId();
-          } while (originalIds.contains(id) || !taskIds.add(id));
-        }
-        var alias = aliasFor(task);
-        if (conflicts.contains(alias) || id != task.id) alias = null;
-        if (conflicts.contains(alias ?? id) ||
-            remoteIds.contains(alias ?? id) ||
-            (alias == null &&
-                (reserved[id]?.any((owner) => owner != task.id) ?? false))) {
-          var separateKey = 'resolved:$id';
-          while (reserved.containsKey(separateKey) ||
-              conflicts.contains(separateKey) ||
-              remoteIds.contains(separateKey)) {
-            separateKey = 'resolved:$separateKey';
-          }
-          alias = separateKey;
-        }
-        // Keep a repaired mapping explicit while a pre-v3 migration can retry.
-        if (generateLegacyAlias && alias == null) alias = id;
-        remoteIds.add(alias ?? id);
-        final steps = <TaskStep>[];
-        for (final step in taskSteps(task)) {
-          var stepId = step.id;
-          while (!stepIds.add(stepId)) {
-            stepId = newEntityId();
-          }
-          steps.add(step.copyWith(id: stepId));
-        }
-        migrated.add(task.copyWith(
-          id: id,
-          steps: steps,
-          legacyCloudId: alias,
-          clearLegacyCloudId: alias == null,
-        ));
-      }
-      await _box.put(key, migrated);
-    }
-    await _box.flush();
-  }
-
-  Iterable<String> get _taskDateKeys => _box.keys
-      .whereType<String>()
-      .where((key) => DateTime.tryParse(key) != null);
-
-  Set<String> get _legacyCloudConflicts =>
-      (_box.get(_legacyCloudConflictsKey) ?? []).cast<String>().toSet();
-
-  int get legacyCloudConflictCount => _legacyCloudConflicts.length;
-
-  int _readStoredSchemaVersion() {
-    final raw = _box.get(_schemaVersionKey);
-    if (raw == null) return 0;
-
-    if (raw.isNotEmpty) {
-      final value = raw.first;
-      if (value is int) return value;
-      if (value is String) {
-        final version = int.tryParse(value);
-        if (version != null) return version;
-      }
-    }
-
-    throw const HiveMigrationException(
-        'The database version could not be read.');
-  }
-
-  Future<void> _migrateToV1() async {
-    final categories = (_box.get(_categoriesKey) ?? <String>[]).cast<String>();
-    final delegates = (_box.get(_delegatesKey) ?? <String>[]).cast<String>();
-
-    await _box.put(_categoriesKey, categories.toList());
-    await _box.put(_delegatesKey, delegates.toList());
-  }
+  Iterable<String> get _taskDateKeys => hiveTaskBucketKeys(_box);
 
   String _formatKey(DateTime date) {
-    return date.toIso8601String().split('T').first;
+    final text = date.toIso8601String();
+    return text.substring(0, text.indexOf('T'));
   }
 
   List<Task> _storedTasksForDate(DateTime date) {
@@ -796,10 +212,48 @@ class HiveService {
         .toList();
   }
 
+  Task _withStoredCalendarDate(Task task, DateTime day) {
+    final due = task.dueDate;
+    if (due.year == day.year && due.month == day.month && due.day == day.day) {
+      return task;
+    }
+    // Hive decodes local timestamps in the current time zone. The bucket key
+    // still records the civil date the task was scheduled for.
+    final createDate = due.isUtc ? DateTime.utc : DateTime.new;
+    return task.copyWith(
+      dueDate: createDate(day.year, day.month, day.day, due.hour, due.minute,
+          due.second, due.millisecond, due.microsecond),
+    );
+  }
+
+  ({String taskId, Set<String> sourceKeys})? _visibleTaskMove() {
+    final intent = _box.get(_pendingTaskMoveKey);
+    if (intent == null) return null;
+    final targetKey = intent[1] as String;
+    final taskId = (intent[2] as Task).id;
+    // The move keeps its source on disk until the destination is durable.
+    // As soon as the destination is visible, readers use that copy.
+    if (!(_box.get(targetKey) ?? [])
+        .cast<Task>()
+        .any((task) => task.id == taskId)) {
+      return null;
+    }
+    final sources = intent.length > 3
+        ? (intent[3] as List).cast<String>()
+        : [intent[0] as String];
+    return (taskId: taskId, sourceKeys: sources.toSet()..remove(targetKey));
+  }
+
   List<Task> getTasksForDate(DateTime date) {
     final day = DateTime(date.year, date.month, date.day);
+    final move = _visibleTaskMove();
+    final hiddenId = move != null && move.sourceKeys.contains(_formatKey(day))
+        ? move.taskId
+        : null;
     return [
-      ..._storedTasksForDate(day),
+      ..._storedTasksForDate(day)
+          .where((task) => task.id != hiddenId)
+          .map((task) => _withStoredCalendarDate(task, day)),
       _dailyJournalTaskForDate(day),
     ];
   }
@@ -810,9 +264,10 @@ class HiveService {
   List<Task> getMasterTaskOccurrencesForDate(
     DateTime date, {
     bool includeDisabled = false,
+    Map<DateTime, List<Task>>? taskHistory,
   }) {
     final day = DateTime(date.year, date.month, date.day);
-    final allTasks = getAllTasksByDate();
+    final allTasks = taskHistory ?? getAllTasksByDate();
     final exact = allTasks[day] ?? const <Task>[];
     final result = <Task>[];
     final recurringKeys = <String>{};
@@ -820,7 +275,7 @@ class HiveService {
     final seriesStarts = <String, DateTime>{};
     for (final entry in allTasks.entries) {
       for (final task in entry.value.where((task) => task.repeatTask)) {
-        final seriesKey = _recurringSeriesKey(task);
+        final seriesKey = task.recurringSeriesKey;
         final taskDay = DateTime(
           task.dueDate.year,
           task.dueDate.month,
@@ -837,7 +292,7 @@ class HiveService {
       if (_isDailyJournalTask(task)) continue;
       if (!includeDisabled && task.repeatTask && !task.routineEnabled) continue;
       result.add(task);
-      if (task.repeatTask) recurringKeys.add(_recurringSeriesKey(task));
+      if (task.repeatTask) recurringKeys.add(task.recurringSeriesKey);
       if (!task.repeatTask) nonRoutineKeys.add(_nonRoutineTaskKey(task));
     }
 
@@ -847,7 +302,9 @@ class HiveService {
       for (final task in entry.value) {
         if (task.repeatTask || _isDailyJournalTask(task)) continue;
         final status = task.status.trim().toLowerCase();
-        if (_isCompletedTask(task) || status == 'cancelled') continue;
+        if (isTaskCompletedForTimeTracking(task) || status == 'cancelled') {
+          continue;
+        }
         final due = DateTime(
           task.dueDate.year,
           task.dueDate.month,
@@ -863,7 +320,7 @@ class HiveService {
       for (final template in entry.value) {
         if (!template.repeatTask || _isDailyJournalTask(template)) continue;
         if (!includeDisabled && !template.routineEnabled) continue;
-        final seriesKey = _recurringSeriesKey(template);
+        final seriesKey = template.recurringSeriesKey;
         if (recurringKeys.contains(seriesKey)) continue;
         final start = seriesStarts[seriesKey] ??
             DateTime(
@@ -876,7 +333,7 @@ class HiveService {
         // not persisted until the user completes it, and therefore cannot
         // create a disconnected or duplicate task collection.
         result.add(template.copyWith(
-          id: '${template.id}:occ:${_formatKey(day)}',
+          id: _recurringOccurrenceId(template, _formatKey(day)),
           newOccurrence: true,
           dueDate: day,
           done: false,
@@ -895,9 +352,6 @@ class HiveService {
     return result;
   }
 
-  String _recurringSeriesKey(Task task) =>
-      '${task.task.trim().toLowerCase()}|${task.category.trim().toLowerCase()}|${_normalizedRepeatFrequency(task.repeatFrequency)}';
-
   String _nonRoutineTaskKey(Task task) => task.id;
 
   bool _recurrenceAppliesOn(Task task, DateTime start, DateTime day) {
@@ -906,7 +360,7 @@ class HiveService {
       case 'daily':
         return true;
       case 'weekly':
-        return day.difference(start).inDays % 7 == 0;
+        return day.weekday == start.weekday;
       case 'monthly':
         return day.day == start.day;
       case 'yearly':
@@ -948,28 +402,45 @@ class HiveService {
         ? tasks
             .indexWhere((task) => _isSameRecurringSeriesIdentity(task, source))
         : tasks.indexWhere((task) => _matchesTaskIdentity(task, source));
-    final now = DateTime.now();
-    final dueDate = completed
-        ? DateTime(
-            day.year, day.month, day.day, now.hour, now.minute, now.second)
-        : day;
     final occurrence = source.repeatTask
         ? (index >= 0
-            ? _withOccurrenceIdentity(source, tasks[index])
+            ? tasks[index]
             : source.copyWith(
                 newOccurrence: true,
                 id: _isSameDate(sourceDay, day)
                     ? source.id
-                    : '${source.id}:occ:${_formatKey(day)}',
+                    : _recurringOccurrenceId(source, key),
               ))
-        : source;
+        : index >= 0
+            ? tasks[index]
+            : findStoredTask(source.id);
+    if (occurrence == null) throw StateError('Task no longer exists');
+    if (source.repeatTask &&
+        index < 0 &&
+        !_taskDateKeys.any((key) => _box
+            .get(key)!
+            .cast<Task>()
+            .any((task) => _isSameRecurringSeriesIdentity(task, source)))) {
+      throw StateError('Routine no longer exists');
+    }
+    final status = completed ? 'Completed' : 'In Progress';
+    if (index >= 0 &&
+        occurrence.done == completed &&
+        occurrence.status.trim().toLowerCase() == status.toLowerCase()) {
+      if (completed) await _handleRecurringIfNeeded(updated: occurrence);
+      return;
+    }
+    final now = DateTime.now();
     final updated = _withNormalizedTaskName(occurrence.copyWith(
       done: completed,
-      status: completed ? 'Completed' : 'In Progress',
-      dueDate: dueDate,
+      status: status,
+      dueDate: completed
+          ? DateTime(
+              day.year, day.month, day.day, now.hour, now.minute, now.second)
+          : day,
     ));
-    if (!source.repeatTask && !_isSameDate(sourceDay, day)) {
-      if (!await _updateTaskByReference(source, updated)) {
+    if (!source.repeatTask && index < 0) {
+      if (!await _updateTaskByReference(occurrence, updated)) {
         throw StateError('Task no longer exists');
       }
       return;
@@ -979,10 +450,24 @@ class HiveService {
     } else {
       tasks.add(updated);
     }
-    await _putTasksForKey(key, tasks);
+    await _writeTaskBuckets({key: tasks});
     await recalculateProductivitySnapshotForDate(day);
     if (completed) await _handleRecurringIfNeeded(updated: updated);
-    await _syncCloudUpsert(updated);
+  }
+
+  Task? findStoredTask(String id) {
+    final move = _visibleTaskMove();
+    for (final key in _taskDateKeys) {
+      if (move != null && move.taskId == id && move.sourceKeys.contains(key)) {
+        continue;
+      }
+      for (final task in _box.get(key)!.cast<Task>()) {
+        if (task.id == id) {
+          return _withStoredCalendarDate(task, DateTime.parse(key));
+        }
+      }
+    }
+    return null;
   }
 
   Task _dailyJournalTaskForDate(DateTime date) {
@@ -1016,6 +501,7 @@ class HiveService {
       category: _dailyJournalCategory,
       repeatTask: true,
       repeatFrequency: 'Daily',
+      recurringSeriesId: 'daily-journal',
       urgent: false,
       important: true,
       estimatedMinutes:
@@ -1044,42 +530,79 @@ class HiveService {
 
   bool isDailyJournalTask(Task task) => _isDailyJournalTask(task);
 
-  Future<void> _putTasksForKey(
-    String key,
-    List<Task> tasks, {
-    bool dedupeRecurring = true,
-  }) =>
-      _writeTaskBuckets({key: tasks}, dedupeRecurring: dedupeRecurring);
-
   Future<void> _writeTaskBuckets(
     Map<String, List<Task>> buckets, {
     bool dedupeRecurring = true,
-    Set<String> queuedIds = const {},
   }) async {
     final writes = <String, List>{};
-    final queue = queuedIds.isNotEmpty &&
-        cloudSyncAvailable &&
-        _box.containsKey(_cloudAccountKey);
+    final storedBuckets = <String, List<Task>>{};
     for (final entry in buckets.entries) {
       final filtered =
           entry.value.where((task) => !_isDailyJournalTask(task)).toList();
       final stored =
           dedupeRecurring ? _dedupeRecurringTasksForDate(filtered) : filtered;
+      storedBuckets[entry.key] = stored;
       writes[entry.key] = stored;
-      if (queue) {
-        for (final task
-            in stored.where((task) => queuedIds.contains(task.id))) {
-          writes['$_pendingCloudPrefix${_cloudTaskId(task)}'] = [false, task];
+      writes[dirtyProductivityKey(entry.key)] = const [];
+    }
+    final affectedDates = _affectedRoutineStreakDates(storedBuckets);
+    for (final date in affectedDates) {
+      writes[dirtyProductivityKey(date)] = const [];
+    }
+    await _box.putAll(writes);
+    if (affectedDates.isNotEmpty) {
+      await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
+    }
+  }
+
+  Set<String> _affectedRoutineStreakDates(Map<String, List<Task>> buckets) {
+    Set<(String, String)> completedSeries(Iterable<Task> tasks) => {
+          for (final task in tasks)
+            if (task.repeatTask &&
+                isTaskCompletedForTimeTracking(task) &&
+                const {'daily', 'weekly'}
+                    .contains(task.normalizedRepeatFrequency))
+              (task.recurringSeriesKey, task.normalizedRepeatFrequency),
+        };
+
+    // Membership changes can shift a milestone across every later completed
+    // occurrence. Persist those dirty dates with the task mutation for recovery.
+    final firstChangedOccurrence = <String, DateTime>{};
+    for (final entry in buckets.entries) {
+      final previous =
+          completedSeries((_box.get(entry.key) ?? const []).whereType<Task>());
+      final current = completedSeries(entry.value);
+      final changed =
+          previous.difference(current).union(current.difference(previous));
+      for (final (series, frequency) in changed) {
+        final occurrence =
+            _currentOccurrenceDate(frequency, DateTime.parse(entry.key));
+        final first = firstChangedOccurrence[series];
+        if (first == null || occurrence.isBefore(first)) {
+          firstChangedOccurrence[series] = occurrence;
         }
       }
     }
-    // An occurrence and its sync work are saved in the same Hive write.
-    await _box.putAll(writes);
-    if (queue && _hasCloudSession) _scheduleCloudPull();
+    if (firstChangedOccurrence.isEmpty) return {};
+
+    final affected = <String>{};
+    for (final key in _taskDateKeys) {
+      if (buckets.containsKey(key)) continue;
+      final day = DateTime.parse(key);
+      if (completedSeries(_box.get(key)!.cast<Task>()).any((entry) {
+        final (series, frequency) = entry;
+        final first = firstChangedOccurrence[series];
+        return first != null &&
+            !_currentOccurrenceDate(frequency, day).isBefore(first);
+      })) {
+        affected.add(key);
+      }
+    }
+    return affected;
   }
 
   List<String> getCategories() {
-    final saved = (_box.get(_categoriesKey) ?? <String>[]).cast<String>();
+    final saved = (_box.get(hiveCategoriesKey) ?? <String>[]).cast<String>();
     final merged = <String>[..._defaultCategories];
     for (final category in saved) {
       if (!merged.any((item) => item.toLowerCase() == category.toLowerCase())) {
@@ -1094,16 +617,66 @@ class HiveService {
     if (trimmed.isEmpty) return;
 
     final saved =
-        (_box.get(_categoriesKey) ?? <String>[]).cast<String>().toList();
+        (_box.get(hiveCategoriesKey) ?? <String>[]).cast<String>().toList();
     if (!saved.any((item) => item.toLowerCase() == trimmed.toLowerCase()) &&
         !_defaultCategories
             .any((item) => item.toLowerCase() == trimmed.toLowerCase())) {
       saved.add(trimmed);
-      await _box.put(_categoriesKey, saved);
+      await _box.put(hiveCategoriesKey, saved);
     }
   }
 
   String getUsername() => getUserProfile().displayName;
+
+  Future<String> persistPickedImage(String path) async {
+    final boxPath = _box.path;
+    if (boxPath == null) return path;
+    return DurableImageStore(boxPath).persistPickedImage(path);
+  }
+
+  int _unavailableAttachmentCount = 0;
+  int get unavailableAttachmentCount => _unavailableAttachmentCount;
+
+  Future<void> _migrateAttachments() async {
+    _unavailableAttachmentCount = 0;
+    final boxPath = _box.path;
+    if (boxPath == null) return;
+
+    final images = DurableImageStore(boxPath);
+    final updates = <String, List<dynamic>>{};
+    final rawProfile = _box.get(_userProfileKey);
+    if (rawProfile != null) {
+      final recovered = await images.recoverProfile(rawProfile);
+      if (recovered != null) updates[_userProfileKey] = recovered;
+    }
+
+    for (final key in _box.keys.whereType<String>()) {
+      final reward = key.startsWith(_rewardGoalPrefix);
+      if (reward || key.startsWith(_instructionPrefix)) {
+        final raw = _box.get(key);
+        if (raw == null) continue;
+        final recovered = reward
+            ? await images.recoverGoal(raw)
+            : await images.recoverInstruction(raw);
+        if (recovered != null) updates[key] = recovered;
+        continue;
+      }
+      if (!key.startsWith(_journeyPrefix)) continue;
+      final raw = _box.get(key);
+      if (raw == null || raw.length <= 7 || raw[7] is! String) continue;
+      final oldPath = raw[7] as String;
+      final newPath = await images.recoverLegacyPath(oldPath);
+      if (newPath != oldPath) {
+        updates[key] = List<dynamic>.of(raw)..[7] = newPath;
+      }
+    }
+
+    _unavailableAttachmentCount = images.unavailableCount;
+    if (updates.isEmpty) return;
+    await backupBeforeAttachmentMigration(_box);
+    await _box.putAll(updates);
+    await _box.flush();
+  }
 
   Future<void> setUsername(String username) async {
     final trimmed = username.trim();
@@ -1261,32 +834,33 @@ class HiveService {
 
   Future<void> saveJournalEntry(JournalEntry entry) async {
     final day = DateTime(entry.date.year, entry.date.month, entry.date.day);
-    await _box.put(_journalKey(day), entry.toStorageList());
+    await _box.putAll({
+      _journalKey(day): entry.toStorageList(),
+      dirtyProductivityKey(_formatKey(day)): const [],
+    });
     await recalculateProductivitySnapshotForDate(day);
   }
 
   Future<void> deleteJournalEntry(DateTime date) async {
     final day = DateTime(date.year, date.month, date.day);
+    await _box.put(dirtyProductivityKey(_formatKey(day)), const []);
     await _box.delete(_journalKey(day));
     await recalculateProductivitySnapshotForDate(day);
   }
 
-  List<JournalEntry> getAllJournalEntries() {
-    final entries = <JournalEntry>[];
-
+  Iterable<JournalEntry> _journalEntries() sync* {
     for (final key in _box.keys) {
       if (key is! String || !key.startsWith(_journalPrefix)) continue;
       final dateText = key.substring(_journalPrefix.length);
       final parsedDate = DateTime.tryParse(dateText);
       final raw = _box.get(key);
       if (parsedDate == null || raw == null) continue;
-      entries
-          .add(JournalEntry.fromStorageList(raw.cast<dynamic>(), parsedDate));
+      yield JournalEntry.fromStorageList(raw.cast<dynamic>(), parsedDate);
     }
-
-    entries.sort((a, b) => b.date.compareTo(a.date));
-    return entries;
   }
+
+  List<JournalEntry> getAllJournalEntries() =>
+      _journalEntries().toList()..sort((a, b) => b.date.compareTo(a.date));
 
   String _journeyKey(String id) {
     return '$_journeyPrefix$id';
@@ -1333,10 +907,8 @@ class HiveService {
           ? DashboardThemeType.dark
           : DashboardThemeType.calm;
     }
-    final stored = _box.get(_dashboardThemeKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardThemeTypeFromStorage(
-        firstValue is String ? firstValue : null);
+        _getStringPreference(_dashboardThemeKey));
   }
 
   Future<void> setDashboardTheme(DashboardThemeType theme) async {
@@ -1344,10 +916,8 @@ class HiveService {
   }
 
   DashboardPaletteType getDashboardPalette() {
-    final stored = _box.get(_dashboardPaletteKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardPaletteTypeFromStorage(
-        firstValue is String ? firstValue : null);
+        _getStringPreference(_dashboardPaletteKey));
   }
 
   Future<void> setDashboardPalette(DashboardPaletteType palette) async {
@@ -1355,9 +925,7 @@ class HiveService {
   }
 
   AppFontFamily getAppFontFamily() {
-    final stored = _box.get(_appFontFamilyKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
-    return appFontFamilyFromStorage(firstValue is String ? firstValue : null);
+    return appFontFamilyFromStorage(_getStringPreference(_appFontFamilyKey));
   }
 
   Future<void> setAppFontFamily(AppFontFamily font) async {
@@ -1365,9 +933,7 @@ class HiveService {
   }
 
   AppFontScale getAppFontScale() {
-    final stored = _box.get(_appFontScaleKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
-    return appFontScaleFromStorage(firstValue is String ? firstValue : null);
+    return appFontScaleFromStorage(_getStringPreference(_appFontScaleKey));
   }
 
   Future<void> setAppFontScale(AppFontScale scale) async {
@@ -1375,9 +941,7 @@ class HiveService {
   }
 
   AppFontWeightChoice getAppFontWeight() {
-    final stored = _box.get(_appFontWeightKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
-    return appFontWeightFromStorage(firstValue is String ? firstValue : null);
+    return appFontWeightFromStorage(_getStringPreference(_appFontWeightKey));
   }
 
   Future<void> setAppFontWeight(AppFontWeightChoice weight) async {
@@ -1385,10 +949,8 @@ class HiveService {
   }
 
   DashboardLayoutStyle getDashboardLayoutStyle() {
-    final stored = _box.get(_dashboardLayoutStyleKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardLayoutStyleFromStorage(
-        firstValue is String ? firstValue : null);
+        _getStringPreference(_dashboardLayoutStyleKey));
   }
 
   Future<void> setDashboardLayoutStyle(DashboardLayoutStyle layout) async {
@@ -1396,10 +958,8 @@ class HiveService {
   }
 
   DashboardCardAnimationStyle getDashboardCardAnimationStyle() {
-    final stored = _box.get(_dashboardCardAnimationKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardCardAnimationStyleFromStorage(
-        firstValue is String ? firstValue : null);
+        _getStringPreference(_dashboardCardAnimationKey));
   }
 
   Future<void> setDashboardCardAnimationStyle(
@@ -1408,10 +968,8 @@ class HiveService {
   }
 
   DashboardAnimationSpeed getDashboardAnimationSpeed() {
-    final stored = _box.get(_dashboardAnimationSpeedKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardAnimationSpeedFromStorage(
-        firstValue is String ? firstValue : null);
+        _getStringPreference(_dashboardAnimationSpeedKey));
   }
 
   Future<void> setDashboardAnimationSpeed(DashboardAnimationSpeed speed) async {
@@ -1419,10 +977,8 @@ class HiveService {
   }
 
   DashboardChartStyle getDashboardChartStyle() {
-    final stored = _box.get(_dashboardChartStyleKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardChartStyleFromStorage(
-        firstValue is String ? firstValue : null);
+        _getStringPreference(_dashboardChartStyleKey));
   }
 
   Future<void> setDashboardChartStyle(DashboardChartStyle chartStyle) async {
@@ -1430,14 +986,17 @@ class HiveService {
   }
 
   DashboardIconPack getDashboardIconPack() {
-    final stored = _box.get(_dashboardIconPackKey);
-    final firstValue = stored == null || stored.isEmpty ? null : stored.first;
     return dashboardIconPackFromStorage(
-        firstValue is String ? firstValue : null);
+        _getStringPreference(_dashboardIconPackKey));
   }
 
   Future<void> setDashboardIconPack(DashboardIconPack iconPack) async {
     await _box.put(_dashboardIconPackKey, <String>[iconPack.storageKey]);
+  }
+
+  String? _getStringPreference(String key) {
+    final Object? stored = _box.get(key)?.firstOrNull;
+    return stored is String ? stored : null;
   }
 
   bool _getBoolPreference(String key) {
@@ -1465,7 +1024,7 @@ class HiveService {
   }
 
   List<String> getDelegates() {
-    return (_box.get(_delegatesKey) ?? <String>[]).cast<String>().toList();
+    return (_box.get(hiveDelegatesKey) ?? <String>[]).cast<String>().toList();
   }
 
   Future<void> addDelegate(String delegate) async {
@@ -1473,10 +1032,10 @@ class HiveService {
     if (trimmed.isEmpty) return;
 
     final saved =
-        (_box.get(_delegatesKey) ?? <String>[]).cast<String>().toList();
+        (_box.get(hiveDelegatesKey) ?? <String>[]).cast<String>().toList();
     if (!saved.any((item) => item.toLowerCase() == trimmed.toLowerCase())) {
       saved.add(trimmed);
-      await _box.put(_delegatesKey, saved);
+      await _box.put(hiveDelegatesKey, saved);
     }
   }
 
@@ -1486,17 +1045,18 @@ class HiveService {
   Future<void> _addTask(DateTime date, Task task) async {
     final key = _formatKey(date);
     final tasks = _storedTasksForDate(date);
-    final normalizedTask = _withNormalizedTaskName(task);
+    var normalizedTask = _withNormalizedTaskName(task);
     final index =
         tasks.indexWhere((existing) => existing.id == normalizedTask.id);
     if (index >= 0) {
+      normalizedTask = normalizedTask.copyWith(
+          recurringSeriesId: tasks[index].recurringSeriesId);
       tasks[index] = normalizedTask;
     } else {
       tasks.add(normalizedTask);
     }
-    await _putTasksForKey(key, tasks);
+    await _writeTaskBuckets({key: tasks});
     await recalculateProductivitySnapshotForDate(date);
-    await _syncCloudUpsert(normalizedTask);
   }
 
   Future<void> updateTask(DateTime date, int index, Task task) =>
@@ -1518,47 +1078,10 @@ class HiveService {
     if (targetIndex < 0) return;
 
     tasks[targetIndex] = normalizedTask;
-    await _putTasksForKey(key, tasks);
+    await _writeTaskBuckets({key: tasks});
     await recalculateProductivitySnapshotForDate(date);
 
     await _handleRecurringIfNeeded(updated: normalizedTask);
-    await _syncCloudUpsert(normalizedTask);
-  }
-
-  Future<void> deleteTask(DateTime date, int index) =>
-      _serializeTaskWrites(() => _deleteTask(date, index));
-
-  Future<void> _deleteTask(DateTime date, int index) async {
-    final key = _formatKey(date);
-    final tasks = _storedTasksForDate(date);
-    if (index < 0 || index >= tasks.length) return;
-    final deletedTask = tasks.removeAt(index);
-    await _putTasksForKey(key, tasks, dedupeRecurring: false);
-    await recalculateProductivitySnapshotForDate(date);
-    await _syncCloudDelete(deletedTask);
-  }
-
-  Future<void> toggleTaskStatus(DateTime date, int index) =>
-      _serializeTaskWrites(() => _toggleTaskStatus(date, index));
-
-  Future<void> _toggleTaskStatus(DateTime date, int index) async {
-    final key = _formatKey(date);
-    final tasks = _storedTasksForDate(date);
-    if (index < 0 || index >= tasks.length) return;
-
-    final currentTask = tasks[index];
-    final nextDone = !currentTask.done;
-    final updatedTask = currentTask.copyWith(
-      done: nextDone,
-      status: nextDone ? 'Completed' : 'In Progress',
-    );
-
-    tasks[index] = updatedTask;
-    await _putTasksForKey(key, tasks);
-    await recalculateProductivitySnapshotForDate(date);
-
-    await _handleRecurringIfNeeded(updated: updatedTask);
-    await _syncCloudUpsert(updatedTask);
   }
 
   Future<void> _handleRecurringIfNeeded({
@@ -1575,7 +1098,7 @@ class HiveService {
     final nextKey = _formatKey(nextDueDate);
     final nextDateTasks = _storedTasksForDate(nextDueDate);
 
-    var nextOccurrence = updated.copyWith(
+    final nextOccurrence = updated.copyWith(
       newOccurrence: true,
       id: _recurringOccurrenceId(updated, nextKey),
       dueDate: nextDueDate,
@@ -1587,16 +1110,10 @@ class HiveService {
       (task) => _isSameRecurringTaskIdentity(task, nextOccurrence),
     );
 
-    if (existingIndex >= 0) {
-      nextOccurrence =
-          _withOccurrenceIdentity(nextOccurrence, nextDateTasks[existingIndex]);
-      nextDateTasks[existingIndex] = nextOccurrence;
-    } else {
-      nextDateTasks.add(nextOccurrence);
-    }
+    if (existingIndex >= 0) return;
+    nextDateTasks.add(nextOccurrence);
 
-    await _writeTaskBuckets({nextKey: nextDateTasks},
-        queuedIds: {nextOccurrence.id});
+    await _writeTaskBuckets({nextKey: nextDateTasks});
   }
 
   bool _isTerminalStatus(String status) {
@@ -1610,13 +1127,21 @@ class HiveService {
   DateTime? _computeNextDueDate(DateTime dueDate, String? repeatFrequency) {
     switch (_normalizedRepeatFrequency(repeatFrequency)) {
       case 'daily':
-        return dueDate.add(const Duration(days: 1));
+        return DateTime(dueDate.year, dueDate.month, dueDate.day + 1);
       case 'weekly':
-        return dueDate.add(const Duration(days: 7));
+        return DateTime(dueDate.year, dueDate.month, dueDate.day + 7);
       case 'monthly':
-        return DateTime(dueDate.year, dueDate.month + 1, dueDate.day);
+        var month = dueDate.month + 1;
+        while (DateTime(dueDate.year, month, dueDate.day).day != dueDate.day) {
+          month++;
+        }
+        return DateTime(dueDate.year, month, dueDate.day);
       case 'yearly':
-        return DateTime(dueDate.year + 1, dueDate.month, dueDate.day);
+        var year = dueDate.year + 1;
+        while (DateTime(year, dueDate.month, dueDate.day).day != dueDate.day) {
+          year++;
+        }
+        return DateTime(year, dueDate.month, dueDate.day);
       default:
         return null;
     }
@@ -1637,7 +1162,7 @@ class HiveService {
       case 'daily':
         return day;
       case 'weekly':
-        return day.subtract(Duration(days: day.weekday - 1)); // Monday
+        return DateTime(day.year, day.month, day.day - day.weekday + 1);
       case 'monthly':
         return DateTime(day.year, day.month, 1);
       case 'yearly':
@@ -1663,7 +1188,7 @@ class HiveService {
       now.microsecond,
     );
     var normalizedUpdated = normalizedTask.copyWith(
-      dueDate: _isCompletedTask(normalizedTask)
+      dueDate: isTaskCompletedForTimeTracking(normalizedTask)
           ? completionTimestamp
           : occurrenceDate,
       repeatTask: true,
@@ -1681,10 +1206,9 @@ class HiveService {
       tasks.add(normalizedUpdated);
     }
 
-    await _putTasksForKey(key, tasks);
+    await _writeTaskBuckets({key: tasks});
     await recalculateProductivitySnapshotForDate(occurrenceDate);
     await _handleRecurringIfNeeded(updated: normalizedUpdated);
-    await _syncCloudUpsert(normalizedUpdated);
     return true;
   }
 
@@ -1692,24 +1216,139 @@ class HiveService {
     final saved = original.repeatTask
         ? await updateRecurringTaskSeriesByReference(original, updated)
         : await updateTaskByReference(original, updated);
-    if (!saved) throw StateError('The task no longer exists.');
+    if (!saved) throw StaleTaskReference();
   }
+
+  /// Read and update the latest record together for a partial task edit.
+  Future<void> mutateTaskByReference(Task original, Task Function(Task) edit) =>
+      _serializeTaskWrites(() async {
+        final current = findStoredTask(original.id);
+        if (current != null) {
+          final updated = edit(current);
+          if (identical(updated, current)) return;
+          final saved = current.repeatTask
+              ? await _updateRecurringTaskSeriesByReference(current, updated)
+              : await _updateTaskByReference(current, updated);
+          if (saved) return;
+        }
+        throw StaleTaskReference();
+      });
+
+  MagicFocusCheckpoint? get magicFocusCheckpoint {
+    final saved = _box.get(_magicFocusKey)?.firstOrNull;
+    return saved is Map ? MagicFocusCheckpoint.fromMap(saved) : null;
+  }
+
+  ({String tool, String title, String input, String background})?
+      magicInputDraft(String scope) {
+    final draft = _box.get(_magicDraftKey);
+    if (draft == null ||
+        draft.length != 5 ||
+        draft[0] != scope ||
+        draft.any((value) => value is! String)) {
+      return null;
+    }
+    return (
+      tool: draft[1] as String,
+      title: draft[2] as String,
+      input: draft[3] as String,
+      background: draft[4] as String,
+    );
+  }
+
+  Future<void> saveMagicInputDraft(
+    String scope, {
+    required String tool,
+    required String title,
+    required String input,
+    required String background,
+  }) =>
+      _serializeTaskWrites(() async {
+        await _box.put(_magicDraftKey, [scope, tool, title, input, background]);
+        await _box.flush();
+      });
+
+  Future<void> clearMagicInputDraft(String scope) =>
+      _serializeTaskWrites(() async {
+        if (_box.get(_magicDraftKey)?.firstOrNull == scope) {
+          await _box.delete(_magicDraftKey);
+        }
+      });
+
+  /// Compare session identity so a delayed timer write cannot replace a newer session.
+  Future<void> saveMagicFocus(
+    MagicFocusCheckpoint? checkpoint, {
+    required String? expectedSessionId,
+  }) =>
+      _serializeTaskWrites(() async {
+        if (magicFocusCheckpoint?.sessionId != expectedSessionId) {
+          throw FocusSessionChanged();
+        }
+        if (checkpoint == null) {
+          await _box.delete(_magicFocusKey);
+        } else {
+          await _box.put(_magicFocusKey, [checkpoint.toMap()]);
+        }
+      });
+
+  Future<void> setTaskStepCompleted(
+    Task task,
+    String stepId,
+    bool completed, {
+    int? actualMinutes,
+    TaskStep? expectedStep,
+  }) =>
+      mutateTaskByReference(task, (current) {
+        final now = DateTime.now();
+        final todayEnd = DateTime(now.year, now.month, now.day + 1);
+        if (current.repeatTask ||
+            _isDailyJournalTask(current) ||
+            current.status.trim().toLowerCase() == 'cancelled' ||
+            !current.dueDate.isBefore(todayEnd)) {
+          throw StaleTaskReference();
+        }
+        final steps = taskSteps(current).toList();
+        final index = steps.indexWhere((step) => step.id == stepId);
+        if (index < 0 ||
+            steps[index].isCancelled ||
+            steps.any((step) => step.parentId == stepId)) {
+          throw StaleTaskReference();
+        }
+        final step = steps[index];
+        if (step.isCompleted == completed) return current;
+        if (expectedStep != null &&
+            !mapEquals(step.toMap(), expectedStep.toMap())) {
+          throw StaleTaskReference();
+        }
+        steps[index] = completed
+            ? step.copyWith(
+                status: 'Completed',
+                completedAt: now,
+                actualMinutes: actualMinutes ?? step.minutes,
+              )
+            : step.copyWith(status: 'Not Started', clearCompletion: true);
+        return current.copyWith(
+          steps: steps,
+          status: completed && current.status == 'Not Started'
+              ? 'In Progress'
+              : null,
+        );
+      });
 
   Future<bool> updateTaskByReference(Task original, Task updated) =>
       _serializeTaskWrites(() => _updateTaskByReference(original, updated));
 
   Future<bool> _updateTaskByReference(Task original, Task updated) async {
     final normalizedUpdated = _withNormalizedTaskName(updated);
-    if (normalizedUpdated.repeatTask) {
-      return _updateRecurringTaskForCurrentOccurrence(normalizedUpdated);
-    }
 
     for (final key in _box.keys) {
-      if (key is! String || DateTime.tryParse(key) == null) continue;
+      if (key is! String) continue;
+      final changedDate = parseHiveTaskBucket(key);
+      if (changedDate == null) continue;
 
       final rawList = _box.get(key);
       if (rawList == null) continue;
-      final tasks = rawList.cast<Task>().toList();
+      final tasks = rawList.cast<Task>();
 
       for (int i = 0; i < tasks.length; i++) {
         final candidate = tasks[i];
@@ -1719,16 +1358,14 @@ class HiveService {
             final moved = normalizedUpdated.copyWith(
                 id: candidate.id, legacyCloudId: candidate.legacyCloudId);
             await _recordTaskMove([key], moved);
-            await _syncCloudUpsert(moved);
             return true;
           }
-          tasks[i] = normalizedUpdated.copyWith(
+          final updatedTasks = tasks.toList();
+          updatedTasks[i] = normalizedUpdated.copyWith(
               id: candidate.id, legacyCloudId: candidate.legacyCloudId);
-          await _putTasksForKey(key, tasks);
-          final changedDate = DateTime.parse(key);
+          await _writeTaskBuckets({key: updatedTasks});
           await recalculateProductivitySnapshotForDate(changedDate);
-          await _handleRecurringIfNeeded(updated: tasks[i]);
-          await _syncCloudUpsert(tasks[i]);
+          await _handleRecurringIfNeeded(updated: updatedTasks[i]);
           return true;
         }
       }
@@ -1771,18 +1408,32 @@ class HiveService {
         if (destination[i].id == updated.id) destination.removeAt(i);
       }
     }
-    await _box.put(targetKey, destination);
+    final sourceBuckets = {
+      for (final key in sources.where((key) => key != targetKey))
+        key: (_box.get(key) ?? [])
+            .cast<Task>()
+            .where((task) => task.id != updated.id)
+            .toList(),
+    };
+    final affectedDates =
+        _affectedRoutineStreakDates({targetKey: destination, ...sourceBuckets});
+    final writes = <String, List>{
+      targetKey: destination,
+      for (final date in affectedDates) dirtyProductivityKey(date): const [],
+    };
+    await _box.putAll(writes);
     await _box.flush();
-    for (final sourceKey in sources.where((key) => key != targetKey)) {
-      final source = (_box.get(sourceKey) ?? [])
-          .cast<Task>()
-          .where((task) => task.id != updated.id)
-          .toList();
-      await _box.put(sourceKey, source);
+    for (final entry in sourceBuckets.entries) {
+      await _box.put(entry.key, entry.value);
     }
     await _box.flush();
     for (final key in {...sources, targetKey}) {
       await recalculateProductivitySnapshotForDate(DateTime.parse(key));
+    }
+    if (_box.keys
+        .whereType<String>()
+        .any((key) => key.startsWith(_dirtyProductivityPrefix))) {
+      await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
     }
     await _box.delete(_pendingTaskMoveKey);
     await _box.flush();
@@ -1804,10 +1455,9 @@ class HiveService {
         if (identical(candidate, original) ||
             _matchesTaskIdentity(candidate, original)) {
           tasks.removeAt(i);
-          await _putTasksForKey(key, tasks);
+          await _writeTaskBuckets({key: tasks});
           final changedDate = DateTime.parse(key);
           await recalculateProductivitySnapshotForDate(changedDate);
-          await _syncCloudDelete(candidate);
           return true;
         }
       }
@@ -1822,13 +1472,17 @@ class HiveService {
           () => _updateRecurringTaskSeriesByReference(original, updated));
 
   Future<bool> _updateRecurringTaskSeriesByReference(
-      Task original, Task updated) async {
+    Task original,
+    Task updated, {
+    Task Function(Task)? patchOccurrence,
+  }) async {
     if (!original.repeatTask || !updated.repeatTask) return false;
 
     final normalizedUpdated =
         _withNormalizedTaskName(updated.copyWith(repeatTask: true));
     final buckets = <String, List<Task>>{};
-    final changedIds = <String>{};
+    final enabledChanged =
+        normalizedUpdated.routineEnabled != original.routineEnabled;
 
     for (final key in _box.keys) {
       if (key is! String || DateTime.tryParse(key) == null) continue;
@@ -1841,15 +1495,18 @@ class HiveService {
       for (int i = 0; i < tasks.length; i++) {
         final candidate = tasks[i];
         if (_isSameRecurringSeriesIdentity(candidate, original)) {
-          tasks[i] =
+          // Partial editors only own the fields they display. Preserve the
+          // other metadata of each individual occurrence, including its ID.
+          tasks[i] = patchOccurrence?.call(candidate) ??
               _withOccurrenceIdentity(normalizedUpdated, candidate).copyWith(
-            dueDate: candidate.dueDate,
-            done: candidate.done,
-            status: candidate.status,
-            hourSlot: candidate.hourSlot,
-            routineEnabled: candidate.routineEnabled,
-          );
-          changedIds.add(tasks[i].id);
+                dueDate: candidate.dueDate,
+                done: candidate.done,
+                status: candidate.status,
+                hourSlot: candidate.hourSlot,
+                routineEnabled: enabledChanged
+                    ? normalizedUpdated.routineEnabled
+                    : candidate.routineEnabled,
+              );
           listChanged = true;
         }
       }
@@ -1860,12 +1517,12 @@ class HiveService {
     }
 
     if (buckets.isEmpty) return false;
-    await _writeTaskBuckets(buckets, queuedIds: changedIds);
+    await _writeTaskBuckets(buckets);
     for (final key in buckets.keys) {
       await recalculateProductivitySnapshotForDate(DateTime.parse(key));
     }
 
-    if (normalizedUpdated.routineEnabled) {
+    if (enabledChanged && normalizedUpdated.routineEnabled) {
       await _ensureCurrentRecurringOccurrenceEnabled(normalizedUpdated);
     }
 
@@ -1882,7 +1539,6 @@ class HiveService {
     if (!original.repeatTask) return false;
 
     final buckets = <String, List<Task>>{};
-    final changedIds = <String>{};
     for (final key in _box.keys) {
       if (key is! String || DateTime.tryParse(key) == null) continue;
 
@@ -1895,7 +1551,6 @@ class HiveService {
         final candidate = tasks[i];
         if (_isSameRecurringSeriesIdentity(candidate, original)) {
           tasks[i] = candidate.copyWith(routineEnabled: enabled);
-          changedIds.add(tasks[i].id);
           listChanged = true;
         }
       }
@@ -1906,7 +1561,7 @@ class HiveService {
     }
 
     if (buckets.isEmpty) return false;
-    await _writeTaskBuckets(buckets, queuedIds: changedIds);
+    await _writeTaskBuckets(buckets);
     for (final key in buckets.keys) {
       await recalculateProductivitySnapshotForDate(DateTime.parse(key));
     }
@@ -1944,8 +1599,7 @@ class HiveService {
       tasks.add(occurrence);
     }
 
-    final changed = existingIndex >= 0 ? tasks[existingIndex] : occurrence;
-    await _writeTaskBuckets({key: tasks}, queuedIds: {changed.id});
+    await _writeTaskBuckets({key: tasks});
     await recalculateProductivitySnapshotForDate(occurrenceDate);
   }
 
@@ -1958,26 +1612,21 @@ class HiveService {
 
   Task _withOccurrenceIdentity(Task task, Task? existing) => task.copyWith(
         newOccurrence: true,
-        id: existing?.id,
+        id: existing?.id ??
+            _recurringOccurrenceId(task, _formatKey(task.dueDate)),
+        recurringSeriesId:
+            existing?.recurringSeriesId ?? task.recurringSeriesId,
         legacyCloudId: existing?.legacyCloudId,
       );
 
   bool _isSameRecurringSeriesIdentity(Task a, Task b) {
     return a.repeatTask &&
         b.repeatTask &&
-        a.task.trim().toLowerCase() == b.task.trim().toLowerCase() &&
-        a.category.trim().toLowerCase() == b.category.trim().toLowerCase() &&
-        _normalizedRepeatFrequency(a.repeatFrequency) ==
-            _normalizedRepeatFrequency(b.repeatFrequency);
+        a.recurringSeriesKey == b.recurringSeriesKey;
   }
 
   bool _isSameRecurringTaskIdentity(Task a, Task b) {
-    return a.repeatTask &&
-        b.repeatTask &&
-        a.task.trim().toLowerCase() == b.task.trim().toLowerCase() &&
-        a.category.trim().toLowerCase() == b.category.trim().toLowerCase() &&
-        _normalizedRepeatFrequency(a.repeatFrequency) ==
-            _normalizedRepeatFrequency(b.repeatFrequency) &&
+    return _isSameRecurringSeriesIdentity(a, b) &&
         _isSameDate(a.dueDate, b.dueDate);
   }
 
@@ -2037,22 +1686,45 @@ class HiveService {
         .toList();
   }
 
-  Future<void> saveInstruction(InstructionRule instruction) async {
-    await _box.put(
-        _instructionKey(instruction.id), instruction.toStorageList());
+  Future<void> saveInstruction(InstructionRule instruction) =>
+      _serializeTaskWrites(() {
+        final saved = _storedInstruction(instruction.id);
+        return _saveInstruction(instruction.copyWith(history: saved?.history));
+      });
+
+  InstructionRule? _storedInstruction(String id) {
+    final raw = _box.get(_instructionKey(id));
+    return raw == null ? null : InstructionRule.fromStorageList(raw);
   }
 
-  Future<void> deleteInstruction(String id) async {
-    final raw = _box.get(_instructionKey(id));
-    if (raw == null) return;
-    final instruction = InstructionRule.fromStorageList(raw.cast<dynamic>());
-    await saveInstruction(instruction.copyWith(archived: true, enabled: false));
+  Future<void> _saveInstruction(InstructionRule instruction,
+      {DateTime? affectedDate}) async {
+    final stored = instruction.toStorageList();
+    final boxPath = _box.path;
+    final recovered = boxPath == null
+        ? null
+        : await DurableImageStore(boxPath).recoverInstruction(stored);
+    await _box.putAll({
+      _instructionKey(instruction.id): recovered ?? stored,
+      if (affectedDate != null)
+        dirtyProductivityKey(_formatKey(affectedDate)): const [],
+    });
   }
+
+  Future<void> deleteInstruction(String id) => _serializeTaskWrites(() async {
+        final instruction = _storedInstruction(id);
+        if (instruction == null) return;
+        await _saveInstruction(
+            instruction.copyWith(archived: true, enabled: false));
+      });
 
   Future<void> setInstructionEnabled(
-      InstructionRule instruction, bool enabled) async {
-    await saveInstruction(instruction.copyWith(enabled: enabled));
-  }
+          InstructionRule instruction, bool enabled) =>
+      _serializeTaskWrites(() async {
+        final saved = _storedInstruction(instruction.id);
+        if (saved == null || saved.archived) return;
+        await _saveInstruction(saved.copyWith(enabled: enabled));
+      });
 
   InstructionHistoryEntry? instructionEntryForDate(
       InstructionRule instruction, DateTime date) {
@@ -2067,11 +1739,24 @@ class HiveService {
   }
 
   Future<void> updateInstructionStatus(
+          InstructionRule instruction, DateTime date, String status,
+          {String note = '',
+          InstructionLevel? level,
+          InstructionOption? option,
+          List<InstructionOption> options = const []}) =>
+      _serializeTaskWrites(() async {
+        final saved = _storedInstruction(instruction.id) ?? instruction;
+        if (saved.archived || !saved.enabled) return;
+        await _updateInstructionStatus(saved, date, status,
+            note: note, level: level, option: option, options: options);
+      });
+
+  Future<void> _updateInstructionStatus(
       InstructionRule instruction, DateTime date, String status,
-      {String note = '',
-      InstructionLevel? level,
-      InstructionOption? option,
-      List<InstructionOption> options = const []}) async {
+      {required String note,
+      required InstructionLevel? level,
+      required InstructionOption? option,
+      required List<InstructionOption> options}) async {
     final occurrence = _instructionOccurrenceDate(instruction, date);
     final updatedHistory = instruction.history
         .where((entry) => !_isSameDate(
@@ -2109,7 +1794,8 @@ class HiveService {
         selectedOptions: selectedOptions,
       ),
     );
-    await saveInstruction(instruction.copyWith(history: updatedHistory));
+    await _saveInstruction(instruction.copyWith(history: updatedHistory),
+        affectedDate: occurrence);
     await recalculateProductivitySnapshotForDate(occurrence);
   }
 
@@ -2118,7 +1804,7 @@ class HiveService {
     final day = DateTime(date.year, date.month, date.day);
     switch (instruction.repeatType.trim().toLowerCase()) {
       case 'weekly':
-        return day.subtract(Duration(days: day.weekday - 1));
+        return startOfCalendarWeek(day);
       case 'monthly':
         return DateTime(day.year, day.month, 1);
       case 'yearly':
@@ -2136,9 +1822,9 @@ class HiveService {
       InstructionRule instruction, DateTime occurrence) {
     switch (instruction.repeatType.trim().toLowerCase()) {
       case 'daily':
-        return occurrence.subtract(const Duration(days: 1));
+        return addCalendarDays(occurrence, -1);
       case 'weekly':
-        return occurrence.subtract(const Duration(days: 7));
+        return addCalendarDays(occurrence, -7);
       case 'monthly':
         return DateTime(occurrence.year, occurrence.month - 1, 1);
       case 'yearly':
@@ -2150,6 +1836,7 @@ class HiveService {
 
   int instructionCurrentStreak(InstructionRule instruction, DateTime date) {
     if (!instruction.enabled || !instruction.streakTracking) return 0;
+    if (instructionEntryForDate(instruction, date)?.missed == true) return 0;
     final followedOccurrences = instruction.history
         .where((entry) => entry.followed)
         .map((entry) => _instructionOccurrenceDate(instruction, entry.date))
@@ -2253,42 +1940,45 @@ class HiveService {
     );
   }
 
-  Future<void> saveRewardGoal(RewardGoal goal) async {
-    final existingRaw = _box.get(_rewardGoalKey(goal.id));
-    final existing = existingRaw == null
-        ? null
-        : RewardGoal.fromStorageList(existingRaw.cast<dynamic>());
-    var updated = _normalizeRewardGoal(goal);
-    final history = [...updated.history];
-    if (existing == null) {
-      history.add(RewardGoalHistoryEntry(
-          date: DateTime.now(), title: 'Goal created', note: updated.name));
-    } else {
-      if (existing.imagePath != updated.imagePath ||
-          existing.galleryImages.length != updated.galleryImages.length) {
-        history.add(RewardGoalHistoryEntry(
-            date: DateTime.now(), title: 'Goal image updated'));
-      }
-      if (existing.effectiveStatus != updated.effectiveStatus) {
-        history.add(RewardGoalHistoryEntry(
-            date: DateTime.now(),
-            title: 'Status changed',
-            note: updated.effectiveStatus));
-      }
-      if (!existing.isAchieved && updated.isAchieved) {
-        history.add(RewardGoalHistoryEntry(
-            date: DateTime.now(),
-            title: '🎉 Goal achieved',
-            note: updated.name));
-      }
-    }
-    updated = updated.copyWith(history: history);
-    await _box.put(_rewardGoalKey(updated.id), updated.toStorageList());
-  }
+  Future<void> saveRewardGoal(RewardGoal goal) =>
+      _serializeTaskWrites(() async {
+        await _recoverRewardFunding();
+        final existingRaw = _box.get(_rewardGoalKey(goal.id));
+        final existing = existingRaw == null
+            ? null
+            : RewardGoal.fromStorageList(existingRaw.cast<dynamic>());
+        var updated = _normalizeRewardGoal(goal);
+        final history = [...updated.history];
+        if (existing == null) {
+          history.add(RewardGoalHistoryEntry(
+              date: DateTime.now(), title: 'Goal created', note: updated.name));
+        } else {
+          if (existing.imagePath != updated.imagePath ||
+              existing.galleryImages.length != updated.galleryImages.length) {
+            history.add(RewardGoalHistoryEntry(
+                date: DateTime.now(), title: 'Goal image updated'));
+          }
+          if (existing.effectiveStatus != updated.effectiveStatus) {
+            history.add(RewardGoalHistoryEntry(
+                date: DateTime.now(),
+                title: 'Status changed',
+                note: updated.effectiveStatus));
+          }
+          if (!existing.isAchieved && updated.isAchieved) {
+            history.add(RewardGoalHistoryEntry(
+                date: DateTime.now(),
+                title: '🎉 Goal achieved',
+                note: updated.name));
+          }
+        }
+        updated = updated.copyWith(history: history);
+        await _box.put(_rewardGoalKey(updated.id), updated.toStorageList());
+      });
 
-  Future<void> deleteRewardGoal(String id) async {
-    await _box.delete(_rewardGoalKey(id));
-  }
+  Future<void> deleteRewardGoal(String id) => _serializeTaskWrites(() async {
+        await _recoverRewardFunding();
+        await _box.delete(_rewardGoalKey(id));
+      });
 
   RewardGoal _normalizeRewardGoal(RewardGoal goal) {
     if (goal.targetAmountRupees > 0 &&
@@ -2300,6 +1990,7 @@ class HiveService {
     return goal;
   }
 
+  /// Reuse [operationId] only when retrying the same ledger write.
   Future<void> withdrawRewardMoney({
     required int amountRupees,
     required String reason,
@@ -2307,417 +1998,231 @@ class HiveService {
     String goalName = '',
     String note = '',
     DateTime? date,
-  }) async {
-    final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
-    if (cleanAmount <= 0) {
-      throw ArgumentError('Enter an amount greater than zero.');
-    }
-    final summary = getRewardMoneySummary();
-    if (cleanAmount > summary.availableRupees) {
-      throw ArgumentError('Not enough reward balance available.');
-    }
-    final entry = RewardLedgerEntry(
-      id: 'reward_${DateTime.now().microsecondsSinceEpoch}',
-      date: date ?? DateTime.now(),
-      type: RewardLedgerEntry.typeWithdrawal,
-      amountRupees: cleanAmount,
-      reason: reason.trim().isEmpty ? 'Reward used' : reason.trim(),
-      goalId: goalId,
-      goalName: goalName,
-      note: note.trim(),
-      balanceAfter: summary.availableRupees - cleanAmount,
-    );
-    await _box.put(_rewardLedgerKey(entry.id), entry.toStorageList());
-  }
+    String? operationId,
+  }) =>
+      _serializeTaskWrites(() async {
+        await _recoverRewardFunding();
+        final entryId = operationId ?? newEntityId();
+        if (_box.containsKey(_rewardLedgerKey(entryId))) return;
+        final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
+        if (cleanAmount <= 0) {
+          throw ArgumentError('Enter an amount greater than zero.');
+        }
+        final summary = getRewardMoneySummary();
+        if (cleanAmount > summary.availableRupees) {
+          throw ArgumentError('Not enough reward balance available.');
+        }
+        final entry = RewardLedgerEntry(
+          id: entryId,
+          date: date ?? DateTime.now(),
+          type: RewardLedgerEntry.typeWithdrawal,
+          amountRupees: cleanAmount,
+          reason: reason.trim().isEmpty ? 'Reward used' : reason.trim(),
+          goalId: goalId,
+          goalName: goalName,
+          note: note.trim(),
+          balanceAfter: summary.availableRupees - cleanAmount,
+        );
+        await _box.put(_rewardLedgerKey(entry.id), entry.toStorageList());
+      });
 
+  /// Reuse [operationId] when retrying the same funding intent after an error.
   Future<void> fundRewardGoal({
     required RewardGoal goal,
     required int amountRupees,
     String note = '',
-  }) async {
-    final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
-    if (cleanAmount <= 0) {
-      throw ArgumentError('Enter an amount greater than zero.');
-    }
-    final summary = getRewardMoneySummary();
-    if (cleanAmount > summary.availableRupees) {
-      throw ArgumentError('Not enough reward balance available.');
-    }
-    final amountToApply =
-        cleanAmount.clamp(0, goal.remainingAmountRupees).toInt();
-    if (amountToApply <= 0) return;
-    final newSavedAmount = goal.savedAmountRupees + amountToApply;
-    final history = [
-      ...goal.history,
-      RewardGoalHistoryEntry(
-        date: DateTime.now(),
-        title: '+ ₹$amountToApply added from reward balance',
-        amountRupees: amountToApply,
-        note: note.trim(),
-      ),
-      if (goal.targetAmountRupees > 0 &&
-          newSavedAmount >= goal.targetAmountRupees &&
-          !goal.isAchieved)
-        RewardGoalHistoryEntry(
-            date: DateTime.now(), title: '🎉 Goal achieved', note: goal.name),
-    ];
-    final updatedGoal = _normalizeRewardGoal(
-      goal.copyWith(
-        savedAmountRupees: newSavedAmount,
-        status: goal.targetAmountRupees > 0 &&
-                newSavedAmount >= goal.targetAmountRupees
-            ? RewardGoal.statusAchieved
-            : goal.status,
-        completedAt: goal.targetAmountRupees > 0 &&
-                newSavedAmount >= goal.targetAmountRupees
-            ? (goal.completedAt ?? DateTime.now())
-            : goal.completedAt,
-        history: history,
-      ),
-    );
-    final entry = RewardLedgerEntry(
-      id: 'reward_${DateTime.now().microsecondsSinceEpoch}',
-      date: DateTime.now(),
-      type: RewardLedgerEntry.typeGoalFunding,
-      amountRupees: amountToApply,
-      reason: 'Added to reward goal',
-      goalId: goal.id,
-      goalName: goal.name,
-      note: note.trim(),
-      balanceAfter: summary.availableRupees - amountToApply,
-    );
-    await _box.put(_rewardGoalKey(updatedGoal.id), updatedGoal.toStorageList());
-    await _box.put(_rewardLedgerKey(entry.id), entry.toStorageList());
+    String? operationId,
+  }) =>
+      _serializeTaskWrites(() async {
+        await _recoverRewardFunding();
+        final entryId = operationId ?? newEntityId();
+        if (_box.containsKey(_rewardLedgerKey(entryId))) return;
+        final raw = _box.get(_rewardGoalKey(goal.id));
+        if (raw == null) throw StateError('The reward goal no longer exists.');
+        final current = RewardGoal.fromStorageList(raw);
+        final cleanAmount = amountRupees.clamp(0, 1 << 31).toInt();
+        if (cleanAmount <= 0) {
+          throw ArgumentError('Enter an amount greater than zero.');
+        }
+        final summary = getRewardMoneySummary();
+        if (cleanAmount > summary.availableRupees) {
+          throw ArgumentError('Not enough reward balance available.');
+        }
+        final amountToApply =
+            cleanAmount.clamp(0, current.remainingAmountRupees).toInt();
+        if (amountToApply <= 0) return;
+        final newSavedAmount = current.savedAmountRupees + amountToApply;
+        final history = [
+          ...current.history,
+          RewardGoalHistoryEntry(
+            date: DateTime.now(),
+            title: '+ ₹$amountToApply added from reward balance',
+            amountRupees: amountToApply,
+            note: note.trim(),
+          ),
+          if (current.targetAmountRupees > 0 &&
+              newSavedAmount >= current.targetAmountRupees &&
+              !current.isAchieved)
+            RewardGoalHistoryEntry(
+                date: DateTime.now(),
+                title: '🎉 Goal achieved',
+                note: current.name),
+        ];
+        final updatedGoal = _normalizeRewardGoal(
+          current.copyWith(
+            savedAmountRupees: newSavedAmount,
+            status: current.targetAmountRupees > 0 &&
+                    newSavedAmount >= current.targetAmountRupees
+                ? RewardGoal.statusAchieved
+                : current.status,
+            completedAt: current.targetAmountRupees > 0 &&
+                    newSavedAmount >= current.targetAmountRupees
+                ? (current.completedAt ?? DateTime.now())
+                : current.completedAt,
+            history: history,
+          ),
+        );
+        final entry = RewardLedgerEntry(
+          id: entryId,
+          date: DateTime.now(),
+          type: RewardLedgerEntry.typeGoalFunding,
+          amountRupees: amountToApply,
+          reason: 'Added to reward goal',
+          goalId: current.id,
+          goalName: current.name,
+          note: note.trim(),
+          balanceAfter: summary.availableRupees - amountToApply,
+        );
+        await _box.put(_pendingRewardFundingKey, [
+          _rewardGoalKey(updatedGoal.id),
+          updatedGoal.toStorageList(),
+          _rewardLedgerKey(entry.id),
+          entry.toStorageList(),
+        ]);
+        await _box.flush();
+        await _recoverRewardFunding();
+      });
+
+  Future<void> _recoverRewardFunding() async {
+    final pending = _box.get(_pendingRewardFundingKey);
+    if (pending == null) return;
+    await _box.putAll({
+      pending[0] as String: pending[1] as List,
+      pending[2] as String: pending[3] as List,
+    });
+    await _box.flush();
+    await _box.delete(_pendingRewardFundingKey);
+    await _box.flush();
   }
 
-  Future<void> refreshProductivitySnapshotsFromTasks() async {
-    for (final date in getAllTasksByDate().keys) {
-      await recalculateProductivitySnapshotForDate(date);
+  Future<void> refreshProductivitySnapshotsFromTasks(
+      {bool onlyMissing = false}) async {
+    // A current database usually has a snapshot for every represented day.
+    // Check their keys before projecting the entire task and journal history.
+    if (onlyMissing && !_hasPendingProductivitySnapshots()) return;
+    final tasks = getAllTasksByDate();
+    final dates = {
+      for (final day in tasks.keys)
+        if (!onlyMissing || !_box.containsKey(_productivityKey(day))) day,
+      for (final key in _box.keys.whereType<String>())
+        if (key.startsWith(_dirtyProductivityPrefix))
+          DateTime.parse(key.substring(_dirtyProductivityPrefix.length)),
+    };
+    if (dates.isEmpty) return;
+    final routineStreaks = _indexRoutineStreaks(tasks);
+    final instructions = getInstructions();
+    final snapshots = {
+      for (final date in dates)
+        date: calculateProductivitySnapshotForDate(date,
+            routineStreaks: routineStreaks, instructions: instructions),
+    };
+    await _box.putAll({
+      for (final entry in snapshots.entries)
+        _productivityKey(entry.key): entry.value.toStorageList(),
+      for (final date in dates)
+        dirtyProductivityKey(_formatKey(date)): const [],
+    });
+    final entries = <DateTime, List<JourneyEntry>>{};
+    for (final entry in getAllJourneyEntries()) {
+      if (entry.isAutoDailySummary) continue;
+      final date = DateTime(entry.date.year, entry.date.month, entry.date.day);
+      if (dates.contains(date)) (entries[date] ??= []).add(entry);
     }
+    final lifetime = getLifetimeProductivityStats();
+    for (final entry in snapshots.entries) {
+      await _syncAutoJourneyForDate(entry.key,
+          snapshot: entry.value,
+          manualEntries: entries[entry.key] ?? const [],
+          lifetime: lifetime);
+      await _box.delete(dirtyProductivityKey(_formatKey(entry.key)));
+    }
+  }
+
+  bool _hasPendingProductivitySnapshots() {
+    bool hasSnapshot(DateTime date) => _box.containsKey(_productivityKey(date));
+
+    if (!hasSnapshot(DateTime.now())) return true;
+    for (final key in _box.keys.whereType<String>()) {
+      if (key.startsWith(_dirtyProductivityPrefix)) return true;
+      final date = parseHiveTaskBucket(key);
+      if (date != null && !hasSnapshot(date)) return true;
+    }
+    return _journalEntries().any((entry) => !hasSnapshot(entry.date));
   }
 
   Future<ProductivitySnapshot> recalculateProductivitySnapshotForDate(
       DateTime date) async {
     final snapshot = calculateProductivitySnapshotForDate(date);
-    await _box.put(_productivityKey(date), snapshot.toStorageList());
-    await _syncAutoJourneyForDate(date);
+    final dirty = dirtyProductivityKey(_formatKey(date));
+    await _box.putAll({
+      _productivityKey(date): snapshot.toStorageList(),
+      dirty: const [],
+    });
+    await _syncAutoJourneyForDate(date, snapshot: snapshot);
+    await _box.delete(dirty);
     return snapshot;
   }
 
-  ProductivitySnapshot calculateProductivitySnapshotForDate(DateTime date) {
+  ProductivitySnapshot calculateProductivitySnapshotForDate(DateTime date,
+      {Map<String, Map<DateTime, int>>? routineStreaks,
+      List<InstructionRule>? instructions}) {
     final day = DateTime(date.year, date.month, date.day);
     final tasks = getTasksForDate(day);
-    var bothMinutes = 0;
-    var importantMinutes = 0;
-    var urgentMinutes = 0;
-    var neitherMinutes = 0;
-    var completedTasks = 0;
-    var routineCompletions = 0;
-    var projectPhasesCompleted = 0;
-    var basePoints = 0;
-    var streakBonusPoints = 0;
-    var timingBonusPoints = 0;
-    final completedTaskNames = <String>[];
-    final pointEvents = <ProductivityPointEvent>[];
+    late final taskHistory = getAllTasksByDate().values;
+    return calculateDailyProductivity(
+      day,
+      tasks: tasks,
+      isDailyJournalTask: _isDailyJournalTask,
+      routineStreakFor: (task) {
+        final occurrence = _currentOccurrenceDate(task.repeatFrequency, day);
+        return routineStreaks == null
+            ? _routineCompletionStreakForDate(task, day, () => taskHistory)
+            : routineStreaks[task.recurringSeriesKey]?[occurrence] ?? 0;
+      },
+      followedInstructions: _followedInstructionsForDate(day, instructions),
+    );
+  }
 
-    for (final task in tasks) {
-      final phases =
-          task.repeatTask ? const <TaskPhaseInfo>[] : taskSteps(task);
-      if (phases.isNotEmpty) {
-        final completedPhases =
-            phases.where((phase) => phase.isCompleted).toList();
-        if (completedPhases.isEmpty) continue;
-
-        var taskBasePoints = 0;
-        var taskRecordedMinutes = 0;
-        for (final phase in completedPhases) {
-          final minutes = phase.recordedMinutes;
-          taskRecordedMinutes += minutes;
-          taskBasePoints += _productivityPointsForFlags(
-            urgent: phase.urgent,
-            important: phase.important,
-            recordedMinutes: minutes,
-          );
-
-          if (phase.urgent && phase.important) {
-            bothMinutes += minutes;
-          } else if (phase.important) {
-            importantMinutes += minutes;
-          } else if (phase.urgent) {
-            urgentMinutes += minutes;
-          } else {
-            neitherMinutes += minutes;
-          }
-        }
-
-        final completedPhaseCount = completedPhases.length;
-        projectPhasesCompleted += completedPhaseCount;
-        if (_isCompletedTask(task)) completedTasks++;
-        completedTaskNames
-            .add('${task.task} ($completedPhaseCount/${phases.length} phases)');
-
-        basePoints += taskBasePoints;
-        pointEvents.add(
-          ProductivityPointEvent(
-            title: '${task.task} Phase Progress',
-            basePoints: taskBasePoints,
-            streakBonusPoints: 0,
-            timingBonusPoints: 0,
-            pointsBonus: 0,
-            totalPoints: taskBasePoints,
-            reason:
-                '$completedPhaseCount project phase${completedPhaseCount == 1 ? '' : 's'} completed • $taskRecordedMinutes min recorded',
-          ),
-        );
+  Iterable<(InstructionRule, InstructionHistoryEntry)>
+      _followedInstructionsForDate(
+          DateTime day, List<InstructionRule>? instructions) sync* {
+    for (final instruction in instructions ?? getInstructions()) {
+      if (!instruction.enabled ||
+          !_isSameDate(_instructionOccurrenceDate(instruction, day), day)) {
         continue;
       }
-
-      final recordedMinutes = taskRecordedMinutesForDay(task);
-      if (recordedMinutes <= 0) continue;
-
-      if (task.urgent && task.important) {
-        bothMinutes += recordedMinutes;
-      } else if (task.important) {
-        importantMinutes += recordedMinutes;
-      } else if (task.urgent) {
-        urgentMinutes += recordedMinutes;
-      } else {
-        neitherMinutes += recordedMinutes;
-      }
-
-      final taskBasePoints = _productivityPointsForTask(task, recordedMinutes);
-      var taskBonusPoints = 0;
-      var reason = 'Base productivity points';
-
-      var taskTimingBonusPoints = 0;
-      var taskTimingPointsBonus = 0;
-      if (_isCompletedTask(task)) {
-        completedTasks++;
-        completedTaskNames.add(task.task);
-        if (task.repeatTask) {
-          if (!_isDailyJournalTask(task)) routineCompletions++;
-          final streak = _routineCompletionStreakForDate(task, day);
-          taskBonusPoints = _streakBonusForLength(streak);
-          if (taskBonusPoints > 0) {
-            reason = '$streak-day streak milestone';
-          }
-
-          final timingBonus = _routineTimingBonusForTask(task);
-          taskTimingBonusPoints = timingBonus.points;
-          taskTimingPointsBonus = timingBonus.xp;
-          if (taskTimingBonusPoints > 0) {
-            reason = reason == 'Base productivity points'
-                ? timingBonus.reason
-                : '$reason • ${timingBonus.reason}';
-          }
-        }
-      }
-
-      basePoints += taskBasePoints;
-      streakBonusPoints += taskBonusPoints;
-      timingBonusPoints += taskTimingBonusPoints;
-      pointEvents.add(
-        ProductivityPointEvent(
-          title: task.repeatTask
-              ? '${task.task} Completed'
-              : '${task.task} Completed',
-          basePoints: taskBasePoints,
-          streakBonusPoints: taskBonusPoints,
-          timingBonusPoints: taskTimingBonusPoints,
-          pointsBonus: taskTimingPointsBonus,
-          totalPoints: taskBasePoints + taskBonusPoints + taskTimingBonusPoints,
-          reason: reason,
-        ),
-      );
-    }
-
-    for (final instruction in getInstructions()) {
-      if (!instruction.enabled) continue;
       final entry = instructionEntryForDate(instruction, day);
-      if (entry == null || !entry.followed) continue;
-      timingBonusPoints += entry.bonusPoints;
-      pointEvents.add(
-        ProductivityPointEvent(
-          title: '✅ Instruction followed: ${instruction.name}',
-          basePoints: 0,
-          streakBonusPoints: 0,
-          timingBonusPoints: entry.bonusPoints,
-          pointsBonus: entry.pointsEarned,
-          totalPoints: entry.bonusPoints,
-          reason: instruction.description.isEmpty
-              ? 'Instruction bonus'
-              : instruction.description,
-        ),
-      );
+      if (entry != null && entry.followed) yield (instruction, entry);
     }
-
-    final bothHours = bothMinutes / 60.0;
-    final importantHours = importantMinutes / 60.0;
-    final urgentHours = urgentMinutes / 60.0;
-    final neitherHours = neitherMinutes / 60.0;
-    final totalHours = bothHours + importantHours + urgentHours + neitherHours;
-    final totalPoints = basePoints + streakBonusPoints + timingBonusPoints;
-    final score = (totalPoints / ProductivitySnapshot.maximumPoints * 100)
-        .clamp(0.0, 100.0)
-        .toDouble();
-
-    return ProductivitySnapshot(
-      date: day,
-      bothHours: bothHours,
-      importantHours: importantHours,
-      urgentHours: urgentHours,
-      neitherHours: neitherHours,
-      totalHours: totalHours,
-      totalPoints: totalPoints,
-      basePoints: basePoints,
-      streakBonusPoints: streakBonusPoints,
-      timingBonusPoints: timingBonusPoints,
-      productivityScore: score,
-      rating: ProductivitySnapshot.ratingForScore(score),
-      completedTasks: completedTasks,
-      routineCompletions: routineCompletions,
-      projectPhasesCompleted: projectPhasesCompleted,
-      completedTaskNames: completedTaskNames,
-      pointEvents: pointEvents,
-    );
   }
 
-  bool _isCompletedTask(Task task) {
-    return task.done || task.status.trim().toLowerCase() == 'completed';
-  }
-
-  int _productivityPointsForTask(Task task, int recordedMinutes) {
-    return (recordedMinutes / 60 * _productivityPointRate(task)).round();
-  }
-
-  int _productivityPointsForFlags({
-    required bool urgent,
-    required bool important,
-    required int recordedMinutes,
-  }) {
-    return (recordedMinutes /
-            60 *
-            _productivityPointRateForFlags(
-                urgent: urgent, important: important))
-        .round();
-  }
-
-  int _productivityPointRateForFlags(
-      {required bool urgent, required bool important}) {
-    if (urgent && important) return 100;
-    if (important) return 80;
-    if (urgent) return 50;
-    return 10;
-  }
-
-  int _productivityPointRate(Task task) {
-    if (task.urgent && task.important) return 100;
-    if (task.important) return 80;
-    if (task.urgent) return 50;
-    return 10;
-  }
-
-  _RoutineTimingBonus _routineTimingBonusForTask(Task task) {
-    final schedule = _routineScheduleForTask(task);
-    if (schedule == null || !_isCompletedTask(task)) {
-      return const _RoutineTimingBonus.none();
-    }
-
-    var completed = (task.dueDate.hour * 60) + task.dueDate.minute;
-    final start = schedule.startMinutes;
-    var end = schedule.endMinutes;
-    if (end < start) {
-      end += 24 * 60;
-      if (completed < start) completed += 24 * 60;
-    }
-
-    if (completed < start || completed > end) {
-      return const _RoutineTimingBonus.none();
-    }
-
-    return _RoutineTimingBonus(
-      points: schedule.bonusPoints,
-      xp: (schedule.bonusPoints / 4).round(),
-      reason:
-          'On time within ${_formatScheduleMinutes(schedule.startMinutes)}–${_formatScheduleMinutes(schedule.endMinutes)} window',
-    );
-  }
-
-  /// Scheduled time comes from schedule metadata, never the completion timestamp.
   int? getTaskScheduledStartMinutes(Task task) =>
-      _routineScheduleForTask(task)?.startMinutes ??
-      (task.hourSlot == null ? null : task.hourSlot! * 60);
-
-  _RoutineSchedule? _routineScheduleForTask(Task task) {
-    int? start;
-    int? end;
-    int? bonus;
-    int? legacy;
-
-    for (final line in task.description.split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.startsWith(_scheduleStartMarker)) {
-        start = _parseScheduleMinutes(
-            trimmed.substring(_scheduleStartMarker.length).trim());
-      } else if (trimmed.startsWith(_scheduleEndMarker)) {
-        end = _parseScheduleMinutes(
-            trimmed.substring(_scheduleEndMarker.length).trim());
-      } else if (trimmed.startsWith(_scheduleBonusMarker)) {
-        bonus = int.tryParse(
-          trimmed
-              .substring(_scheduleBonusMarker.length)
-              .replaceAll('points', '')
-              .trim(),
-        );
-      } else if (trimmed.startsWith(_legacyScheduledTimeMarker)) {
-        legacy = _parseScheduleMinutes(
-            trimmed.substring(_legacyScheduledTimeMarker.length).trim());
-      }
-    }
-
-    if (start == null && end == null && legacy != null) {
-      start = (legacy - 15) % (24 * 60);
-      if (start < 0) start += 24 * 60;
-      end = (legacy + 15) % (24 * 60);
-    }
-
-    if (start == null || end == null) return null;
-    return _RoutineSchedule(
-      startMinutes: start,
-      endMinutes: end,
-      bonusPoints: bonus ?? _defaultScheduleBonusPoints,
-    );
-  }
-
-  int? _parseScheduleMinutes(String raw) {
-    final parts = raw.split(':');
-    if (parts.length != 2) return null;
-    final hour = int.tryParse(parts[0]);
-    final minute = int.tryParse(parts[1]);
-    if (hour == null ||
-        minute == null ||
-        hour < 0 ||
-        hour > 23 ||
-        minute < 0 ||
-        minute > 59) {
-      return null;
-    }
-    return (hour * 60) + minute;
-  }
-
-  String _formatScheduleMinutes(int minutes) {
-    final normalized = minutes % (24 * 60);
-    final hour = normalized ~/ 60;
-    final minute = normalized % 60;
-    final period = hour >= 12 ? 'PM' : 'AM';
-    final displayHour = hour == 0 ? 12 : (hour > 12 ? hour - 12 : hour);
-    return '$displayHour:${minute.toString().padLeft(2, '0')} $period';
-  }
+      scheduledTaskStartMinutes(task);
 
   String? _routineMoodTimelineLine(Task task, DateTime day) {
     if (!task.repeatTask ||
         _isDailyJournalTask(task) ||
-        !_isCompletedTask(task)) {
+        !isTaskCompletedForTimeTracking(task)) {
       return null;
     }
     final linkedInstructions = getTaskLinkedInstructions()
@@ -2747,20 +2252,9 @@ class HiveService {
     return '😕 ${task.task} completed but skipped linked instructions';
   }
 
-  int _streakBonusForLength(int streakLength) {
-    const bonuses = {
-      3: 10,
-      7: 25,
-      15: 50,
-      30: 100,
-      60: 200,
-      100: 500,
-    };
-    return bonuses[streakLength] ?? 0;
-  }
-
-  int _routineCompletionStreakForDate(Task task, DateTime date) {
-    if (!task.repeatTask || !_isCompletedTask(task)) return 0;
+  int _routineCompletionStreakForDate(
+      Task task, DateTime date, Iterable<List<Task>> Function() taskHistory) {
+    if (!task.repeatTask || !isTaskCompletedForTimeTracking(task)) return 0;
     final frequency = _normalizedRepeatFrequency(task.repeatFrequency);
     final stepDays = frequency == 'daily'
         ? 1
@@ -2770,10 +2264,10 @@ class HiveService {
     if (stepDays == 0) return 0;
 
     final completedOccurrences = <DateTime>{};
-    for (final entry in getAllTasksByDate().entries) {
-      for (final candidate in entry.value) {
+    for (final tasks in taskHistory()) {
+      for (final candidate in tasks) {
         if (_isSameRecurringSeriesIdentity(candidate, task) &&
-            _isCompletedTask(candidate)) {
+            isTaskCompletedForTimeTracking(candidate)) {
           final occurrence = _currentOccurrenceDate(
               candidate.repeatFrequency, candidate.dueDate);
           completedOccurrences
@@ -2787,7 +2281,7 @@ class HiveService {
     var streak = 0;
     while (completedOccurrences.contains(cursor)) {
       streak++;
-      cursor = cursor.subtract(Duration(days: stepDays));
+      cursor = DateTime(cursor.year, cursor.month, cursor.day - stepDays);
     }
     return streak;
   }
@@ -2796,17 +2290,52 @@ class HiveService {
     return '$_autoJourneyPrefix${_formatKey(date)}';
   }
 
-  Future<void> _syncAutoJourneyForDate(DateTime date) async {
+  Map<String, Map<DateTime, int>> _indexRoutineStreaks(
+      Map<DateTime, List<Task>> tasks) {
+    final completed = <String, Set<DateTime>>{};
+    final steps = <String, int>{};
+    for (final dayTasks in tasks.values) {
+      for (final task in dayTasks) {
+        if (!task.repeatTask || !isTaskCompletedForTimeTracking(task)) continue;
+        final step = switch (task.normalizedRepeatFrequency) {
+          'daily' => 1,
+          'weekly' => 7,
+          _ => 0,
+        };
+        if (step == 0) continue;
+        final key = task.recurringSeriesKey;
+        steps[key] = step;
+        (completed[key] ??= {})
+            .add(_currentOccurrenceDate(task.repeatFrequency, task.dueDate));
+      }
+    }
+    final result = <String, Map<DateTime, int>>{};
+    for (final entry in completed.entries) {
+      final dates = entry.value.toList()..sort();
+      final streaks = result[entry.key] = {};
+      final step = steps[entry.key]!;
+      for (final date in dates) {
+        final previous = DateTime(date.year, date.month, date.day - step);
+        streaks[date] = (streaks[previous] ?? 0) + 1;
+      }
+    }
+    return result;
+  }
+
+  Future<void> _syncAutoJourneyForDate(DateTime date,
+      {ProductivitySnapshot? snapshot,
+      List<JourneyEntry>? manualEntries,
+      LifetimeProductivityStats? lifetime}) async {
     final day = DateTime(date.year, date.month, date.day);
-    final snapshot = calculateProductivitySnapshotForDate(day);
+    snapshot ??= getProductivitySnapshotForDate(day);
     final tasks = getTasksForDate(day);
     final journal = getJournalEntryForDate(day);
-    final manualEntries = getAllJourneyEntries()
+    manualEntries ??= getAllJourneyEntries()
         .where((entry) =>
             !entry.isAutoDailySummary && _isSameDate(entry.date, day))
         .toList();
     final photoCount = manualEntries.where((entry) => entry.hasImage).length;
-    final lifetime = getLifetimeProductivityStats();
+    lifetime ??= getLifetimeProductivityStats();
     final lines = <String>[
       '${_isSameDate(day, DateTime.now()) ? 'Today' : 'Day'} • ${_humanDate(day)}',
     ];
@@ -2814,7 +2343,7 @@ class HiveService {
     for (final task in tasks) {
       final status = task.status.trim().toLowerCase();
       final minutes = taskRecordedMinutesForDay(task);
-      if (_isCompletedTask(task) && minutes > 0) {
+      if (isTaskCompletedForTimeTracking(task) && minutes > 0) {
         if (_isDailyJournalTask(task)) {
           lines.add(
               '📔 Daily Journal completed • Reflection saved successfully • +$minutes min');
@@ -2835,7 +2364,8 @@ class HiveService {
         lines.add('😞 ${task.task} missed today');
       }
 
-      for (final phase in taskSteps(task).where((phase) => phase.isCompleted)) {
+      for (final phase in taskLeafSteps(taskSteps(task))
+          .where((phase) => phase.isCompleted)) {
         lines.add(
             '🧩 ${task.task} phase completed: ${phase.name} • +${phase.minutes} min');
       }
@@ -2898,8 +2428,8 @@ class HiveService {
       lines.add('📷 $photoCount photo${photoCount == 1 ? '' : 's'} attached');
     }
 
-    final hasTaskActivity = tasks
-        .any((task) => !_isDailyJournalTask(task) || _isCompletedTask(task));
+    final hasTaskActivity = tasks.any((task) =>
+        !_isDailyJournalTask(task) || isTaskCompletedForTimeTracking(task));
     final hasActivity = snapshot.totalPoints > 0 ||
         hasTaskActivity ||
         journal != null ||
@@ -2973,29 +2503,35 @@ class HiveService {
     };
   }
 
-  Map<DateTime, List<Task>> getAllTasksByDate() {
+  /// Returns the visible task buckets. Consumers such as task search can skip
+  /// the derived Daily Journal tasks by setting [includeJournal] to false.
+  Map<DateTime, List<Task>> getAllTasksByDate({bool includeJournal = true}) {
     final result = <DateTime, List<Task>>{};
+    final move = _visibleTaskMove();
 
     for (final key in _box.keys) {
       if (key is! String) continue;
 
-      final parsedDate = DateTime.tryParse(key);
+      final parsedDate = parseHiveTaskBucket(key);
       if (parsedDate == null) continue;
 
       final tasks = _box.get(key);
       if (tasks == null) continue;
 
       final day = DateTime(parsedDate.year, parsedDate.month, parsedDate.day);
-      result[day] = [
-        ..._dedupeRecurringTasksForDate(
-          tasks
-              .cast<Task>()
-              .where((task) => !_isDailyJournalTask(task))
-              .toList(),
-        ),
-        _dailyJournalTaskForDate(day),
-      ];
+      final hiddenId =
+          move != null && move.sourceKeys.contains(key) ? move.taskId : null;
+      final projected = _dedupeRecurringTasksForDate(
+        tasks
+            .cast<Task>()
+            .where((task) => task.id != hiddenId && !_isDailyJournalTask(task))
+            .map((task) => _withStoredCalendarDate(task, day)),
+      );
+      if (includeJournal) projected.add(_dailyJournalTaskForDate(day));
+      result[day] = projected;
     }
+
+    if (!includeJournal) return result;
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -3019,43 +2555,50 @@ class HiveService {
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
   }
 
-  Future<void> saveMotivationMotto(MotivationMotto motto) async {
-    final mottos = getMotivationMottos();
-    final index = mottos.indexWhere((item) => item.id == motto.id);
-    if (index >= 0) {
-      mottos[index] = motto;
-    } else {
-      mottos.insert(0, motto);
-    }
-    await _saveMotivationMottos(mottos);
-  }
+  Future<void> saveMotivationMotto(MotivationMotto motto) =>
+      _serializeTaskWrites(() async {
+        final mottos = getMotivationMottos();
+        final index = mottos.indexWhere((item) => item.id == motto.id);
+        if (index >= 0) {
+          mottos[index] = motto;
+        } else {
+          mottos.insert(0, motto);
+        }
+        await _saveMotivationMottos(mottos);
+      });
 
-  Future<void> deleteMotivationMotto(String id) async {
-    final mottos = getMotivationMottos()..removeWhere((item) => item.id == id);
-    await _saveMotivationMottos(mottos);
-  }
+  Future<void> deleteMotivationMotto(String id) =>
+      _serializeTaskWrites(() async {
+        final mottos = getMotivationMottos()
+          ..removeWhere((item) => item.id == id);
+        await _saveMotivationMottos(mottos);
+      });
 
   Future<void> setMotivationMottoFlag(String id,
-      {bool? favorite, bool? pinned, bool? todaysMotto, bool? enabled}) async {
-    final mottos = getMotivationMottos()
-        .map((motto) => motto.copyWith(
-              favorite: motto.id == id
-                  ? (favorite ?? motto.favorite)
-                  : motto.favorite,
-              pinned: pinned == true
-                  ? motto.id == id
-                  : (motto.id == id ? (pinned ?? motto.pinned) : motto.pinned),
-              todaysMotto: todaysMotto == true
-                  ? motto.id == id
-                  : (motto.id == id
-                      ? (todaysMotto ?? motto.todaysMotto)
-                      : motto.todaysMotto),
-              enabled:
-                  motto.id == id ? (enabled ?? motto.enabled) : motto.enabled,
-            ))
-        .toList();
-    await _saveMotivationMottos(mottos);
-  }
+          {bool? favorite, bool? pinned, bool? todaysMotto, bool? enabled}) =>
+      _serializeTaskWrites(() async {
+        final mottos = getMotivationMottos()
+            .map((motto) => motto.copyWith(
+                  favorite: motto.id == id
+                      ? (favorite ?? motto.favorite)
+                      : motto.favorite,
+                  pinned: pinned == true
+                      ? motto.id == id
+                      : (motto.id == id
+                          ? (pinned ?? motto.pinned)
+                          : motto.pinned),
+                  todaysMotto: todaysMotto == true
+                      ? motto.id == id
+                      : (motto.id == id
+                          ? (todaysMotto ?? motto.todaysMotto)
+                          : motto.todaysMotto),
+                  enabled: motto.id == id
+                      ? (enabled ?? motto.enabled)
+                      : motto.enabled,
+                ))
+            .toList();
+        await _saveMotivationMottos(mottos);
+      });
 
   MotivationMotto? getFeaturedMotivationMotto() {
     final active =
@@ -3091,15 +2634,16 @@ class HiveService {
     return active.first;
   }
 
-  Future<void> markMotivationMottoShown(String id) async {
-    final mottos = getMotivationMottos()
-        .map((motto) => motto.id == id
-            ? motto.copyWith(
-                lastShownAt: DateTime.now(), showCount: motto.showCount + 1)
-            : motto)
-        .toList();
-    await _saveMotivationMottos(mottos);
-  }
+  Future<void> markMotivationMottoShown(String id) =>
+      _serializeTaskWrites(() async {
+        final mottos = getMotivationMottos()
+            .map((motto) => motto.id == id
+                ? motto.copyWith(
+                    lastShownAt: DateTime.now(), showCount: motto.showCount + 1)
+                : motto)
+            .toList();
+        await _saveMotivationMottos(mottos);
+      });
 
   MottoReminderSettings getMottoReminderSettings() {
     final raw = _box.get(_mottoSettingsKey);
@@ -3127,30 +2671,4 @@ class HiveService {
   Future<void> flush() async {
     if (_box.isOpen) await _box.flush();
   }
-}
-
-class _RoutineSchedule {
-  final int startMinutes;
-  final int endMinutes;
-  final int bonusPoints;
-
-  const _RoutineSchedule({
-    required this.startMinutes,
-    required this.endMinutes,
-    required this.bonusPoints,
-  });
-}
-
-class _RoutineTimingBonus {
-  final int points;
-  final int xp;
-  final String reason;
-
-  const _RoutineTimingBonus(
-      {required this.points, required this.xp, required this.reason});
-
-  const _RoutineTimingBonus.none()
-      : points = 0,
-        xp = 0,
-        reason = '';
 }

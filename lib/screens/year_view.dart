@@ -1,14 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import '../widgets/period_progress_bubble_map.dart';
 import '../widgets/quick_add_task_dialog.dart';
-import '../widgets/routine_occurrence_dialog.dart';
 import '../widgets/productivity_period_summary.dart';
 import '../services/hive_service.dart';
 import '../constants/dashboard_themes.dart';
 import '../models/task_model.dart';
 import '../models/productivity_snapshot.dart';
-import 'journal_view.dart';
+import 'calendar_task_editor.dart';
 import 'day_view.dart';
+import '../utils/calendar_dates.dart';
+import '../utils/calendar_task_counts.dart';
 import '../utils/text_formatters.dart';
 
 class YearView extends StatefulWidget {
@@ -41,7 +42,7 @@ class _YearViewState extends State<YearView> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialDate != null &&
         widget.initialDate != oldWidget.initialDate) {
-      _currentYear = widget.initialDate!;
+      _currentYear = clampCalendarDate(widget.initialDate!);
       _centerSelectedYearAfterLayout();
     }
   }
@@ -49,7 +50,7 @@ class _YearViewState extends State<YearView> {
   @override
   void initState() {
     super.initState();
-    _currentYear = widget.initialDate ?? DateTime.now();
+    _currentYear = clampCalendarDate(widget.initialDate ?? DateTime.now());
     _centerSelectedYearAfterLayout();
   }
 
@@ -61,7 +62,9 @@ class _YearViewState extends State<YearView> {
 
   List<int> _selectorYears() {
     final selectedYear = _currentYear.year;
-    return List.generate(9, (index) => selectedYear - 4 + index);
+    final firstYear = (selectedYear - 4)
+        .clamp(firstCalendarDate.year, lastCalendarDate.year - 8);
+    return List.generate(9, (index) => firstYear + index);
   }
 
   void _centerSelectedYearAfterLayout() {
@@ -152,80 +155,12 @@ class _YearViewState extends State<YearView> {
     _centerSelectedYearAfterLayout();
   }
 
-  void _openJournalForTask(Task task) {
-    Navigator.of(context).push(
-      JournalView.route(
-          hiveService: widget.hiveService, initialDate: task.dueDate),
-    );
-  }
-
-  Future<void> _editTask(Task task) async {
-    if (isRoutineTask(task) ||
-        hasTaskLinkedInstructions(widget.hiveService, task)) {
-      final action = await showRoutineOccurrenceDialog(
-          context: context, task: task, hiveService: widget.hiveService);
-      if (!mounted ||
-          action == null ||
-          action == RoutineOccurrenceAction.close) {
-        return;
-      }
-
-      switch (action) {
-        case RoutineOccurrenceAction.openJournal:
-          _openJournalForTask(task);
-          return;
-        case RoutineOccurrenceAction.disableRoutine:
-          await widget.hiveService
-              .setRecurringTaskEnabledByReference(task, false);
-          return;
-        case RoutineOccurrenceAction.editDetails:
-          await showTaskFormDialog(
-            context,
-            date: task.dueDate,
-            initialTask: task,
-            title: isRoutineTask(task)
-                ? 'Edit Routine Details'
-                : 'View Task Details',
-            actionLabel: isRoutineTask(task) ? 'Save Routine' : 'Save Task',
-            onSave: (edited) =>
-                widget.hiveService.saveTaskChanges(task, edited),
-          );
-          return;
-        case RoutineOccurrenceAction.missOccurrence:
-          await widget.hiveService.updateTaskByReference(
-              task, task.copyWith(done: false, status: 'Missed'));
-          return;
-        case RoutineOccurrenceAction.completeOccurrence:
-          await widget.hiveService.updateTaskByReference(
-              task, task.copyWith(done: true, status: 'Completed'));
-          return;
-        case RoutineOccurrenceAction.close:
-          return;
-      }
-    }
-
-    await showTaskFormDialog(
-      context,
-      date: task.dueDate,
-      initialTask: task,
-      title: 'Update Task',
-      actionLabel: 'Save Task',
-      onSave: (updated) => widget.hiveService.saveTaskChanges(task, updated),
-      onRestore: () => widget.hiveService.addTask(task.dueDate, task),
-      onDelete: () => widget.hiveService.deleteTaskByReference(task),
-    );
-  }
-
-  bool _isCompletedTask(Task task) {
-    return task.done || task.status.trim().toLowerCase() == 'completed';
-  }
-
   List<DateTime> _daysInCurrentYear() {
-    final daysInYear = DateTime(_currentYear.year + 1, 1, 1)
-        .difference(DateTime(_currentYear.year, 1, 1))
-        .inDays;
+    final yearStart = DateTime(_currentYear.year);
+    final daysInYear =
+        calendarDaysBetween(yearStart, DateTime(_currentYear.year + 1));
     return List.generate(
-        daysInYear, (index) => DateTime(_currentYear.year, 1, index + 1));
+        daysInYear, (index) => addCalendarDays(yearStart, index));
   }
 
   PeriodProductivityStats _yearlyProductivityStats() {
@@ -237,19 +172,7 @@ class _YearViewState extends State<YearView> {
     final yearTasks = days
         .expand((date) => widget.hiveService.getTasksForDate(date))
         .toList();
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final completedTasks = yearTasks.where(_isCompletedTask).length;
-    final pendingTasks = yearTasks
-        .where((task) => !_isCompletedTask(task) && task.status != 'Cancelled')
-        .length;
-    final overdueTasks = yearTasks.where((task) {
-      final due =
-          DateTime(task.dueDate.year, task.dueDate.month, task.dueDate.day);
-      return due.isBefore(today) &&
-          !_isCompletedTask(task) &&
-          task.status != 'Cancelled';
-    }).length;
+    final counts = countCalendarTaskStatuses(yearTasks, asOf: DateTime.now());
 
     return PeriodProductivityStats(
       title: '📆 Year Productivity',
@@ -257,9 +180,9 @@ class _YearViewState extends State<YearView> {
       snapshots: snapshots,
       maximumPoints: days.length * ProductivitySnapshot.maximumPoints.round(),
       totalDays: days.length,
-      completedTasks: completedTasks,
-      pendingTasks: pendingTasks,
-      overdueTasks: overdueTasks,
+      completedTasks: counts.completed,
+      pendingTasks: counts.pending,
+      overdueTasks: counts.overdue,
       intervals: _yearlyMonthIntervals(snapshots),
     );
   }
@@ -340,7 +263,11 @@ class _YearViewState extends State<YearView> {
             for (final task in tasks)
               ListTile(
                 dense: true,
-                onTap: () => _editTask(task),
+                onTap: () => showCalendarTaskEditor(
+                  context,
+                  hiveService: widget.hiveService,
+                  task: task,
+                ),
                 title: Text(toTitleCase(task.task)),
                 subtitle: Text('${task.priority} ? ${task.status}'),
               ),
@@ -392,12 +319,12 @@ class _YearViewState extends State<YearView> {
     final theme = selectedDashboardTheme;
     final yearStart = DateTime(_currentYear.year, 1, 1);
     final totalDays =
-        DateTime(_currentYear.year + 1, 1, 1).difference(yearStart).inDays;
+        calendarDaysBetween(yearStart, DateTime(_currentYear.year + 1));
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final isCurrentYear = _currentYear.year == today.year;
     final todayDayOfYear =
-        isCurrentYear ? today.difference(yearStart).inDays + 1 : -1;
+        isCurrentYear ? calendarDaysBetween(yearStart, today) + 1 : -1;
     final selectedYearIsPast = _currentYear.year < today.year;
     final selectedYearIsFuture = _currentYear.year > today.year;
     final currentMonth = isCurrentYear ? today.month : null;
@@ -430,9 +357,9 @@ class _YearViewState extends State<YearView> {
     ];
 
     int monthStartDay(int month) =>
-        DateTime(_currentYear.year, month, 1).difference(yearStart).inDays + 1;
+        calendarDaysBetween(yearStart, DateTime(_currentYear.year, month)) + 1;
     int monthEndDay(int month) =>
-        DateTime(_currentYear.year, month + 1, 1).difference(yearStart).inDays;
+        calendarDaysBetween(yearStart, DateTime(_currentYear.year, month + 1));
 
     bool isHighlightedMonthDay(int dayOfYear) {
       final highlighted = _highlightedProgressMonth;
@@ -502,6 +429,7 @@ class _YearViewState extends State<YearView> {
         const SizedBox(height: 8),
         LinearProgressIndicator(
           value: progress,
+          semanticsLabel: 'Year progress, time elapsed',
           minHeight: 4,
           borderRadius: BorderRadius.circular(4),
           color: theme.primary,
@@ -582,31 +510,44 @@ class _YearViewState extends State<YearView> {
                   runSpacing: spacing,
                   children: List.generate(totalDays, (index) {
                     final dayOfYear = index + 1;
-                    final date = yearStart.add(Duration(days: index));
+                    final date = addCalendarDays(yearStart, index);
                     final isToday =
                         isCurrentYear && dayOfYear == todayDayOfYear;
+                    final hasPassed = dayOfYear <= passedDays;
                     final isHighlighted = isHighlightedMonthDay(dayOfYear);
                     final fill = isToday
                         ? scheme.surface
                         : isHighlighted
                             ? theme.primary.withValues(alpha: 0.50)
-                            : dayOfYear <= passedDays
+                            : hasPassed
                                 ? passedColor
-                                : remainingColor;
-                    return Tooltip(
-                      message:
-                          '${date.day}/${date.month}/${date.year} • Day $dayOfYear',
-                      child: AnimatedContainer(
-                        duration: duration,
-                        curve: Curves.easeOut,
-                        width: bubbleSize,
-                        height: bubbleSize,
-                        decoration: BoxDecoration(
-                          color: fill,
-                          shape: BoxShape.circle,
-                          border: isToday
-                              ? Border.all(color: theme.primary, width: 2)
-                              : null,
+                                : scheme.surface;
+                    final dateLabel =
+                        '${date.day}/${date.month}/${date.year} • Day $dayOfYear';
+                    final status = isToday
+                        ? 'Today'
+                        : hasPassed
+                            ? 'Passed'
+                            : 'Remaining';
+                    return Semantics(
+                      label: '$dateLabel, $status',
+                      excludeSemantics: true,
+                      child: Tooltip(
+                        message: dateLabel,
+                        child: AnimatedContainer(
+                          duration: duration,
+                          curve: Curves.easeOut,
+                          width: bubbleSize,
+                          height: bubbleSize,
+                          decoration: BoxDecoration(
+                            color: fill,
+                            shape: BoxShape.circle,
+                            border: isToday
+                                ? Border.all(color: theme.primary, width: 2)
+                                : hasPassed
+                                    ? null
+                                    : Border.all(color: scheme.outline),
+                          ),
                         ),
                       ),
                     );
@@ -616,7 +557,6 @@ class _YearViewState extends State<YearView> {
                 ProgressBubbleLegend(
                   passedColor: passedColor,
                   currentOutline: theme.primary,
-                  remainingColor: remainingColor,
                 ),
               ],
             ),

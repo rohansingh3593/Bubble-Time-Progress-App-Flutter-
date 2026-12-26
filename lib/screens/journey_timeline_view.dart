@@ -243,7 +243,9 @@ class _DailyJourneyCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_friendlyDate(journey.date),
+                    Text(
+                        MaterialLocalizations.of(context)
+                            .formatFullDate(journey.date),
                         style: TextStyle(
                             fontSize: 17, fontWeight: FontWeight.w600)),
                     SizedBox(height: 2),
@@ -301,6 +303,7 @@ class _MoodReflectionPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = _moodColor(journal.mood);
+    final colors = Theme.of(context).colorScheme;
 
     return Container(
       width: double.infinity,
@@ -313,14 +316,20 @@ class _MoodReflectionPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(_moodEmoji(journal.mood), style: TextStyle(fontSize: 22)),
-              SizedBox(width: 8),
+              ExcludeSemantics(
+                child: Text(_moodEmoji(journal.mood),
+                    style: const TextStyle(fontSize: 22)),
+              ),
               Text(journal.mood, style: TextStyle(fontWeight: FontWeight.w600)),
-              Spacer(),
-              Text('${journal.productivityScore}%',
-                  style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+              Text('${journal.productivityScore}% productivity',
+                  style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600)),
             ],
           ),
           if (journal.reflection.trim().isNotEmpty) ...[
@@ -371,6 +380,8 @@ class _JourneyEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = Color(entry.colorValue);
+    final date =
+        MaterialLocalizations.of(context).formatCompactDate(entry.date);
 
     return Container(
       margin: EdgeInsets.only(bottom: 12),
@@ -405,7 +416,7 @@ class _JourneyEntryCard extends StatelessWidget {
                             fontWeight: FontWeight.w600, fontSize: 16)),
                     SizedBox(height: 2),
                     Text(
-                      '${entry.date.month}/${entry.date.day}/${entry.date.year} • ${entry.type}',
+                      '$date • ${entry.type}',
                       style: TextStyle(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w700),
@@ -437,7 +448,7 @@ class _JourneyEntryCard extends StatelessWidget {
           ],
           if (entry.hasImage) ...[
             SizedBox(height: 10),
-            _JourneyImagePreview(imageUrl: entry.imageUrl!, color: accent),
+            _JourneyImageReference(reference: entry.imageUrl!, color: accent),
           ],
         ],
       ),
@@ -513,45 +524,42 @@ class _JourneyChip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: color),
           SizedBox(width: 5),
-          Text(label,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          Flexible(
+            child: Text(label,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          ),
         ],
       ),
     );
   }
 }
 
-class _JourneyImagePreview extends StatelessWidget {
-  final String imageUrl;
+class _JourneyImageReference extends StatelessWidget {
+  final String reference;
   final Color color;
 
-  const _JourneyImagePreview({required this.imageUrl, required this.color});
+  const _JourneyImageReference({required this.reference, required this.color});
 
   @override
   Widget build(BuildContext context) {
-    final isNetworkImage =
-        imageUrl.startsWith('http://') || imageUrl.startsWith('https://');
-
     return ClipRRect(
       borderRadius: BorderRadius.circular(16),
       child: Container(
         width: double.infinity,
         constraints: BoxConstraints(minHeight: 72),
         color: Colors.white.withAlpha(173),
-        child: isNetworkImage
-            ? Image.network(imageUrl, fit: BoxFit.cover)
-            : Padding(
-                padding: EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    Icon(Icons.image, color: color),
-                    SizedBox(width: 8),
-                    Expanded(
-                        child: Text(imageUrl,
-                            style: TextStyle(fontWeight: FontWeight.w700))),
-                  ],
-                ),
-              ),
+        child: Padding(
+          padding: EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Icon(Icons.image, color: color),
+              SizedBox(width: 8),
+              Expanded(
+                  child: Text(reference,
+                      style: TextStyle(fontWeight: FontWeight.w700))),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -652,14 +660,18 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
             SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _type,
+              isExpanded: true,
               decoration: InputDecoration(
                 labelText: 'Entry type',
                 border:
                     OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
               ),
               items: _types
-                  .map((type) =>
-                      DropdownMenuItem(value: type, child: Text(type)))
+                  .map((type) => DropdownMenuItem(
+                        value: type,
+                        child: Text(type,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ))
                   .toList(),
               onChanged: (value) => setState(() => _type = value ?? _type),
             ),
@@ -723,7 +735,7 @@ class _JourneyEntryDialogState extends State<_JourneyEntryDialog> {
             TextField(
               controller: _imageController,
               decoration: InputDecoration(
-                labelText: 'Optional image URL or path',
+                labelText: 'Optional image reference',
                 hintText: 'Progress photo, screenshot, setup image...',
                 border:
                     OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
@@ -814,12 +826,6 @@ String _sectionLabelForDate(DateTime date) {
   if (_isSameDate(date, yesterday)) return 'Yesterday';
   if (!date.isBefore(weekStart)) return 'Weekly History';
   return 'Monthly Journey';
-}
-
-String _friendlyDate(DateTime date) {
-  final section = _sectionLabelForDate(date);
-  if (section == "Today's Activity" || section == 'Yesterday') return section;
-  return '${date.month}/${date.day}/${date.year}';
 }
 
 bool _isSameDate(DateTime a, DateTime b) =>

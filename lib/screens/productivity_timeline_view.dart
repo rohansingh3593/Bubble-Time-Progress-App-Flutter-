@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -10,8 +11,11 @@ import '../models/reward_money.dart';
 import '../models/rank_profile.dart';
 import '../models/user_profile.dart';
 import '../services/hive_service.dart';
+import '../services/image_attachment_picker.dart';
+import '../services/recovery_diagnostics.dart';
 import '../widgets/profile_avatar.dart';
 import '../utils/text_formatters.dart';
+import '../utils/entity_id.dart';
 import '../widgets/app_text.dart';
 
 class ProductivityTimelineView extends StatefulWidget {
@@ -56,6 +60,7 @@ class _ProductivityTimelineViewState extends State<ProductivityTimelineView> {
                     snapshots: filtered,
                     selectedRange: _range,
                     onRangeChanged: (value) => setState(() => _range = value),
+                    onTapSnapshot: _showSnapshotDetails,
                   ),
                   SizedBox(height: 16),
                   _PointsTotalsCard(snapshots: snapshots, stats: stats),
@@ -522,24 +527,20 @@ class _LifetimePerformanceCard extends StatelessWidget {
   Future<void> _pickAndSaveProfilePhoto(
       BuildContext context, ImageSource source) async {
     try {
-      final picker = ImagePicker();
-      final image = await picker.pickImage(
-        source: source,
-        maxWidth: 1200,
-        maxHeight: 1200,
-        imageQuality: 88,
-      );
-      if (image == null) return;
-      await hiveService
-          .saveUserProfile(userProfile.copyWith(profilePhotoPath: image.path));
+      final path = await pickDurableImage(source,
+          persist: hiveService.persistPickedImage, maxSize: 1200);
+      if (path == null || !context.mounted) return;
+      await hiveService.saveUserProfile(
+          hiveService.getUserProfile().copyWith(profilePhotoPath: path));
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Profile photo updated')),
       );
-    } catch (error) {
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('profile.attachment.save', error, stackTrace);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open image picker: $error')),
+        SnackBar(content: Text(imageAttachmentFailureMessage(error, source))),
       );
     }
   }
@@ -674,18 +675,24 @@ class _PhotoGalleryCard extends StatelessWidget {
                 separatorBuilder: (_, __) => SizedBox(width: 10),
                 itemBuilder: (context, index) => ClipRRect(
                   borderRadius: BorderRadius.circular(18),
-                  child: Image.file(
-                    File(photos[index]),
-                    width: 86,
-                    height: 86,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                        width: 86,
-                        height: 86,
-                        color: Theme.of(context).colorScheme.surface,
-                        child: Icon(Icons.person,
-                            color: Theme.of(context).colorScheme.primary)),
-                  ),
+                  child: kIsWeb
+                      ? const SizedBox(
+                          width: 86,
+                          height: 86,
+                          child: Icon(Icons.image_not_supported_outlined))
+                      : Image.file(
+                          File(photos[index]),
+                          width: 86,
+                          height: 86,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                              width: 86,
+                              height: 86,
+                              color: Theme.of(context).colorScheme.surface,
+                              child: Icon(Icons.person,
+                                  color:
+                                      Theme.of(context).colorScheme.primary)),
+                        ),
                 ),
               ),
             ),
@@ -996,10 +1003,18 @@ class _OverviewCards extends StatelessWidget {
   }
 }
 
-class _RewardMoneyCard extends StatelessWidget {
+class _RewardMoneyCard extends StatefulWidget {
   final HiveService hiveService;
 
   const _RewardMoneyCard({required this.hiveService});
+
+  @override
+  State<_RewardMoneyCard> createState() => _RewardMoneyCardState();
+}
+
+class _RewardMoneyCardState extends State<_RewardMoneyCard> {
+  HiveService get hiveService => widget.hiveService;
+  bool _dialogOpen = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1136,300 +1151,388 @@ class _RewardMoneyCard extends StatelessWidget {
     );
   }
 
-  Future<void> _showWithdrawDialog(
-      BuildContext context, RewardMoneySummary summary) async {
-    final amountController = TextEditingController();
-    final reasonController = TextEditingController();
-    final goalController = TextEditingController();
-    final noteController = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Record spending'),
-        content: SingleChildScrollView(
-          child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                    'Personal tracking only. Recording spending does not transfer money or provide a payout.'),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                      'Available: ${_formatRupees(summary.availableRupees)}',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
+  Future<void> _showRewardDialog(
+    BuildContext context, {
+    required String title,
+    required Widget Function(BuildContext, StateSetter, bool) fields,
+    required Widget Function(VoidCallback?) submitButton,
+    required Future<void> Function() save,
+    required String operation,
+    required String failureMessage,
+    String? successMessage,
+    bool Function()? validate,
+    bool lockAfterFailure = false,
+  }) async {
+    if (_dialogOpen) return;
+    _dialogOpen = true;
+    var saving = false;
+    var failed = false;
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => PopScope(
+            canPop: !saving,
+            child: AlertDialog(
+              title: Text(title),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (failed)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(failureMessage),
+                      ),
+                    fields(dialogContext, setDialogState,
+                        saving || (failed && lockAfterFailure)),
+                  ],
                 ),
-                TextFormField(
-                  controller: amountController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: 'Amount (₹)'),
-                  validator: (value) {
-                    final amount = int.tryParse(value?.trim() ?? '');
-                    if (amount == null || amount <= 0) {
-                      return 'Enter a whole amount greater than zero';
-                    }
-                    if (amount > summary.availableRupees) {
-                      return 'Amount exceeds your available reward budget';
-                    }
-                    return null;
-                  },
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
                 ),
-                TextFormField(
-                  controller: reasonController,
-                  decoration: InputDecoration(labelText: 'Reason'),
-                  validator: (value) => value == null || value.trim().isEmpty
-                      ? 'Enter a reason'
-                      : null,
-                ),
-                TextField(
-                    controller: goalController,
-                    decoration:
-                        InputDecoration(labelText: 'Goal linked (optional)')),
-                TextField(
-                    controller: noteController,
-                    maxLines: 2,
-                    decoration: InputDecoration(labelText: 'Note')),
+                if (saving) const Text('Saving…'),
+                submitButton(saving
+                    ? null
+                    : () async {
+                        if (saving || validate?.call() == false) return;
+                        setDialogState(() {
+                          saving = true;
+                          failed = false;
+                        });
+                        try {
+                          await save();
+                        } catch (error, stackTrace) {
+                          recordRecoveryFailure(operation, error, stackTrace);
+                          failed = true;
+                        } finally {
+                          if (dialogContext.mounted) {
+                            setDialogState(() => saving = false);
+                          }
+                        }
+                        if (!failed &&
+                            dialogContext.mounted &&
+                            ModalRoute.of(dialogContext)?.isCurrent == true) {
+                          Navigator.pop(dialogContext, true);
+                        }
+                      }),
               ],
             ),
           ),
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              if (!formKey.currentState!.validate()) return;
-              Navigator.pop(context, true);
-            },
-            child: Text('Save spending'),
-          ),
-        ],
+      );
+      if (saved == true && successMessage != null && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(successMessage)));
+      }
+    } finally {
+      _dialogOpen = false;
+    }
+  }
+
+  Future<void> _showWithdrawDialog(
+      BuildContext context, RewardMoneySummary summary) async {
+    var amountText = '';
+    var reason = '';
+    var goalName = '';
+    var note = '';
+    final formKey = GlobalKey<FormState>();
+    final operationId = newEntityId();
+    await _showRewardDialog(
+      context,
+      title: 'Record spending',
+      operation: 'rewards.spending.save',
+      failureMessage:
+          'Could not confirm spending. Retry or cancel to review your history.',
+      successMessage: 'Spending recorded',
+      lockAfterFailure: true,
+      validate: () => formKey.currentState?.validate() == true,
+      save: () => hiveService.withdrawRewardMoney(
+        amountRupees: int.parse(amountText.trim()),
+        reason: reason.trim(),
+        goalName: goalName.trim(),
+        note: note.trim(),
+        operationId: operationId,
+      ),
+      submitButton: (onPressed) => FilledButton(
+          onPressed: onPressed, child: const Text('Save spending')),
+      fields: (_, __, locked) => Form(
+        key: formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+                'Personal tracking only. Recording spending does not transfer money or provide a payout.'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                  'Available: ${_formatRupees(summary.availableRupees)}',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            TextFormField(
+              readOnly: locked,
+              onChanged: (value) => amountText = value,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: 'Amount (₹)'),
+              validator: (value) {
+                final amount = int.tryParse(value?.trim() ?? '');
+                if (amount == null || amount <= 0) {
+                  return 'Enter a whole amount greater than zero';
+                }
+                if (amount > summary.availableRupees) {
+                  return 'Amount exceeds your available reward budget';
+                }
+                return null;
+              },
+            ),
+            TextFormField(
+              readOnly: locked,
+              onChanged: (value) => reason = value,
+              decoration: InputDecoration(labelText: 'Reason'),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter a reason'
+                  : null,
+            ),
+            TextField(
+                readOnly: locked,
+                onChanged: (value) => goalName = value,
+                decoration:
+                    InputDecoration(labelText: 'Goal linked (optional)')),
+            TextField(
+                readOnly: locked,
+                onChanged: (value) => note = value,
+                maxLines: 2,
+                decoration: InputDecoration(labelText: 'Note')),
+          ],
+        ),
       ),
     );
-    final amount = int.tryParse(amountController.text.trim()) ?? 0;
-    final reason = reasonController.text.trim();
-    final goalName = goalController.text.trim();
-    final note = noteController.text.trim();
-    amountController.dispose();
-    reasonController.dispose();
-    goalController.dispose();
-    noteController.dispose();
-    if (saved != true) return;
-    try {
-      await hiveService.withdrawRewardMoney(
-          amountRupees: amount, reason: reason, goalName: goalName, note: note);
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Spending recorded')));
-    } catch (error) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$error')));
-    }
   }
 
   Future<void> _showFundGoalDialog(
       BuildContext context, RewardGoal goal) async {
     final summary = hiveService.getRewardMoneySummary();
-    final amountController = TextEditingController();
-    final noteController = TextEditingController();
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Add Money to ${goal.name}'),
-        content: Column(
+    var amountText = '';
+    var note = '';
+    final formKey = GlobalKey<FormState>();
+    final operationId = newEntityId();
+    await _showRewardDialog(
+      context,
+      title: 'Add Money to ${goal.name}',
+      operation: 'rewards.funding.save',
+      failureMessage:
+          'Could not confirm goal funding. Retry or cancel to review your history.',
+      successMessage: 'Goal funding saved',
+      lockAfterFailure: true,
+      validate: () => formKey.currentState?.validate() == true,
+      save: () => hiveService.fundRewardGoal(
+        goal: goal,
+        amountRupees: int.parse(amountText.trim()),
+        note: note.trim(),
+        operationId: operationId,
+      ),
+      submitButton: (onPressed) =>
+          ElevatedButton(onPressed: onPressed, child: const Text('Add Money')),
+      fields: (_, __, locked) => Form(
+        key: formKey,
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
                 'Available: ${_formatRupees(summary.availableRupees)} • Remaining: ${_formatRupees(goal.remainingAmountRupees)}',
                 style: TextStyle(fontWeight: FontWeight.w600)),
-            TextField(
-                controller: amountController,
+            TextFormField(
+                readOnly: locked,
+                onChanged: (value) => amountText = value,
                 keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: 'Amount (₹)')),
+                decoration: InputDecoration(labelText: 'Amount (₹)'),
+                validator: (value) {
+                  final amount = int.tryParse(value?.trim() ?? '');
+                  if (amount == null || amount <= 0) {
+                    return 'Enter a whole amount greater than zero';
+                  }
+                  if (amount > summary.availableRupees) {
+                    return 'Amount exceeds your available reward budget';
+                  }
+                  return null;
+                }),
             TextField(
-                controller: noteController,
+                readOnly: locked,
+                onChanged: (value) => note = value,
                 decoration: InputDecoration(labelText: 'Note (Optional)')),
           ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text('Cancel')),
-          ElevatedButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text('Add Money')),
-        ],
       ),
     );
-    final amount = int.tryParse(amountController.text.trim()) ?? 0;
-    final note = noteController.text.trim();
-    amountController.dispose();
-    noteController.dispose();
-    if (saved != true) return;
-    try {
-      await hiveService.fundRewardGoal(
-          goal: goal, amountRupees: amount, note: note);
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Goal funding saved')));
-    } catch (error) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$error')));
-    }
   }
 
   Future<void> _showGoalDialog(BuildContext context, [RewardGoal? goal]) async {
-    final nameController = TextEditingController(text: goal?.name ?? '');
-    final targetController = TextEditingController(
-        text: goal == null ? '' : '${goal.targetAmountRupees}');
-    final descriptionController =
-        TextEditingController(text: goal?.description ?? '');
-    final deadlineController = TextEditingController(
-        text: goal?.deadline == null ? '' : _formatIsoDate(goal!.deadline!));
+    var name = goal?.name ?? '';
+    var targetText = goal == null ? '' : '${goal.targetAmountRupees}';
+    var description = goal?.description ?? '';
+    final deadline = goal?.deadline;
+    var deadlineText = deadline == null ? '' : _formatIsoDate(deadline);
     var priority = goal?.priority ?? 'Medium';
     var imagePath = goal?.imagePath ?? '';
-    final saved = await showDialog<RewardGoal>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(goal == null ? 'Create Reward Goal' : 'Edit Reward Goal'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                    controller: nameController,
-                    decoration: InputDecoration(labelText: 'Goal Name')),
-                TextField(
-                    controller: targetController,
-                    keyboardType: TextInputType.number,
-                    decoration:
-                        InputDecoration(labelText: 'Target Amount (₹)')),
-                TextField(
-                    controller: descriptionController,
-                    maxLines: 2,
-                    decoration: InputDecoration(labelText: 'Description')),
-                TextField(
-                    controller: deadlineController,
-                    decoration: InputDecoration(
-                        labelText: 'Deadline (YYYY-MM-DD, Optional)')),
-                DropdownButtonFormField<String>(
-                  initialValue: priority,
-                  decoration: InputDecoration(labelText: 'Priority'),
-                  items: ['Low', 'Medium', 'High']
-                      .map((value) =>
-                          DropdownMenuItem(value: value, child: Text(value)))
-                      .toList(),
-                  onChanged: (value) =>
-                      setDialogState(() => priority = value ?? priority),
-                ),
-                SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final path =
-                            await _pickGoalImage(context, ImageSource.gallery);
-                        if (path != null) {
-                          setDialogState(() => imagePath = path);
-                        }
-                      },
-                      icon: Icon(Icons.photo_library_outlined),
-                      label: Text('Choose from Gallery'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final path =
-                            await _pickGoalImage(context, ImageSource.camera);
-                        if (path != null) {
-                          setDialogState(() => imagePath = path);
-                        }
-                      },
-                      icon: Icon(Icons.photo_camera_outlined),
-                      label: Text('Take Photo'),
-                    ),
-                    if (imagePath.isNotEmpty)
-                      TextButton.icon(
-                          onPressed: () => setDialogState(() => imagePath = ''),
-                          icon: Icon(Icons.delete_outline),
-                          label: Text('Remove Image')),
-                  ],
-                ),
+    final now = DateTime.now();
+    final base = goal ??
+        RewardGoal(
+          id: 'goal_${now.microsecondsSinceEpoch}',
+          name: 'Reward Goal',
+          targetAmountRupees: 0,
+          createdAt: now,
+        );
+    var picking = false;
+    Future<void> pick(BuildContext dialog, StateSetter setDialogState,
+        ImageSource source) async {
+      if (picking) return;
+      setDialogState(() => picking = true);
+      try {
+        final path = await _pickGoalImage(dialog, source);
+        if (path != null &&
+            dialog.mounted &&
+            ModalRoute.of(dialog)?.isCurrent == true) {
+          imagePath = path;
+        }
+      } finally {
+        if (dialog.mounted) setDialogState(() => picking = false);
+      }
+    }
+
+    await _showRewardDialog(
+      context,
+      title: goal == null ? 'Create Reward Goal' : 'Edit Reward Goal',
+      operation: 'rewards.goal.save',
+      failureMessage: 'Could not save the goal. Please retry.',
+      validate: () => !picking,
+      submitButton: (onPressed) =>
+          ElevatedButton(onPressed: onPressed, child: const Text('Save Goal')),
+      save: () {
+        final target = int.tryParse(targetText.trim()) ?? 0;
+        final updatedDeadline = DateTime.tryParse(deadlineText.trim());
+        final images = imagePath == base.imagePath
+            ? base.images
+            : [
                 if (imagePath.isNotEmpty)
-                  Padding(
-                    padding: EdgeInsets.only(top: 10),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: SizedBox(
-                          width: 360,
-                          height: 120,
-                          child: Image.file(File(imagePath),
-                              width: 360,
-                              height: 120,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Center(
-                                  child: Text('Image preview unavailable')))),
-                    ),
-                  ),
-              ],
-            ),
+                  RewardGoalImage(path: imagePath, dateAdded: DateTime.now()),
+                ...base.images.where((image) =>
+                    image.path != base.imagePath && image.path != imagePath),
+              ];
+        return hiveService.saveRewardGoal(base.copyWith(
+          name: name.trim().isEmpty ? 'Reward Goal' : name.trim(),
+          targetAmountRupees: target,
+          imagePath: imagePath,
+          images: images,
+          description: description.trim(),
+          deadline: updatedDeadline,
+          clearDeadline: updatedDeadline == null,
+          priority: priority,
+        ));
+      },
+      fields: (context, setDialogState, locked) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextFormField(
+              readOnly: locked,
+              initialValue: name,
+              onChanged: (value) => name = value,
+              decoration: InputDecoration(labelText: 'Goal Name')),
+          TextFormField(
+              readOnly: locked,
+              initialValue: targetText,
+              onChanged: (value) => targetText = value,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: 'Target Amount (₹)')),
+          TextFormField(
+              readOnly: locked,
+              initialValue: description,
+              onChanged: (value) => description = value,
+              maxLines: 2,
+              decoration: InputDecoration(labelText: 'Description')),
+          TextFormField(
+              readOnly: locked,
+              initialValue: deadlineText,
+              onChanged: (value) => deadlineText = value,
+              decoration: InputDecoration(
+                  labelText: 'Deadline (YYYY-MM-DD, Optional)')),
+          DropdownButtonFormField<String>(
+            initialValue: priority,
+            decoration: InputDecoration(labelText: 'Priority'),
+            items: ['Low', 'Medium', 'High']
+                .map((value) =>
+                    DropdownMenuItem(value: value, child: Text(value)))
+                .toList(),
+            onChanged: locked
+                ? null
+                : (value) => setDialogState(() => priority = value ?? priority),
           ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context), child: Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                final target = int.tryParse(targetController.text.trim()) ?? 0;
-                Navigator.pop(
-                  context,
-                  RewardGoal(
-                    id: goal?.id ??
-                        'goal_${DateTime.now().microsecondsSinceEpoch}',
-                    name: nameController.text.trim().isEmpty
-                        ? 'Reward Goal'
-                        : nameController.text.trim(),
-                    targetAmountRupees: target,
-                    savedAmountRupees: goal?.savedAmountRupees ?? 0,
-                    imagePath: imagePath,
-                    description: descriptionController.text.trim(),
-                    deadline: DateTime.tryParse(deadlineController.text.trim()),
-                    priority: priority,
-                    createdAt: goal?.createdAt ?? DateTime.now(),
-                  ),
-                );
-              },
-              child: Text('Save Goal'),
+          SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: locked || picking
+                    ? null
+                    : () => pick(context, setDialogState, ImageSource.gallery),
+                icon: Icon(Icons.photo_library_outlined),
+                label: Text('Choose from Gallery'),
+              ),
+              OutlinedButton.icon(
+                onPressed: locked || picking
+                    ? null
+                    : () => pick(context, setDialogState, ImageSource.camera),
+                icon: Icon(Icons.photo_camera_outlined),
+                label: Text('Take Photo'),
+              ),
+              if (imagePath.isNotEmpty)
+                TextButton.icon(
+                    onPressed: locked || picking
+                        ? null
+                        : () => setDialogState(() => imagePath = ''),
+                    icon: Icon(Icons.delete_outline),
+                    label: Text('Remove Image')),
+            ],
+          ),
+          if (imagePath.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: 10),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: SizedBox(
+                    width: 360,
+                    height: 120,
+                    child: kIsWeb
+                        ? const Center(child: Text('Image preview unavailable'))
+                        : Image.file(File(imagePath),
+                            width: 360,
+                            height: 120,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Center(
+                                child: Text('Image preview unavailable')))),
+              ),
             ),
-          ],
-        ),
+        ],
       ),
     );
-    nameController.dispose();
-    targetController.dispose();
-    descriptionController.dispose();
-    deadlineController.dispose();
-    if (saved != null) await hiveService.saveRewardGoal(saved);
   }
 
   Future<String?> _pickGoalImage(
       BuildContext context, ImageSource source) async {
     try {
-      final picker = ImagePicker();
-      final image = await picker.pickImage(
-          source: source, maxWidth: 1400, maxHeight: 1400, imageQuality: 88);
-      return image?.path;
-    } catch (error) {
+      return await pickDurableImage(source,
+          persist: hiveService.persistPickedImage);
+    } catch (error, stackTrace) {
+      recordRecoveryFailure('rewards.attachment.pick', error, stackTrace);
       if (!context.mounted) return null;
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open image picker: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(imageAttachmentFailureMessage(error, source))));
       return null;
     }
   }
@@ -1491,7 +1594,7 @@ class _RewardGoalTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final image = ClipRRect(
       borderRadius: BorderRadius.circular(16),
-      child: goal.imagePath.isEmpty
+      child: goal.imagePath.isEmpty || kIsWeb
           ? Container(
               width: 58,
               height: 58,
@@ -1604,11 +1707,13 @@ class _TrendCard extends StatelessWidget {
   final List<ProductivitySnapshot> snapshots;
   final String selectedRange;
   final ValueChanged<String> onRangeChanged;
+  final ValueChanged<ProductivitySnapshot> onTapSnapshot;
 
   const _TrendCard(
       {required this.snapshots,
       required this.selectedRange,
-      required this.onRangeChanged});
+      required this.onRangeChanged,
+      required this.onTapSnapshot});
 
   @override
   Widget build(BuildContext context) {
@@ -1624,7 +1729,7 @@ class _TrendCard extends StatelessWidget {
                 '${latest.productivityScore.toStringAsFixed(1)}% productivity '
                 'on ${_formatDate(latest.date)}. Highest: '
                 '${high.productivityScore.toStringAsFixed(1)}% on '
-                '${_formatDate(high.date)}. Expand chart values to review each date and points.';
+                '${_formatDate(high.date)}. Expand chart values to open daily details.';
           }();
     const ranges = {
       'Last 7 Days': 'Last 7 days',
@@ -1715,6 +1820,8 @@ class _TrendCard extends StatelessWidget {
                         title: Text(_formatDate(snapshot.date)),
                         subtitle: Text(
                             '${snapshot.productivityScore.toStringAsFixed(1)}% productivity, ${snapshot.totalPoints} points'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => onTapSnapshot(snapshot),
                       ))
                   .toList()),
       ]),

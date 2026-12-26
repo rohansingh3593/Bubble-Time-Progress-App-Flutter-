@@ -1,0 +1,54 @@
+{
+  "environment": {
+    "label": "phase-08",
+    "commit": "76e359e5df6ac357a56888c2c1da658913d5e13c",
+    "route_source_sha256": "b9b8481591f4ec42ebd93f18dc6091ab1feeea8a5387234e9a04697fbcd65e2f",
+    "build_mode": "Python Motor host benchmark",
+    "network": "MongoDB loopback only",
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "logical_cpus": 16,
+    "python": "3.12.0",
+    "fastapi": "0.168.2",
+    "starlette": "1.10.0",
+    "pymongo": "4.20.3",
+    "mongodb": "9.0.9",
+    "warmup_samples": 5,
+    "measured_samples": 25,
+    "fixture": "Ownerless tasks on a single-node replica set"
+  },
+  "owner_migration": {
+    "legacy_tasks": 100,
+    "latency_including_commit": {
+      "samples_us": [
+        140722,
+        201368,
+        319707,
+        131496,
+        288525,
+        198704,
+        174526,
+        173131,
+        144013,
+        153364,
+        185711,
+        166685,
+        139300,
+        181508,
+        199560,
+        136576,
+        146561,
+        124159,
+        112502,
+        120022,
+        151106,
+        205169,
+        282427,
+        152487,
+        151427
+      ],
+      "median_us": 153364,
+      "p95_us": 288525
+    }
+  }
+}

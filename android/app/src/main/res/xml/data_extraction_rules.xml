@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="root" path="app_flutter/tasksbox.hive" />
+        <include domain="root" path="app_flutter/attachments" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="root" path="app_flutter/tasksbox.hive" />
+        <include domain="root" path="app_flutter/attachments" />
+    </device-transfer>
+</data-extraction-rules>
