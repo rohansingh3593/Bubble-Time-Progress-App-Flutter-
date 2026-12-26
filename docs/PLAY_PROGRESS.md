@@ -23,3 +23,11 @@ Base `a71da00`. [Flutter on the first transfer commit](https://github.com/rohans
 **PASS** for Java archive tests on a 48 MiB heap, including low disk and interrupted provider writes, authentication failures, staging cleanup and retry. The portable Dart suites exercise all schema markers, long histories, typed steps, different storage roots, repeat restore, edits and journal rollback. They simulate Android document selection. They cannot establish a historical APK's actual bytes or a working recovery on someone's phone. **BLOCKED** for private verification. Do not change the source installation. Next, confirm isolated test results and guard variant selection.
 
 [Run 51992578923](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/51992578923) at `fd772c3` passed the analyzer, all 49 Flutter tests, Java and PowerShell. **FAIL** limited to formatting two new test files. Follow-up formats the suites and checks for edits between picker calls, extra target records and persistence of a local edit after a second restart.
+
+## 4 · Isolated package choices
+
+Base `85d17b2`. See the [variant and signing matrix](PLAY_IDENTITY.md). Gradle and the manifests keep the existing launcher and production ID unchanged. The distinct Play flavor requires an explicit mode and ID. The base-split verifier checks package, version, commit and delivered signer. PowerShell and Linux QA restrict their operations to development fixtures and reject protected installations.
+
+**PASS** for the local Python run after the identity changes, 142 tests and 168 subtests. **BLOCKED** for permanent identity, true signing continuity, version history and Play acceptance. No default public ID, signing credential or owner approval has been assumed. Next, enforce the public networking boundary and prepare the privacy disclosures.
+
+[Run 51992810337](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/51992810337) on the Phase 3 follow-up passed all 50 Flutter cases, analysis, formatting, Java and Windows tests. This is synthetic evidence for transfer integrity.

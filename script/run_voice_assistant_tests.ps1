@@ -78,6 +78,7 @@ foreach ($case in $cases) { $byId[$case.Id] = $case }
 $script:failed = $false
 $script:blocked = $false
 $script:deviceLabel = 'No disposable emulator selected'
+$script:qaAvdName = ''
 $debugPackageId = 'com.example.momentum.dev'
 $upgradePackageId = 'com.example.momentum.upgrade'
 $androidIds = @('VA_COMMAND_001', 'VA_COMMAND_002', 'VA_COMMAND_003', 'VA_COMMAND_004',
@@ -104,7 +105,8 @@ function Invoke-Logged($Name, $Executable, [string[]]$Arguments) {
     # Native stderr is diagnostic output. The executable's exit code decides success.
     $ErrorActionPreference = 'Continue'
     & $Executable @Arguments 2>&1 | ForEach-Object {
-        $line = $_.ToString()
+        $line = $_.ToString() -replace 'emulator-[0-9]+', '[emulator]' -replace 'transport_id:[0-9]+', '[transport]'
+        if ($script:qaAvdName) { $line = $line.Replace($script:qaAvdName, '[avd]') }
         Add-Content -LiteralPath $log -Value $line -Encoding UTF8
         if ($line -match 'VA_OPERATOR|VA_METRIC') { Write-Host $line }
     }
@@ -268,17 +270,17 @@ try {
             Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     }
     if (-not $flutter) { throw 'Flutter is missing from PATH.' }
-    $null = Invoke-Logged 'flutter-doctor' $flutter @('doctor', '-v')
-    $null = Invoke-Logged 'flutter-devices' $flutter @('devices')
+    $null = Invoke-Logged 'flutter-version' $flutter @('--version')
     $device = $null
     $adbLog = ''
     if ($adb) {
-        $adbLog = (Invoke-Logged 'adb-devices' $adb @('devices', '-l')).Log
+        $adbLog = (Invoke-Logged 'adb-version' $adb @('version')).Log
     }
     if ($DeviceId) {
         if (-not $adb -or -not $aapt) { throw 'Android QA requires ADB and AAPT.' }
         $device = Get-VoiceEmulatorIdentity $adb $DeviceId
-        $script:deviceLabel = "$($device.Name) ($($device.Serial))"
+        $script:qaAvdName = $device.Name
+        $script:deviceLabel = 'Selected disposable Android emulator'
     } else {
         foreach ($id in $androidIds + $installIds) {
             Set-Result $id 'BLOCKED' 'Select an explicit disposable emulator for device checks.' $adbLog '' $script:deviceLabel

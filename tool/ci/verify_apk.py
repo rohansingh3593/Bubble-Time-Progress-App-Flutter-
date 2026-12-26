@@ -13,6 +13,28 @@ PRODUCTION_PACKAGE = "com.example.momentum"
 SOURCE_COMMIT_METADATA = "com.example.momentum.SOURCE_COMMIT"
 
 
+PLAY_FIXTURE = "org.momentumqa.playfixture"
+
+
+def validate_play_id(package, *, disposable=False):
+    if (not isinstance(package, str) or len(package) > 223
+            or not re.fullmatch(r"[a-z][a-z0-9_]*(?:[.][a-z][a-z0-9_]*)+", package)
+            or package.startswith("com.example.")
+            or package.split(".")[-1] in {"dev", "profile", "recovery", "upgrade", "test"}
+            or (package != PLAY_FIXTURE if disposable else package.startswith("org.momentumqa."))):
+        raise ValueError("Unexpected Play application ID or QA collision")
+    return package
+
+
+def verify_play_base(apk, aapt, package, version, code, commit, apksigner, signer, *, disposable=False):
+    """Check the master APK separately from its architecture and resource splits."""
+    validate_play_id(package, disposable=disposable)
+    verify_identity(apk, aapt, package, version, code, False)
+    return {"package": package, "version": version, "version_code": int(code),
+            "commit": verify_source_commit(apk, aapt, commit),
+            "signer_sha256": verify_signer(apk, apksigner, signer), "sha256": apk_sha256(apk)}
+
+
 def verify_signer(apk, apksigner, expected):
     if not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
         raise ValueError("Expected signer must be a 64-digit SHA-256 fingerprint")
@@ -132,6 +154,7 @@ def main():
     parser.add_argument("apk", type=Path)
     parser.add_argument("aapt", type=Path)
     build_type = parser.add_mutually_exclusive_group()
+    build_type.add_argument("--play-base", metavar="APP_ID")
     build_type.add_argument("--release", action="store_true")
     build_type.add_argument("--upgrade", action="store_true")
     build_type.add_argument("--historical", action="store_true")
@@ -147,12 +170,15 @@ def main():
         parser.error("Supply --apksigner and --signer-sha256 together")
     if args.upgrade_emulator_only and not args.upgrade:
         parser.error("--upgrade-emulator-only requires --upgrade")
-    if args.release and not all((args.commit, args.build_name, args.build_number, args.apksigner)):
+    if (args.release or args.play_base) and not all((args.commit, args.build_name, args.build_number, args.apksigner)):
         parser.error("Production APK verification requires the approved commit, reserved version and signer")
     if args.historical and not all((args.build_name, args.build_number, args.apksigner, args.apk_sha256)):
         parser.error("Historical APK verification requires the trusted distribution version, signer and checksum")
     try:
-        if args.historical:
+        if args.play_base:
+            report = verify_play_base(args.apk, args.aapt, args.play_base, args.build_name,
+                                      args.build_number, args.commit, args.apksigner, args.signer_sha256)
+        elif args.historical:
             report = verify_historical(args.apk, args.aapt, args.apksigner, args.build_name,
                                        args.build_number, args.signer_sha256, args.apk_sha256)
         else:
