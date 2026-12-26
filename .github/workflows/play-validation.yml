@@ -40,7 +40,7 @@ jobs:
           flutter test --no-pub --reporter expanded --dart-define=PLAY_SHOTS=build/play-shots tool/play_store_shots_test.dart
           cp macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png build/play-shots/icon.png
           cp docs/play/feature.jpg docs/play/store-listing.md build/play-shots/
-          (cd build/play-shots && sha256sum *.png feature.jpg > SHA256SUMS)
+          (cd build/play-shots && sha256sum -- *.png feature.jpg > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: momentum-store-preview

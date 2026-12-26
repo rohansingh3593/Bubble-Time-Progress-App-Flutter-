@@ -13,6 +13,7 @@ on:
       - 'tool/ci/*play*.sh'
       - 'tool/ci/VerifyPlayJar.java'
       - 'tool/ci/verify_play_bundle.py'
+      - 'tool/ci/play_install_smoke.py'
       - 'tool/ci/verify_apk.py'
       - 'tool/ci/build_android_apk.sh'
 permissions:
@@ -58,11 +59,27 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r tool/ci/requirements-test.txt
           bash tool/ci/build_play_bundle.sh "$RUNNER_TEMP/build"
       - name: Rehearse upload signing and inspect per-device APKs
+        env:
+          MOMENTUM_PLAY_SMOKE: '1'
         run: |
           mkdir -p ci-results/play
           flutter --version > ci-results/play/flutter.txt
           java -version 2> ci-results/play/java.txt
           bash tool/ci/play_disposable.sh "$RUNNER_TEMP/build/unsigned.aab" ci-results/play
+      - name: Enable KVM for an isolated Play split install
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Exercise offline first launch and two restarts on a fresh emulator
+        uses: ReactiveCircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+        with:
+          api-level: 35
+          arch: x86_64
+          avd-name: MomentumPlaySmoke
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -noaudio
+          script: python3 tool/ci/play_install_smoke.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

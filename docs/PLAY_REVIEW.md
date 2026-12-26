@@ -18,15 +18,16 @@ Each linked commit has its exact file list and patch. See [phase evidence](PLAY_
 | 6 | AAB build, JAR signing, hardware and ABI validation | [7fac2ec](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/commit/7fac2ecfe22a4f2af170841ec3acf957f39d9f7e) |
 | 7 | Independent version history, approval checks and owner procedure | [0f25f92](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/commit/0f25f929b5c868534cef78fcae8d036afec36259) |
 | 8 | Resizing, persistence, device matrix, release plugin and packaging corrections | [143af21](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/commit/143af2196cddb21cf8779cf5bd04334997039082), [395c701](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/commit/395c7015ea95bff6c714f3f58b9f0025dac61db7) |
-| 9 | Store draft, artwork and synthetic phone capture | [Review branch history](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/commits/release/google-play-readiness) |
+| 9 | Store draft, artwork and synthetic phone capture | [da62c81](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/commit/da62c8185ed3f09b49bcf722f41f0a5a128c3834) |
+| QA follow-up | Verify preview checksums and install the checked splits on a clean, isolated emulator | [Subsequent changes](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/compare/da62c81...release/google-play-readiness) |
 
 ## Decisions before distribution
 
 | Decision | Evidence and blocker | Next action |
 |---|---|---|
-| Public Android coverage | **BLOCKED**. API 24 minimum proposed, no brand filters. Physical coverage and Play exclusions unknown. | Check the merged bundle, [device matrix](PLAY_DEVICE_MATRIX.md), Device catalog and pre-launch report for the final ID. |
+| Public Android coverage | **BLOCKED**. Test AAB verified for API 24 minimum, target 36 and three ABIs. No brand filters. Physical coverage and Play exclusions unknown. | Check the merged bundle, [device matrix](PLAY_DEVICE_MATRIX.md), Device catalog and pre-launch report for the final ID. |
 | Clean installation | **PASS** for synthetic clean storage and cold restarts. **NOT RUN** on a Play installation. | Install on a fresh internal-track device, decline system restore, enter a task offline, restart twice and compare. |
-| Play updates | **BLOCKED**. No approved package, delivered signer or Play-to-Play update. | Complete [identity checks](PLAY_IDENTITY.md) and rehearse a higher-code update over the original test installation. |
+| Play updates | **BLOCKED**. Both synthetic upgrade paths passed. No approved package, delivered signer or Play-to-Play update. | Complete [identity checks](PLAY_IDENTITY.md) and rehearse a higher-code update over the original test installation. |
 | Cross-device restore | **PASS** for synthetic records, images and recovery. **NOT RUN** with real Android document providers. | Restore two verified encrypted copies on different QA hardware. Compare every field, reference and image hash after restart. |
 | Protected legacy migration | **BLOCKED**. No verified installed ID, signer, export route, second copy or private restore. | Keep the original installation. With separate approval, use [read-only inventory](PLAY_DEVICE_INVENTORY.md). Test a compatible exporter on fixtures before proposing a real update. |
 | Internal testing | **BLOCKED** for approval, enrollment, certificates, external version history, protections and verified policy. | Review [release gates and owner configuration](PLAY_RELEASE.md). Require a successful signed receipt before an approved manual upload. |

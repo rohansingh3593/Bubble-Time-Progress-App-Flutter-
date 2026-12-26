@@ -15,6 +15,7 @@ trap 'exit 1' HUP INT TERM
 # nor the developer's usual Android debug keystore is used in this check.
 env -i PATH="$PATH" HOME="$work" TMPDIR="$work" LANG=C.UTF-8 \
   JAVA_HOME="${JAVA_HOME:-}" ANDROID_HOME="${ANDROID_HOME:?}" \
+  MOMENTUM_PLAY_SMOKE="${MOMENTUM_PLAY_SMOKE:-}" \
   MOMENTUM_PLAY_MODE="${MOMENTUM_PLAY_MODE:?}" \
   MOMENTUM_PLAY_APPLICATION_ID="${MOMENTUM_PLAY_APPLICATION_ID:?}" \
   MOMENTUM_RELEASE_VERSION_NAME="${MOMENTUM_RELEASE_VERSION_NAME:?}" \
@@ -104,7 +105,14 @@ for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
                 verify_apk.verify_signer(apk, tools / "apksigner", signer)
             apks.append(apk)
     libraries = verify_split_libraries(apks, abi)
-    results.append({"abi": abi, "apk_count": len(apks), "compressed_bytes": compressed,
+    # Pass only the verified x86_64 APKs to this same ephemeral runner. Never
+    # stage a protected artifact here or upload any of these files.
+    if disposable and abi == "x86_64" and os.environ["MOMENTUM_PLAY_SMOKE"] == "1":
+        stage = work.parent / "momentum-play-smoke"
+        stage.mkdir(mode=0o700)
+        for apk in apks:
+            shutil.copyfile(apk, stage / apk.name)
+    results.append({"abi": abi, "apk_sha256": [verify_apk.apk_sha256(apk) for apk in apks], "apk_count": len(apks), "compressed_bytes": compressed,
                     "large_mobile_download": compressed > 200_000_000,
                     "libraries": libraries, "base_sha256": base["sha256"]})
 
