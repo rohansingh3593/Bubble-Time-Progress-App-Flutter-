@@ -78,6 +78,9 @@ class LocalWebServer {
     AssetBundle? bundle,
     Duration pairingTimeout = const Duration(minutes: 5),
   }) async {
+    // No released app may start a plaintext listener, including via a
+    // controller created outside the normal home screen.
+    if (!kDebugMode) throw StateError('Encrypted pairing is required.');
     if (!store.localWebAllowed) throw StateError('Local storage required');
     final assets = <String, Uint8List>{};
     for (final file in _mime.keys) {

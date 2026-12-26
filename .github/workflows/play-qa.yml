@@ -1,0 +1,91 @@
+name: Play bundle rehearsal
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main, release/google-play-readiness]
+    paths:
+      - .github/workflows/play-qa.yml
+      - 'android/**'
+      - 'lib/**'
+      - 'assets/**'
+      - 'pubspec.*'
+      - 'tool/ci/*play*.sh'
+      - 'tool/ci/VerifyPlayJar.java'
+      - 'tool/ci/verify_play_bundle.py'
+      - 'tool/ci/play_install_smoke.py'
+      - 'tool/ci/verify_apk.py'
+      - 'tool/ci/build_android_apk.sh'
+permissions:
+  contents: read
+
+jobs:
+  play-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      MOMENTUM_PLAY_MODE: disposable
+      MOMENTUM_PLAY_APPLICATION_ID: org.momentumqa.playfixture
+      MOMENTUM_RELEASE_VERSION_NAME: 0.0.1
+      MOMENTUM_RELEASE_VERSION_CODE: '101'
+      MOMENTUM_RELEASE_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/flutter
+        with:
+          version: '3.50.3'
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .dart_tool/voice_model/whisper-base.tar.bz2
+          key: voice-model-${{ hashFiles('assets/offline_voice/manifest.json') }}
+      - name: Exercise the archive and provision exact split verification tools
+        run: |
+          javac --release 17 -d "$RUNNER_TEMP" android/app/src/main/java/com/example/momentum/PortableArchive.java tool/ci/PortableArchiveTest.java
+          java -Xmx48m -cp "$RUNNER_TEMP" PortableArchiveTest
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0' </dev/null
+          for tool in aapt zipalign apksigner; do test -x "$ANDROID_HOME/build-tools/36.0.0/$tool"; done
+      - name: Compile the isolated release bundle
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r tool/ci/requirements-test.txt
+          bash tool/ci/build_play_bundle.sh "$RUNNER_TEMP/build"
+      - name: Rehearse upload signing and inspect per-device APKs
+        env:
+          MOMENTUM_PLAY_SMOKE: '1'
+        run: |
+          mkdir -p ci-results/play
+          flutter --version > ci-results/play/flutter.txt
+          java -version 2> ci-results/play/java.txt
+          bash tool/ci/play_disposable.sh "$RUNNER_TEMP/build/unsigned.aab" ci-results/play
+      - name: Enable KVM for an isolated Play split install
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Exercise offline first launch and two restarts on a fresh emulator
+        uses: ReactiveCircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+        with:
+          api-level: 35
+          arch: x86_64
+          avd-name: MomentumPlaySmoke
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -noaudio
+          script: python3 tool/ci/play_install_smoke.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: disposable-play-reports
+          path: |
+            ci-results/play/*.json
+            ci-results/play/*.xml
+            ci-results/play/*.txt
+          retention-days: 7

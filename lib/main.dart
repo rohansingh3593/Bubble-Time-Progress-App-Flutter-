@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'models/motivation_motto.dart';
 import 'services/hive_service.dart';
+import 'services/portable_backup.dart';
 import 'services/local_web_controller.dart';
 import 'screens/local_web_view.dart';
 import 'services/hive_migration_backup.dart';
@@ -52,6 +53,13 @@ Future<void> main() async {
 
 Future<void> _initializeStorage() async {
   final path = kIsWeb ? null : (await getApplicationDocumentsDirectory()).path;
+  if (!kIsWeb && Platform.isAndroid) {
+    try {
+      await PortableBackup.cleanInterrupted(await getTemporaryDirectory());
+    } catch (error, stack) {
+      recordRecoveryFailure('transfer.cleanup', error, stack);
+    }
+  }
   if (path != null) Hive.init(path);
   await HiveService.instance.init(storagePath: path);
 }
@@ -397,9 +405,10 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
-  late final LocalWebController? _localWeb = !kIsWeb && Platform.isAndroid
-      ? LocalWebController(widget.hiveService)
-      : null;
+  late final LocalWebController? _localWeb =
+      kDebugMode && !kIsWeb && Platform.isAndroid
+          ? LocalWebController(widget.hiveService)
+          : null;
   int _selectedIndex = 0;
   final _navigators = List.generate(4, (_) => GlobalKey<NavigatorState>());
   final _visited = <int>{};

@@ -16,6 +16,11 @@ Future<void> applyRecoveryImport(
     await box.flush();
     await box.putAll(writes);
     await box.flush();
+    for (final entry in writes.entries) {
+      if (!sameHivePersistenceValue(box.get(entry.key), entry.value)) {
+        throw const HiveMigrationException('Restored records did not match.');
+      }
+    }
   } catch (_) {
     await recoverInterruptedImport(box);
     rethrow;

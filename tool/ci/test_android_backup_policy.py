@@ -45,3 +45,10 @@ class AndroidBackupPolicyTests(unittest.TestCase):
         rules = self.read_rules("dataExtractionRules")
         self.assertEqual([section.tag for section in rules], ["cloud-backup", "device-transfer"])
         self.assert_portable_data(rules.find("device-transfer"))
+
+    def test_play_release_explicitly_removes_network_access(self):
+        overlay = parse(APP.parent / "playRelease/AndroidManifest.xml", forbid_dtd=True).getroot()
+        self.assertEqual(overlay.find("application").get(f"{ANDROID}usesCleartextTraffic"), "false")
+        removed = {node.get(f"{ANDROID}name") for node in overlay.findall("uses-permission")
+                   if node.get("{http://schemas.android.com/tools}node") == "remove"}
+        self.assertTrue({"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"} <= removed)

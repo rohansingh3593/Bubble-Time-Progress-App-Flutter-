@@ -32,6 +32,23 @@ val releaseSigning = mapOf(
 val magicAndroidLibraries = providers.environmentVariable("MOMENTUM_MAGIC_ANDROID_LIBS").orNull
 val productionCommit = providers.environmentVariable("MOMENTUM_RELEASE_COMMIT").orElse("")
 
+// There is deliberately no default public ID. Keep every legacy task usable
+// without a Play account, and never fall back to the legacy application ID.
+val playId = providers.environmentVariable("MOMENTUM_PLAY_APPLICATION_ID").orNull
+val playMode = providers.environmentVariable("MOMENTUM_PLAY_MODE").orNull
+if (playMode != null) {
+    val selectedId = requireNotNull(playId)
+    require(selectedId.length <= 223 &&
+        selectedId.matches(Regex("[a-z][a-z0-9_]*(?:[.][a-z][a-z0-9_]*)+")) &&
+        !selectedId.startsWith("com.example.") &&
+        selectedId.substringAfterLast('.') !in setOf("dev", "profile", "recovery", "upgrade", "test") &&
+        when (playMode) {
+            "disposable" -> selectedId == "org.momentumqa.playfixture"
+            "confirmed" -> !selectedId.startsWith("org.momentumqa.")
+            else -> false
+        }) { "Play requires a distinct, approved package or the exact disposable QA ID." }
+}
+
 android {
     namespace = "com.example.momentum"
     compileSdk = flutter.compileSdkVersion
@@ -87,6 +104,13 @@ android {
             dimension = "environment"
             manifestPlaceholders["momentumSourceCommit"] = productionCommit.get()
         }
+        if (playMode != null) {
+            create("play") {
+                dimension = "environment"
+                applicationId = requireNotNull(playId)
+                manifestPlaceholders["momentumSourceCommit"] = productionCommit.get()
+            }
+        }
         create("recovery") {
             dimension = "environment"
             signingConfig = signingConfigs.getByName("recoveryReleaseKey")
@@ -116,9 +140,15 @@ android {
 }
 
 androidComponents {
+    beforeVariants(selector().all()) { variant ->
+        if (variant.productFlavors.single().second == "play" && variant.buildType != "release") {
+            variant.enable = false
+        }
+    }
     onVariants(selector().all()) { variant ->
-        val flavorSuffix = when (variant.productFlavors.single().second) {
-            "safe" -> ""
+        val flavor = variant.productFlavors.single().second
+        val flavorSuffix = when (flavor) {
+            "safe", "play" -> ""
             "recovery" -> ".recovery"
             "upgrade" -> ".upgrade"
             else -> error("Assign an isolated application ID before adding a Momentum flavor.")
@@ -129,7 +159,8 @@ androidComponents {
             "profile" -> ".profile"
             else -> error("Assign an isolated application ID before adding a Momentum build type.")
         }
-        val expectedId = "com.example.momentum$flavorSuffix$buildSuffix"
+        val expectedId = if (flavor == "play") requireNotNull(playId)
+            else "com.example.momentum$flavorSuffix$buildSuffix"
         val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
         val checkApplicationId = tasks.register("verify${variantName}ApplicationId") {
             inputs.property("applicationId", variant.applicationId)
@@ -183,7 +214,7 @@ tasks.configureEach {
     if (name.startsWith("compileFlutterBuild")) {
         dependsOn(verifyOfflineVoiceAssets)
     }
-    if (name.matches(Regex("pre(Safe|Recovery|Upgrade)(Debug|Profile|Release)Build"))) {
+    if (name.matches(Regex("pre(Safe|Play|Recovery|Upgrade)(Debug|Profile|Release)Build"))) {
         val recoveryVariant = name.startsWith("preRecovery")
         val upgradeVariant = name.startsWith("preUpgrade")
         doFirst {
@@ -198,21 +229,21 @@ tasks.configureEach {
             require(upgradeVariant || !fixtureTarget) {
                 "The synthetic storage fixture may run only in the isolated upgrade flavor."
             }
-            if (name == "preSafeReleaseBuild") {
+            if (name == "preSafeReleaseBuild" || name == "prePlayReleaseBuild") {
                 require(target == "lib/main.dart" || target.endsWith("/lib/main.dart")) {
-                    "Production APKs must use the Momentum application entry point."
+                    "Production builds must use the Momentum application entry point."
                 }
             }
         }
     }
-    if (name == "preSafeReleaseBuild") {
+    if (name == "preSafeReleaseBuild" || name == "prePlayReleaseBuild") {
         doFirst {
             val reservedName = providers.environmentVariable("MOMENTUM_RELEASE_VERSION_NAME").orNull
             val reservedCode = providers.environmentVariable("MOMENTUM_RELEASE_VERSION_CODE").orNull?.toIntOrNull()
             require(reservedName != null && reservedName.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) &&
                 reservedCode != null && reservedCode in 1..2100000000 &&
                 flutter.versionName == reservedName && flutter.versionCode == reservedCode) {
-                "Production APK version must match the GitHub release reservation."
+                "Production version must match the GitHub release reservation."
             }
             require(productionCommit.get().matches(Regex("[a-f0-9]{40}"))) {
                 "Production release requires the full approved Git commit SHA."

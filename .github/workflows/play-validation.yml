@@ -1,0 +1,67 @@
+name: Play readiness checks
+on:
+  push:
+    branches: [release/google-play-readiness]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Check portable archive interoperability and recovery
+        run: |
+          javac -source 17 -target 17 -d "$RUNNER_TEMP" \
+            android/app/src/main/java/com/example/momentum/PortableArchive.java tool/ci/PortableArchiveTest.java
+          java -Xmx48m -cp "$RUNNER_TEMP" PortableArchiveTest
+      - uses: ./.github/actions/flutter
+        with:
+          version: '3.50.3'
+      - name: Run the Flutter analyzer
+        run: flutter analyze --no-pub
+      - name: Run storage and user interface tests
+        if: always()
+        run: |
+          shopt -s nullglob
+          flutter test --no-pub --reporter expanded test/portable_*_test.dart test/play_*_test.dart \
+            test/hive_upgrade_regression_test.dart test/attachment_recovery_test.dart test/local_web_*_test.dart
+      - name: Render isolated store previews from real widgets
+        run: |
+          flutter test --no-pub --reporter expanded --dart-define=PLAY_SHOTS=build/play-shots tool/play_store_shots_test.dart
+          cp macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png build/play-shots/icon.png
+          cp docs/play/feature.jpg docs/play/store-listing.md build/play-shots/
+          (cd build/play-shots && sha256sum -- *.png feature.jpg > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: momentum-store-preview
+          path: build/play-shots/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Check formatting of Play additions
+        if: always()
+        run: |
+          shopt -s nullglob
+          files=(tool/play_store_shots_test.dart lib/main.dart lib/screens/home_views.dart lib/services/local_web_{controller,server,tasks}.dart lib/services/recovery_import_journal.dart lib/{screens,services}/{portable,play}_*.dart test/{portable,play}_*.dart)
+          if (( ${#files[@]} )); then
+            dart format "${files[@]}"
+            git diff --exit-code -- "${files[@]}"
+          fi
+  inventory:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: .\tool\ci\test_powershell.ps1

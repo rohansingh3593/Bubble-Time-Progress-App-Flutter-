@@ -1,0 +1,226 @@
+name: Prepare Play internal candidate
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        type: string
+        required: true
+        description: Full SHA at the tip of protected main
+      version:
+        type: string
+        required: true
+        description: Approved three-part version name
+      supersede_commit:
+        type: string
+        required: false
+        description: Exact failed reservation SHA to supersede after private review
+
+permissions: {}
+concurrency:
+  group: android-production-release
+  cancel-in-progress: false
+
+env:
+  REQUESTED_COMMIT: ${{ inputs.commit }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  STAGE_ONLY: 'true'
+  VERIFY_ONLY: 'false'
+  MOMENTUM_PLAY_MODE: confirmed
+  MOMENTUM_PLAY_APPLICATION_ID: ${{ vars.MOMENTUM_PLAY_APPLICATION_ID }}
+  MOMENTUM_RELEASE_COMMIT: ${{ inputs.commit }}
+  MOMENTUM_RELEASE_VERSION_NAME: ${{ inputs.version }}
+  PLAY_HISTORY: ${{ vars.PLAY_HISTORY }}
+  PLAY_BASELINE_CODE: ${{ vars.PLAY_BASELINE_CODE }}
+  PLAY_UPLOAD_SHA256: ${{ vars.PLAY_UPLOAD_SHA256 }}
+  PLAY_APP_SIGNING_SHA256: ${{ vars.PLAY_APP_SIGNING_SHA256 }}
+  PLAY_SUPERSEDE_COMMIT: ${{ inputs.supersede_commit }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Require main at the reviewed SHA, ledger rules and deployment protections
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tool/ci/check_android_release_eligibility.py
+  checks:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+    with:
+      qualification: true
+  upgrades:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android-upgrade-qa.yml
+
+  rehearsal:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/play-qa.yml
+
+  reserve:
+    needs: [checks, upgrades, rehearsal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.reserve.outputs.code }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Require recorded approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tool/ci/production_release.py check-approval
+      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        id: ledger
+        with:
+          app-id: ${{ vars.ANDROID_RELEASE_APP_ID }}
+          private-key: ${{ secrets.ANDROID_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - id: reserve
+        env:
+          GH_TOKEN: ${{ steps.ledger.outputs.token }}
+        run: python3 tool/ci/play_ledger.py reserve
+
+  unsigned:
+    needs: reserve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      MOMENTUM_RELEASE_VERSION_CODE: ${{ needs.reserve.outputs.code }}
+      MOMENTUM_PRIVACY_URL: ${{ vars.MOMENTUM_PRIVACY_URL }}
+      MOMENTUM_SUPPORT_EMAIL: ${{ vars.MOMENTUM_SUPPORT_EMAIL }}
+      MOMENTUM_PUBLISHER: ${{ vars.MOMENTUM_PUBLISHER }}
+    outputs:
+      artifact: ${{ steps.archive.outputs.artifact-id }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ./.github/actions/flutter
+        with:
+          version: '3.50.3'
+      - id: build
+        run: |
+          bash tool/ci/build_play_bundle.sh "$RUNNER_TEMP/build"
+          echo "digest=$(sha256sum "$RUNNER_TEMP/build/unsigned.aab" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: archive
+        with:
+          name: unsigned-play-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build/unsigned.aab
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  protected-signing:
+    needs: [reserve, unsigned]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      actions: read
+      contents: read
+    env:
+      MOMENTUM_RELEASE_VERSION_CODE: ${{ needs.reserve.outputs.code }}
+      PLAY_UNSIGNED_SHA256: ${{ needs.unsigned.outputs.digest }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.unsigned.outputs.artifact }}
+          path: ${{ runner.temp }}/build
+          merge-multiple: true
+      - name: Recheck protections and independent approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tool/ci/check_android_release_eligibility.py
+          python3 tool/ci/production_release.py check-approval
+      - name: Verify the bound artifact, manifest, voice models and split APKs before signing
+        run: |
+          echo "$PLAY_UNSIGNED_SHA256  $RUNNER_TEMP/build/unsigned.aab" | sha256sum --check
+          python3 -m pip install --require-hashes --only-binary=:all: -r tool/ci/requirements-test.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0' </dev/null
+          bash tool/ci/check_play_bundle.sh "$RUNNER_TEMP/build/unsigned.aab" "$RUNNER_TEMP/unsigned-report" splits
+      - name: Refuse stale, consumed or reassigned reservations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tool/ci/play_ledger.py check
+      - name: Sign with the approved upload key
+        env:
+          STORE_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export PLAY_UPLOAD_KEYSTORE_PATH
+          PLAY_UPLOAD_KEYSTORE_PATH=$(mktemp)
+          trap 'rm -f -- "$PLAY_UPLOAD_KEYSTORE_PATH"' EXIT
+          printf %s "$STORE_B64" | base64 --decode > "$PLAY_UPLOAD_KEYSTORE_PATH"
+          unset STORE_B64
+          mkdir -p "$RUNNER_TEMP/candidate"
+          bash tool/ci/sign_play_bundle.sh "$RUNNER_TEMP/build/unsigned.aab" "$RUNNER_TEMP/candidate/Momentum.aab" "$PLAY_UNSIGNED_SHA256"
+      - name: Verify the final signed bundle and device-specific delivery
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          dest="$RUNNER_TEMP/candidate"
+          bash tool/ci/check_play_bundle.sh "$dest/Momentum.aab" "$dest" splits
+          digest=$(sha256sum "$dest/Momentum.aab" | cut -d' ' -f1)
+          echo "PLAY_SIGNED_SHA256=$digest" >> "$GITHUB_ENV"
+          jq -n --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg unsigned "$PLAY_UNSIGNED_SHA256" --arg signed "$digest" --arg upload "$PLAY_UPLOAD_SHA256" \
+            --arg delivery "$PLAY_APP_SIGNING_SHA256" \
+            '{commit:$commit,run:$run,attempt:$attempt,unsigned:$unsigned,signed:$signed,upload:$upload,expected_delivery:$delivery}' \
+            > "$dest/provenance.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: internal-play-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        id: ledger
+        with:
+          app-id: ${{ vars.ANDROID_RELEASE_APP_ID }}
+          private-key: ${{ secrets.ANDROID_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Record the receipt before any manual internal-track handoff
+        env:
+          GH_TOKEN: ${{ steps.ledger.outputs.token }}
+        run: python3 tool/ci/play_ledger.py record

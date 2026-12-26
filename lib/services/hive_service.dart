@@ -98,6 +98,29 @@ class HiveService {
   bool _localStoreReady = false;
   Future<void> _taskWriteQueue = Future<void>.value();
 
+  bool _transferring = false;
+
+  /// Serialized changes queue behind the snapshot. Other writers must retry.
+  /// Reads stay available to Flutter listeners throughout a transfer.
+  Box<List> get _writable {
+    if (_transferring) throw StateError('Backup or restore in progress.');
+    return _box;
+  }
+
+  Future<T> withTransfer<T>(Future<T> Function(Box<List>) operation) =>
+      _serializeTaskWrites(() async {
+        if (!_localStoreReady || !_box.isOpen || _box.path == null) {
+          throw StateError('Local storage is unavailable.');
+        }
+        _transferring = true;
+        try {
+          await _box.flush();
+          return await operation(_box);
+        } finally {
+          _transferring = false;
+        }
+      });
+
   Future<void> init({String? storagePath}) async {
     _localStoreReady = false;
     if (!Hive.isAdapterRegistered(1)) {
@@ -549,7 +572,7 @@ class HiveService {
     for (final date in affectedDates) {
       writes[dirtyProductivityKey(date)] = const [];
     }
-    await _box.putAll(writes);
+    await _writable.putAll(writes);
     if (affectedDates.isNotEmpty) {
       await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
     }
@@ -622,7 +645,7 @@ class HiveService {
         !_defaultCategories
             .any((item) => item.toLowerCase() == trimmed.toLowerCase())) {
       saved.add(trimmed);
-      await _box.put(hiveCategoriesKey, saved);
+      await _writable.put(hiveCategoriesKey, saved);
     }
   }
 
@@ -674,7 +697,7 @@ class HiveService {
     _unavailableAttachmentCount = images.unavailableCount;
     if (updates.isEmpty) return;
     await backupBeforeAttachmentMigration(_box);
-    await _box.putAll(updates);
+    await _writable.putAll(updates);
     await _box.flush();
   }
 
@@ -697,7 +720,10 @@ class HiveService {
         fallbackName: fallbackName);
   }
 
-  Future<void> saveUserProfile(UserProfile profile) async {
+  Future<void> saveUserProfile(UserProfile profile) =>
+      _serializeTaskWrites(() => _saveUserProfile(profile));
+
+  Future<void> _saveUserProfile(UserProfile profile) async {
     final previous = getUserProfile();
     final trimmed = profile.copyWith(
       fullName: profile.fullName.trim().isEmpty
@@ -717,9 +743,9 @@ class HiveService {
       profilePhotoPath: profile.profilePhotoPath.trim(),
       photoHistory: _mergedPhotoHistory(previous, profile),
     );
-    await _box.put(_userProfileKey, trimmed.toStorageList());
-    await _box.put(_usernameKey, <String>[trimmed.displayName]);
-    await _box.put(_dashboardThemeKey,
+    await _writable.put(_userProfileKey, trimmed.toStorageList());
+    await _writable.put(_usernameKey, <String>[trimmed.displayName]);
+    await _writable.put(_dashboardThemeKey,
         <String>[_themeStorageKeyForLabel(trimmed.favoriteTheme)]);
     await _logProfileUpdate(previous, trimmed);
     await _syncAutoJourneyForDate(DateTime.now());
@@ -774,7 +800,7 @@ class HiveService {
           ? null
           : next.profilePhotoPath.trim(),
     );
-    await saveJourneyEntry(entry);
+    await _saveJourneyEntry(entry);
   }
 
   String _avatarFrameForAchievement(int points) {
@@ -809,12 +835,12 @@ class HiveService {
   }
 
   Future<void> saveJournalDraft(DateTime date, String text, String mood) =>
-      _box.put('__draft_journal_${_formatKey(date)}', [
+      _writable.put('__draft_journal_${_formatKey(date)}', [
         {'text': text, 'mood': mood}
       ]);
 
   Future<void> clearJournalDraft(DateTime date) =>
-      _box.delete('__draft_journal_${_formatKey(date)}');
+      _writable.delete('__draft_journal_${_formatKey(date)}');
 
   int getStartScreen() {
     final value = _box.get('__start_screen__');
@@ -823,7 +849,7 @@ class HiveService {
   }
 
   Future<void> setStartScreen(int index) =>
-      _box.put('__start_screen__', [index.clamp(0, 3)]);
+      _writable.put('__start_screen__', [index.clamp(0, 3)]);
 
   JournalEntry? getJournalEntryForDate(DateTime date) {
     final raw = _box.get(_journalKey(date));
@@ -832,19 +858,25 @@ class HiveService {
         raw.cast<dynamic>(), DateTime(date.year, date.month, date.day));
   }
 
-  Future<void> saveJournalEntry(JournalEntry entry) async {
+  Future<void> saveJournalEntry(JournalEntry entry) =>
+      _serializeTaskWrites(() => _saveJournalEntry(entry));
+
+  Future<void> _saveJournalEntry(JournalEntry entry) async {
     final day = DateTime(entry.date.year, entry.date.month, entry.date.day);
-    await _box.putAll({
+    await _writable.putAll({
       _journalKey(day): entry.toStorageList(),
       dirtyProductivityKey(_formatKey(day)): const [],
     });
     await recalculateProductivitySnapshotForDate(day);
   }
 
-  Future<void> deleteJournalEntry(DateTime date) async {
+  Future<void> deleteJournalEntry(DateTime date) =>
+      _serializeTaskWrites(() => _deleteJournalEntry(date));
+
+  Future<void> _deleteJournalEntry(DateTime date) async {
     final day = DateTime(date.year, date.month, date.day);
-    await _box.put(dirtyProductivityKey(_formatKey(day)), const []);
-    await _box.delete(_journalKey(day));
+    await _writable.put(dirtyProductivityKey(_formatKey(day)), const []);
+    await _writable.delete(_journalKey(day));
     await recalculateProductivitySnapshotForDate(day);
   }
 
@@ -866,20 +898,26 @@ class HiveService {
     return '$_journeyPrefix$id';
   }
 
-  Future<void> saveJourneyEntry(JourneyEntry entry) async {
-    await _box.put(_journeyKey(entry.id), entry.toStorageList());
+  Future<void> saveJourneyEntry(JourneyEntry entry) =>
+      _serializeTaskWrites(() => _saveJourneyEntry(entry));
+
+  Future<void> _saveJourneyEntry(JourneyEntry entry) async {
+    await _writable.put(_journeyKey(entry.id), entry.toStorageList());
     if (!entry.isAutoDailySummary) {
       await _syncAutoJourneyForDate(entry.date);
     }
   }
 
-  Future<void> deleteJourneyEntry(String id) async {
+  Future<void> deleteJourneyEntry(String id) =>
+      _serializeTaskWrites(() => _deleteJourneyEntry(id));
+
+  Future<void> _deleteJourneyEntry(String id) async {
     final key = _journeyKey(id);
     final raw = _box.get(key);
     final entry = raw == null
         ? null
         : JourneyEntry.fromStorageList(raw.cast<dynamic>(), DateTime.now());
-    await _box.delete(key);
+    await _writable.delete(key);
     if (entry != null && !entry.isAutoDailySummary) {
       await _syncAutoJourneyForDate(entry.date);
     }
@@ -912,7 +950,7 @@ class HiveService {
   }
 
   Future<void> setDashboardTheme(DashboardThemeType theme) async {
-    await _box.put(_dashboardThemeKey, <String>[theme.storageKey]);
+    await _writable.put(_dashboardThemeKey, <String>[theme.storageKey]);
   }
 
   DashboardPaletteType getDashboardPalette() {
@@ -921,7 +959,7 @@ class HiveService {
   }
 
   Future<void> setDashboardPalette(DashboardPaletteType palette) async {
-    await _box.put(_dashboardPaletteKey, <String>[palette.storageKey]);
+    await _writable.put(_dashboardPaletteKey, <String>[palette.storageKey]);
   }
 
   AppFontFamily getAppFontFamily() {
@@ -929,7 +967,7 @@ class HiveService {
   }
 
   Future<void> setAppFontFamily(AppFontFamily font) async {
-    await _box.put(_appFontFamilyKey, <String>[font.storageKey]);
+    await _writable.put(_appFontFamilyKey, <String>[font.storageKey]);
   }
 
   AppFontScale getAppFontScale() {
@@ -937,7 +975,7 @@ class HiveService {
   }
 
   Future<void> setAppFontScale(AppFontScale scale) async {
-    await _box.put(_appFontScaleKey, <String>[scale.storageKey]);
+    await _writable.put(_appFontScaleKey, <String>[scale.storageKey]);
   }
 
   AppFontWeightChoice getAppFontWeight() {
@@ -945,7 +983,7 @@ class HiveService {
   }
 
   Future<void> setAppFontWeight(AppFontWeightChoice weight) async {
-    await _box.put(_appFontWeightKey, <String>[weight.storageKey]);
+    await _writable.put(_appFontWeightKey, <String>[weight.storageKey]);
   }
 
   DashboardLayoutStyle getDashboardLayoutStyle() {
@@ -954,7 +992,7 @@ class HiveService {
   }
 
   Future<void> setDashboardLayoutStyle(DashboardLayoutStyle layout) async {
-    await _box.put(_dashboardLayoutStyleKey, <String>[layout.storageKey]);
+    await _writable.put(_dashboardLayoutStyleKey, <String>[layout.storageKey]);
   }
 
   DashboardCardAnimationStyle getDashboardCardAnimationStyle() {
@@ -964,7 +1002,7 @@ class HiveService {
 
   Future<void> setDashboardCardAnimationStyle(
       DashboardCardAnimationStyle animation) async {
-    await _box.put(_dashboardCardAnimationKey, <String>[animation.storageKey]);
+    await _writable.put(_dashboardCardAnimationKey, <String>[animation.storageKey]);
   }
 
   DashboardAnimationSpeed getDashboardAnimationSpeed() {
@@ -973,7 +1011,7 @@ class HiveService {
   }
 
   Future<void> setDashboardAnimationSpeed(DashboardAnimationSpeed speed) async {
-    await _box.put(_dashboardAnimationSpeedKey, <String>[speed.storageKey]);
+    await _writable.put(_dashboardAnimationSpeedKey, <String>[speed.storageKey]);
   }
 
   DashboardChartStyle getDashboardChartStyle() {
@@ -982,7 +1020,7 @@ class HiveService {
   }
 
   Future<void> setDashboardChartStyle(DashboardChartStyle chartStyle) async {
-    await _box.put(_dashboardChartStyleKey, <String>[chartStyle.storageKey]);
+    await _writable.put(_dashboardChartStyleKey, <String>[chartStyle.storageKey]);
   }
 
   DashboardIconPack getDashboardIconPack() {
@@ -991,7 +1029,7 @@ class HiveService {
   }
 
   Future<void> setDashboardIconPack(DashboardIconPack iconPack) async {
-    await _box.put(_dashboardIconPackKey, <String>[iconPack.storageKey]);
+    await _writable.put(_dashboardIconPackKey, <String>[iconPack.storageKey]);
   }
 
   String? _getStringPreference(String key) {
@@ -1008,19 +1046,19 @@ class HiveService {
   bool getFollowSystemTheme() => _getBoolPreference(_followSystemThemeKey);
 
   Future<void> setFollowSystemTheme(bool value) async {
-    await _box.put(_followSystemThemeKey, <dynamic>[value]);
+    await _writable.put(_followSystemThemeKey, <dynamic>[value]);
   }
 
   bool getAutoDayNight() => _getBoolPreference(_autoDayNightKey);
 
   Future<void> setAutoDayNight(bool value) async {
-    await _box.put(_autoDayNightKey, <dynamic>[value]);
+    await _writable.put(_autoDayNightKey, <dynamic>[value]);
   }
 
   bool getAdaptiveColors() => _getBoolPreference(_adaptiveColorsKey);
 
   Future<void> setAdaptiveColors(bool value) async {
-    await _box.put(_adaptiveColorsKey, <dynamic>[value]);
+    await _writable.put(_adaptiveColorsKey, <dynamic>[value]);
   }
 
   List<String> getDelegates() {
@@ -1035,7 +1073,7 @@ class HiveService {
         (_box.get(hiveDelegatesKey) ?? <String>[]).cast<String>().toList();
     if (!saved.any((item) => item.toLowerCase() == trimmed.toLowerCase())) {
       saved.add(trimmed);
-      await _box.put(hiveDelegatesKey, saved);
+      await _writable.put(hiveDelegatesKey, saved);
     }
   }
 
@@ -1264,14 +1302,14 @@ class HiveService {
     required String background,
   }) =>
       _serializeTaskWrites(() async {
-        await _box.put(_magicDraftKey, [scope, tool, title, input, background]);
+        await _writable.put(_magicDraftKey, [scope, tool, title, input, background]);
         await _box.flush();
       });
 
   Future<void> clearMagicInputDraft(String scope) =>
       _serializeTaskWrites(() async {
         if (_box.get(_magicDraftKey)?.firstOrNull == scope) {
-          await _box.delete(_magicDraftKey);
+          await _writable.delete(_magicDraftKey);
         }
       });
 
@@ -1285,9 +1323,9 @@ class HiveService {
           throw FocusSessionChanged();
         }
         if (checkpoint == null) {
-          await _box.delete(_magicFocusKey);
+          await _writable.delete(_magicFocusKey);
         } else {
-          await _box.put(_magicFocusKey, [checkpoint.toMap()]);
+          await _writable.put(_magicFocusKey, [checkpoint.toMap()]);
         }
       });
 
@@ -1384,7 +1422,7 @@ class HiveService {
   Future<void> _recordTaskMove(List<String> sources, Task updated) async {
     await _recoverPendingTaskMove();
     final target = _formatKey(updated.dueDate);
-    await _box.put(_pendingTaskMoveKey,
+    await _writable.put(_pendingTaskMoveKey,
         [sources.firstOrNull ?? target, target, updated, sources]);
     await _box.flush();
     await _recoverPendingTaskMove();
@@ -1421,10 +1459,10 @@ class HiveService {
       targetKey: destination,
       for (final date in affectedDates) dirtyProductivityKey(date): const [],
     };
-    await _box.putAll(writes);
+    await _writable.putAll(writes);
     await _box.flush();
     for (final entry in sourceBuckets.entries) {
-      await _box.put(entry.key, entry.value);
+      await _writable.put(entry.key, entry.value);
     }
     await _box.flush();
     for (final key in {...sources, targetKey}) {
@@ -1435,7 +1473,7 @@ class HiveService {
         .any((key) => key.startsWith(_dirtyProductivityPrefix))) {
       await refreshProductivitySnapshotsFromTasks(onlyMissing: true);
     }
-    await _box.delete(_pendingTaskMoveKey);
+    await _writable.delete(_pendingTaskMoveKey);
     await _box.flush();
   }
 
@@ -1704,7 +1742,7 @@ class HiveService {
     final recovered = boxPath == null
         ? null
         : await DurableImageStore(boxPath).recoverInstruction(stored);
-    await _box.putAll({
+    await _writable.putAll({
       _instructionKey(instruction.id): recovered ?? stored,
       if (affectedDate != null)
         dirtyProductivityKey(_formatKey(affectedDate)): const [],
@@ -1972,12 +2010,12 @@ class HiveService {
           }
         }
         updated = updated.copyWith(history: history);
-        await _box.put(_rewardGoalKey(updated.id), updated.toStorageList());
+        await _writable.put(_rewardGoalKey(updated.id), updated.toStorageList());
       });
 
   Future<void> deleteRewardGoal(String id) => _serializeTaskWrites(() async {
         await _recoverRewardFunding();
-        await _box.delete(_rewardGoalKey(id));
+        await _writable.delete(_rewardGoalKey(id));
       });
 
   RewardGoal _normalizeRewardGoal(RewardGoal goal) {
@@ -2023,7 +2061,7 @@ class HiveService {
           note: note.trim(),
           balanceAfter: summary.availableRupees - cleanAmount,
         );
-        await _box.put(_rewardLedgerKey(entry.id), entry.toStorageList());
+        await _writable.put(_rewardLedgerKey(entry.id), entry.toStorageList());
       });
 
   /// Reuse [operationId] when retrying the same funding intent after an error.
@@ -2093,7 +2131,7 @@ class HiveService {
           note: note.trim(),
           balanceAfter: summary.availableRupees - amountToApply,
         );
-        await _box.put(_pendingRewardFundingKey, [
+        await _writable.put(_pendingRewardFundingKey, [
           _rewardGoalKey(updatedGoal.id),
           updatedGoal.toStorageList(),
           _rewardLedgerKey(entry.id),
@@ -2106,12 +2144,12 @@ class HiveService {
   Future<void> _recoverRewardFunding() async {
     final pending = _box.get(_pendingRewardFundingKey);
     if (pending == null) return;
-    await _box.putAll({
+    await _writable.putAll({
       pending[0] as String: pending[1] as List,
       pending[2] as String: pending[3] as List,
     });
     await _box.flush();
-    await _box.delete(_pendingRewardFundingKey);
+    await _writable.delete(_pendingRewardFundingKey);
     await _box.flush();
   }
 
@@ -2136,7 +2174,7 @@ class HiveService {
         date: calculateProductivitySnapshotForDate(date,
             routineStreaks: routineStreaks, instructions: instructions),
     };
-    await _box.putAll({
+    await _writable.putAll({
       for (final entry in snapshots.entries)
         _productivityKey(entry.key): entry.value.toStorageList(),
       for (final date in dates)
@@ -2154,7 +2192,7 @@ class HiveService {
           snapshot: entry.value,
           manualEntries: entries[entry.key] ?? const [],
           lifetime: lifetime);
-      await _box.delete(dirtyProductivityKey(_formatKey(entry.key)));
+      await _writable.delete(dirtyProductivityKey(_formatKey(entry.key)));
     }
   }
 
@@ -2174,12 +2212,12 @@ class HiveService {
       DateTime date) async {
     final snapshot = calculateProductivitySnapshotForDate(date);
     final dirty = dirtyProductivityKey(_formatKey(date));
-    await _box.putAll({
+    await _writable.putAll({
       _productivityKey(date): snapshot.toStorageList(),
       dirty: const [],
     });
     await _syncAutoJourneyForDate(date, snapshot: snapshot);
-    await _box.delete(dirty);
+    await _writable.delete(dirty);
     return snapshot;
   }
 
@@ -2436,7 +2474,7 @@ class HiveService {
         manualEntries.isNotEmpty;
     final key = _journeyKey(_autoJourneyId(day));
     if (!hasActivity) {
-      await _box.delete(key);
+      await _writable.delete(key);
       return;
     }
 
@@ -2456,7 +2494,7 @@ class HiveService {
       description: lines.join('\n'),
       colorValue: accent,
     );
-    await _box.put(key, entry.toStorageList());
+    await _writable.put(key, entry.toStorageList());
   }
 
   String _humanDate(DateTime date) {
@@ -2654,11 +2692,11 @@ class HiveService {
   }
 
   Future<void> saveMottoReminderSettings(MottoReminderSettings settings) async {
-    await _box.put(_mottoSettingsKey, <Map<String, dynamic>>[settings.toMap()]);
+    await _writable.put(_mottoSettingsKey, <Map<String, dynamic>>[settings.toMap()]);
   }
 
   Future<void> _saveMotivationMottos(List<MotivationMotto> mottos) async {
-    await _box.put(
+    await _writable.put(
         _mottoListKey, mottos.map((motto) => motto.toMap()).toList());
   }
 

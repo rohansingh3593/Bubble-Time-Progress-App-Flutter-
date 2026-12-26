@@ -15,6 +15,7 @@ concurrency:
 jobs:
   request:
     if: >-
+      vars.ENABLE_LEGACY_APK_DRAFTS == 'true' &&
       github.ref_protected && github.ref == 'refs/heads/main' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.conclusion == 'success' &&

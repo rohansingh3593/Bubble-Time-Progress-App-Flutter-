@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show appFlavor;
+import 'portable_backup_view.dart';
+import 'play_privacy_view.dart';
 import 'package:material_ui/material_ui.dart';
 import '../services/hive_service.dart';
 import '../services/local_web_controller.dart';
@@ -1099,6 +1104,29 @@ class SettingsView extends StatelessWidget {
                                       MotivationMottoDashboardView(
                                           hiveService: service))),
                             ]),
+                        if (!kIsWeb && Platform.isAndroid)
+                          ListTile(
+                            leading: const Icon(Icons.import_export),
+                            title: const Text('Backup and restore'),
+                            subtitle: const Text('Encrypted Android transfer'),
+                            onTap: () =>
+                                Navigator.of(context, rootNavigator: true)
+                                    .push(MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  PortableBackupView(service: service),
+                            )),
+                          ),
+                        if (!kIsWeb &&
+                            Platform.isAndroid &&
+                            appFlavor == 'play')
+                          ListTile(
+                            leading: const Icon(Icons.privacy_tip_outlined),
+                            title: const Text('Privacy policy'),
+                            subtitle:
+                                const Text('Data, permissions and backups'),
+                            onTap: () =>
+                                openPage(context, const PlayPrivacyView()),
+                          ),
                         if (service.unavailableAttachmentCount > 0)
                           const ListTile(
                             contentPadding: EdgeInsets.zero,

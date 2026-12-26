@@ -21,7 +21,7 @@ class LocalWebController extends ChangeNotifier {
   String? _message;
   List<LocalWebNetwork> _choices = [];
 
-  bool get allowed => _store.localWebAllowed;
+  bool get allowed => kDebugMode && _store.localWebAllowed;
   bool get busy => _busy;
   String? get message => _message;
   String? get url => _server?.url;

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+artifact=apk
+if [[ ${1:-} == --appbundle ]]; then
+  artifact=appbundle
+  shift
+fi
 keep_central_fallback=false
 if [[ ${1:-} == --keep-central-fallback ]]; then
   keep_central_fallback=true
@@ -36,7 +41,7 @@ fallback_cannot_resolve_flutter_plugin() {
 }
 
 for attempt in 1 2 3 4; do
-  if flutter build apk "$@" 2>&1 | tee "$log"; then
+  if flutter build "$artifact" "$@" 2>&1 | tee "$log"; then
     # The disposable acceptance runner may build more APKs in its test step.
     if [[ "$keep_central_fallback" == true ]]; then
       init_script=
