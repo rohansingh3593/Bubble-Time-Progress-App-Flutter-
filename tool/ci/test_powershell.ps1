@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Force ci-results | Out-Null
             (Resolve-Path -LiteralPath $script).Path, [ref]$tokens, [ref]$errors) | Out-Null
         $issues += $errors | ForEach-Object { "${script}:$($_.Extent.StartLineNumber) $($_.Message)" }
     }
-    $tests = @('android_qa_guard_test.ps1', 'script_cleanup_test.ps1', 'launch_reliability_test.ps1')
+    $tests = @('android_qa_guard_test.ps1', 'script_cleanup_test.ps1', 'launch_reliability_test.ps1', 'inspect_momentum_test.ps1')
     foreach ($test in $tests) {
         try {
             & (Join-Path 'test' $test)
