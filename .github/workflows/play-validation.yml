@@ -1,0 +1,50 @@
+name: Play readiness checks
+on:
+  push:
+    branches: [release/google-play-readiness]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter
+        with:
+          version: '3.50.3'
+      - name: Run the Flutter analyzer
+        run: flutter analyze --no-pub
+      - name: Run storage and user interface tests
+        if: always()
+        run: |
+          shopt -s nullglob
+          flutter test --no-pub --reporter expanded test/portable_*_test.dart test/play_*_test.dart \
+            test/hive_upgrade_regression_test.dart test/attachment_recovery_test.dart
+      - name: Check formatting of Play additions
+        if: always()
+        run: |
+          shopt -s nullglob
+          files=(lib/{screens,services}/{portable,play}_*.dart test/{portable,play}_*.dart)
+          if (( ${#files[@]} )); then
+            dart format "${files[@]}"
+            git diff --exit-code -- "${files[@]}"
+          fi
+  inventory:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: .\tool\ci\test_powershell.ps1
