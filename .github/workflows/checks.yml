@@ -169,6 +169,7 @@ jobs:
           python -m pytest -q tools/data_recovery/test_recover.py \
             tool/ci/test_coverage.py tool/ci/test_production_release.py tool/ci/test_android_signing.py \
             tool/ci/test_android_backup_policy.py tool/ci/test_android_upgrade_receipt.py \
+            tool/ci/test_play_identity.py tool/ci/test_play_signing.py tool/ci/test_play_bundle.py tool/ci/test_play_ledger.py \
             tool/ci/test_historical_android_upgrade.py tool/ci/test_release_evidence.py \
             tool/ci/test_test_results.py --junitxml=ci-results/local-tooling.xml
           python tool/ci/check_test_results.py junit ci-results/local-tooling.xml
