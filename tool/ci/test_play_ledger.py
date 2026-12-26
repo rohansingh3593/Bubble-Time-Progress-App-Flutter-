@@ -91,8 +91,10 @@ class PlayLedgerTests(unittest.TestCase):
         self.assertEqual(self.api.writes, 2)
 
     def test_repeat_and_receipt_integrity(self):
-        for step in ("reserve", "reserve", "record", "record", "reserve"):
+        for step in ("reserve", "reserve", "record", "record"):
             self.assertEqual(self.call(step), 1)
+        with self.assertRaises(ValueError):
+            self.call("reserve")
         self.assertEqual(self.api.writes, 2)
         for change in ({"PLAY_SIGNED_SHA256": "5" * 64}, {"PLAY_UNSIGNED_SHA256": "6" * 64},
                        {"MOMENTUM_RELEASE_VERSION_CODE": "2"}):

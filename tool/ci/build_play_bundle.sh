@@ -18,9 +18,10 @@ case "$MOMENTUM_PLAY_MODE" in
 esac
 bash tool/ci/install_android_ndk.sh
 python3 tool/prepare_voice_model.py
-bash tool/ci/build_android_apk.sh --appbundle --no-pub --flavor play --release --target lib/main.dart \
+bash tool/ci/build_android_apk.sh --appbundle --flavor play --release --target lib/main.dart \
   --build-name "$MOMENTUM_RELEASE_VERSION_NAME" --build-number "$MOMENTUM_RELEASE_VERSION_CODE" \
   --target-platform android-arm,android-arm64,android-x64 "${defines[@]}"
+git diff --exit-code HEAD -- pubspec.lock pubspec.yaml lib android assets
 shopt -s nullglob
 bundles=(build/app/outputs/bundle/playRelease/*.aab)
 [[ ${#bundles[@]} == 1 ]]

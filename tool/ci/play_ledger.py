@@ -109,7 +109,8 @@ def update(action, env, github):
         require(not supersede or len(rows) > 1 and rows[-2]["state"] == "superseded"
                 and rows[-2]["commit"] == supersede, "Unexpected supersede request")
         entry = prior
-        if action == "reserve" and entry["state"] == "reserved":
+        if action == "reserve":
+            require(entry["state"] == "reserved", "A signed receipt already exists for this commit")
             # A fresh approved retry takes ownership of this exact reservation.
             entry["run_id"] = run
     else:

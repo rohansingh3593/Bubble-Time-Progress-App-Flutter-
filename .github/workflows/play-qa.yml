@@ -1,8 +1,9 @@
 name: Play bundle rehearsal
 on:
+  workflow_call:
   workflow_dispatch:
   push:
-    branches: [release/google-play-readiness]
+    branches: [main, release/google-play-readiness]
     paths:
       - .github/workflows/play-qa.yml
       - 'android/**'
@@ -46,6 +47,12 @@ jobs:
         with:
           path: .dart_tool/voice_model/whisper-base.tar.bz2
           key: voice-model-${{ hashFiles('assets/offline_voice/manifest.json') }}
+      - name: Exercise the archive and provision exact split verification tools
+        run: |
+          javac --release 17 -d "$RUNNER_TEMP" android/app/src/main/java/com/example/momentum/PortableArchive.java tool/ci/PortableArchiveTest.java
+          java -Xmx48m -cp "$RUNNER_TEMP" PortableArchiveTest
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0' </dev/null
+          for tool in aapt zipalign apksigner; do test -x "$ANDROID_HOME/build-tools/36.0.0/$tool"; done
       - name: Compile the isolated release bundle
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r tool/ci/requirements-test.txt

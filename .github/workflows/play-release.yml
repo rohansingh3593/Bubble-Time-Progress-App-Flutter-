@@ -63,8 +63,14 @@ jobs:
       contents: read
     uses: ./.github/workflows/android-upgrade-qa.yml
 
+  rehearsal:
+    needs: validate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/play-qa.yml
+
   reserve:
-    needs: [checks, upgrades]
+    needs: [checks, upgrades, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: production
@@ -167,6 +173,7 @@ jobs:
         run: |
           echo "$PLAY_UNSIGNED_SHA256  $RUNNER_TEMP/build/unsigned.aab" | sha256sum --check
           python3 -m pip install --require-hashes --only-binary=:all: -r tool/ci/requirements-test.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0' </dev/null
           bash tool/ci/check_play_bundle.sh "$RUNNER_TEMP/build/unsigned.aab" "$RUNNER_TEMP/unsigned-report" splits
       - name: Refuse stale, consumed or reassigned reservations
         env:
