@@ -69,42 +69,42 @@ class PlayPrivacyView extends StatelessWidget {
                         context,
                         'What stays in app storage',
                         'Momentum saves your profile, preferences, tasks, '
-                        'journal, daily notes, mood, water and energy logs, '
-                        'timers, goals and reward balances to show your '
-                        'plans and calculate progress on this device.',
+                            'journal, daily notes, mood, water and energy logs, '
+                            'timers, goals and reward balances to show your '
+                            'plans and calculate progress on this device.',
                       ),
                       ..._section(
                         context,
                         'Voice and photos',
                         'When you start voice input, Momentum uses the '
-                        'microphone and transcribes speech in memory on '
-                        'your device. It does not keep the audio recording. '
-                        'Text you save becomes part of your planner. You '
-                        'can type instead. Photos you choose or capture '
-                        'are copied into private app storage. You can '
-                        'manage permissions in Android settings.',
+                            'microphone and transcribes speech in memory on '
+                            'your device. It does not keep the audio recording. '
+                            'Text you save becomes part of your planner. You '
+                            'can type instead. Photos you choose or capture '
+                            'are copied into private app storage. You can '
+                            'manage permissions in Android settings.',
                       ),
                       ..._section(
                         context,
                         'Backups and sharing',
                         'Depending on your settings, Android may back up or '
-                        'transfer your database and attachments to another '
-                        'device. Review Android backup settings to control '
-                        'these copies. Encrypted Momentum backups go to '
-                        'locations you choose. Keep your key separate. '
-                        'Checklist exports are readable files. The apps or '
-                        'storage providers you choose can handle those '
-                        'files according to their own policies.',
+                            'transfer your database and attachments to another '
+                            'device. Review Android backup settings to control '
+                            'these copies. Encrypted Momentum backups go to '
+                            'locations you choose. Keep your key separate. '
+                            'Checklist exports are readable files. The apps or '
+                            'storage providers you choose can handle those '
+                            'files according to their own policies.',
                       ),
                       ..._section(
                         context,
                         'Retention and control',
                         'Use the planner to edit or delete entries. Private '
-                        'app storage can retain local recovery copies and '
-                        'attachments after an edit. Removing the app can '
-                        'erase local data. Verify your backup before moving '
-                        'devices. Manage exported files and Android backups '
-                        'separately. The publisher cannot recover your key.',
+                            'app storage can retain local recovery copies and '
+                            'attachments after an edit. Removing the app can '
+                            'erase local data. Verify your backup before moving '
+                            'devices. Manage exported files and Android backups '
+                            'separately. The publisher cannot recover your key.',
                       ),
                       if (supportEmail.trim().isNotEmpty) ...[
                         const SizedBox(height: 16),

@@ -39,3 +39,11 @@ Base `83de06c`. The release UI and server both block plaintext Local Web. The Pl
 Android Play Settings contains an offline policy and an optional user-initiated browser link. See the [policy worksheet](PLAY_PRIVACY.md) and [HTML draft](play/privacy.html). **BLOCKED** for verified publisher, support details, live public policy URL, policy declarations and encrypted laptop pairing. Do not enable a LAN server in a public release until its client trust and transport are independently tested. Next, inspect a disposable Play-shaped bundle and its merged permissions.
 
 **PASS** for [Phase 4 Windows and Flutter checks](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/51993018832), hosted-runner guard syntax and 11 mocked preflight scenarios. The local Python suite including the Play overlay passed 143 tests and 168 subtests.
+
+## 6 · Bundle rehearsal
+
+Base `62f93d0`. [Phase 5](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/51993261314) passed analysis, 98 Flutter tests including the Local Web debug suites, Java and Windows tests. **FAIL** limited to Dart formatting of the policy. Applied the SDK formatting here.
+
+The main manifest makes camera, microphone, Wi-Fi and touch optional. The manual input path runs independently of the speech model, and failures no longer suggest reinstalling. The Play rehearsal workflow builds the opt-in Play variant with a disposable ID, pinned Flutter, Android NDK, approved source SHA and checksummed voice assets. The CI scripts check unsigned input, authenticated JAR payloads, merged manifest, native libraries, hardware filters and APK splits. The workflow retains only sanitized reports for 7 days.
+
+**PASS** for three signing test groups with a synthetic AAB and temporary credentials. The signer verifies every payload and rejects changed, unsigned or mismatched inputs. **NOT RUN** for a protected production build, a real Play signature or a Play-delivered APK. Examine the disposable reports before a release decision. Treat an unexpected permission, missing ABI, misalignment or excessive download as blocking. Next, separate Play version reservations and approvals from legacy distribution.

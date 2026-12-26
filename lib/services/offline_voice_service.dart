@@ -90,7 +90,7 @@ class OfflineVoiceService implements VoiceCapture {
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
       if (bytes.length != size || (await compute(_speechHash, bytes)) != hash) {
         throw VoiceCaptureFailure(
-            'The offline model is incomplete. Reinstall an app build that includes the model, or type your command.');
+            'The offline model is incomplete. Type your command instead. Keep your app data.');
       }
       final temporary = File('${file.path}.partial');
       try {
@@ -136,7 +136,7 @@ class OfflineVoiceService implements VoiceCapture {
     } catch (error) {
       throw VoiceCaptureFailure(isStorageFull(error)
           ? storageFullMessage
-          : 'The offline speech model could not be prepared. Reinstall a build with the speech model, or type your input.');
+          : 'The offline speech model could not be prepared. Type your input instead. Keep your app data.');
     }
     if (_disposed || generation != _generation) return;
     _audio.clear();
