@@ -720,7 +720,10 @@ class HiveService {
         fallbackName: fallbackName);
   }
 
-  Future<void> saveUserProfile(UserProfile profile) async {
+  Future<void> saveUserProfile(UserProfile profile) =>
+      _serializeTaskWrites(() => _saveUserProfile(profile));
+
+  Future<void> _saveUserProfile(UserProfile profile) async {
     final previous = getUserProfile();
     final trimmed = profile.copyWith(
       fullName: profile.fullName.trim().isEmpty
@@ -797,7 +800,7 @@ class HiveService {
           ? null
           : next.profilePhotoPath.trim(),
     );
-    await saveJourneyEntry(entry);
+    await _saveJourneyEntry(entry);
   }
 
   String _avatarFrameForAchievement(int points) {
@@ -855,7 +858,10 @@ class HiveService {
         raw.cast<dynamic>(), DateTime(date.year, date.month, date.day));
   }
 
-  Future<void> saveJournalEntry(JournalEntry entry) async {
+  Future<void> saveJournalEntry(JournalEntry entry) =>
+      _serializeTaskWrites(() => _saveJournalEntry(entry));
+
+  Future<void> _saveJournalEntry(JournalEntry entry) async {
     final day = DateTime(entry.date.year, entry.date.month, entry.date.day);
     await _writable.putAll({
       _journalKey(day): entry.toStorageList(),
@@ -864,7 +870,10 @@ class HiveService {
     await recalculateProductivitySnapshotForDate(day);
   }
 
-  Future<void> deleteJournalEntry(DateTime date) async {
+  Future<void> deleteJournalEntry(DateTime date) =>
+      _serializeTaskWrites(() => _deleteJournalEntry(date));
+
+  Future<void> _deleteJournalEntry(DateTime date) async {
     final day = DateTime(date.year, date.month, date.day);
     await _writable.put(dirtyProductivityKey(_formatKey(day)), const []);
     await _writable.delete(_journalKey(day));
@@ -889,14 +898,20 @@ class HiveService {
     return '$_journeyPrefix$id';
   }
 
-  Future<void> saveJourneyEntry(JourneyEntry entry) async {
+  Future<void> saveJourneyEntry(JourneyEntry entry) =>
+      _serializeTaskWrites(() => _saveJourneyEntry(entry));
+
+  Future<void> _saveJourneyEntry(JourneyEntry entry) async {
     await _writable.put(_journeyKey(entry.id), entry.toStorageList());
     if (!entry.isAutoDailySummary) {
       await _syncAutoJourneyForDate(entry.date);
     }
   }
 
-  Future<void> deleteJourneyEntry(String id) async {
+  Future<void> deleteJourneyEntry(String id) =>
+      _serializeTaskWrites(() => _deleteJourneyEntry(id));
+
+  Future<void> _deleteJourneyEntry(String id) async {
     final key = _journeyKey(id);
     final raw = _box.get(key);
     final entry = raw == null

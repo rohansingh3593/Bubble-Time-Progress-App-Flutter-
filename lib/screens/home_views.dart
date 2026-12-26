@@ -1107,9 +1107,9 @@ class SettingsView extends StatelessWidget {
                             leading: const Icon(Icons.import_export),
                             title: const Text('Backup and restore'),
                             subtitle: const Text('Encrypted Android transfer'),
-                            onTap: () => Navigator.of(context,
-                                    rootNavigator: true)
-                                .push(MaterialPageRoute<void>(
+                            onTap: () =>
+                                Navigator.of(context, rootNavigator: true)
+                                    .push(MaterialPageRoute<void>(
                               builder: (_) =>
                                   PortableBackupView(service: service),
                             )),

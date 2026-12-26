@@ -8,7 +8,9 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.*;
 import java.util.regex.Pattern;
+import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
+import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -26,8 +28,14 @@ public final class PortableArchive {
 
     private PortableArchive() {}
 
-    private static void require(boolean ok) throws IOException {
-        if (!ok) throw new IOException("Invalid or incomplete Momentum backup");
+    /** Public error category only. No document, record or key details. */
+    public static final class InvalidBackupException extends IOException {
+        private static final long serialVersionUID = 1L;
+        private InvalidBackupException() { super("Invalid or incomplete Momentum backup"); }
+    }
+
+    private static void require(boolean ok) throws InvalidBackupException {
+        if (!ok) throw new InvalidBackupException();
     }
 
     private static String hex(byte[] bytes) {
@@ -89,10 +97,13 @@ public final class PortableArchive {
 
     private static File[] snapshot(File directory) throws IOException {
         File[] files = directory.listFiles();
-        require(files != null && files.length >= 2 && files.length <= MAX_FILES);
-        require(new File(directory, MANIFEST).isFile() && new File(directory, RECORDS).isFile());
-        for (File file : files)
-            require(allowed(file.getName()) && file.isFile() && file.equals(file.getCanonicalFile()));
+        if (files == null || !new File(directory, MANIFEST).isFile() || !new File(directory, RECORDS).isFile())
+            throw new IOException("Snapshot unavailable");
+        require(files.length >= 2 && files.length <= MAX_FILES);
+        for (File file : files) {
+            require(allowed(file.getName()));
+            if (!file.isFile() || !file.equals(file.getCanonicalFile())) throw new IOException("Snapshot unavailable");
+        }
         Arrays.sort(files);
         return files;
     }
@@ -147,6 +158,16 @@ public final class PortableArchive {
 
     private static void read(File dir, String code, InputStream input, boolean restore)
             throws IOException, GeneralSecurityException {
+        try {
+            decode(dir, code, input, restore);
+        } catch (EOFException | BadPaddingException | IllegalBlockSizeException malformed) {
+            // Includes AEADBadTagException. Leave provider errors and storage failures distinct.
+            throw new InvalidBackupException();
+        }
+    }
+
+    private static void decode(File dir, String code, InputStream input, boolean restore)
+            throws IOException, GeneralSecurityException {
         Frames frames = new Frames(code);
         DataInputStream in = new DataInputStream(input);
         require(in.readInt() == MAGIC);
@@ -157,7 +178,8 @@ public final class PortableArchive {
         require(count >= 2 && count <= MAX_FILES && total >= 0 && total <= MAX_TOTAL);
         if (restore) {
             String[] existing = dir.list();
-            require(existing != null && existing.length == 0 && total <= dir.getUsableSpace());
+            if (existing == null || existing.length != 0 || total > dir.getUsableSpace())
+                throw new IOException("Staging storage unavailable");
         } else {
             require(snapshot(dir).length == count);
         }
@@ -174,7 +196,7 @@ public final class PortableArchive {
                 total -= remaining;
                 File file = new File(dir, name);
                 if (restore) {
-                    require(file.createNewFile());
+                    if (!file.createNewFile()) throw new IOException("Staging storage unavailable");
                     created.add(file);
                 }
                 MessageDigest hash = MessageDigest.getInstance("SHA-256");
@@ -186,7 +208,8 @@ public final class PortableArchive {
                         hash.update(block);
                         if (restore) out.write(block);
                         else {
-                            src.readFully(original, 0, n);
+                            try { src.readFully(original, 0, n); }
+                            catch (EOFException changed) { throw new IOException("Snapshot changed"); }
                             for (int j = 0; j < n; j++) require(original[j] == block[j]);
                         }
                         remaining -= n;

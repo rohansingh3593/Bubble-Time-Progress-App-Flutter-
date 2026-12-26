@@ -38,7 +38,10 @@ internal class BackupChannel(private val activity: Activity) {
                         }
                         val save = call.method == "save"
                         val code = requireNotNull(call.argument<String>("key"))
-                        require(code.matches(Regex("[A-Fa-f0-9]{64}")))
+                        if (!code.matches(Regex("[A-Fa-f0-9]{64}"))) {
+                            reply.error("invalid_backup", "Check the recovery code.", null)
+                            return@setMethodCallHandler
+                        }
                         val dir = File(requireNotNull(call.argument<String>("directory"))).canonicalFile
                         require(dir.parentFile == activity.cacheDir.canonicalFile &&
                             dir.name.startsWith("momentum_transfer_") && dir.isDirectory)
@@ -75,6 +78,7 @@ internal class BackupChannel(private val activity: Activity) {
         }
         active = true
         thread(name = "MomentumBackup") {
+            var invalid = false
             val result: Any? = try {
                 val provider = activity.contentResolver
                 if (request.save) {
@@ -91,13 +95,18 @@ internal class BackupChannel(private val activity: Activity) {
                     }
                     true
                 }
+            } catch (_: PortableArchive.InvalidBackupException) {
+                invalid = true
+                null
             } catch (_: Exception) {
                 null
             }
             activity.runOnUiThread {
                 active = false
-                if (result == null) {
-                    request.reply.error("backup_failed", "Check the document, recovery code and free space.", null)
+                if (invalid) {
+                    request.reply.error("invalid_backup", "Check the recovery code and document.", null)
+                } else if (result == null) {
+                    request.reply.error("backup_failed", "Check file access and free space.", null)
                 } else {
                     request.reply.success(result)
                 }

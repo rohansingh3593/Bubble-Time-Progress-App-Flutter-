@@ -27,8 +27,42 @@ public final class PortableArchiveTest {
     }
 
     static void rejectsRestore(File target, String key, byte[] bad) throws Exception {
-        rejects(() -> PortableArchive.restore(target, key, new ByteArrayInputStream(bad)));
-        check(Objects.requireNonNull(target.list()).length == 0);
+        try {
+            PortableArchive.restore(target, key, new ByteArrayInputStream(bad));
+            throw new AssertionError("Invalid archive accepted");
+        } catch (PortableArchive.InvalidBackupException expected) {
+            check(Objects.requireNonNull(target.list()).length == 0);
+        }
+    }
+
+    static void verifyStorageFailures(File target, String key, byte[] valid) throws Exception {
+        File full = new File(target.getPath()) {
+            @Override public File getCanonicalFile() { return this; }
+            @Override public long getUsableSpace() { return 0; }
+        };
+        try {
+            PortableArchive.restore(full, key, new ByteArrayInputStream(valid));
+            throw new AssertionError("Low storage ignored");
+        } catch (IOException storage) {
+            check(!(storage instanceof PortableArchive.InvalidBackupException));
+            check(Objects.requireNonNull(target.list()).length == 0);
+        }
+
+        // Fail after the first authenticated chunk has reached disk.
+        InputStream interrupted = new FilterInputStream(new ByteArrayInputStream(valid)) {
+            @Override public int read(byte[] buffer, int off, int length) throws IOException {
+                for (File stagingFile : Objects.requireNonNull(target.listFiles())) {
+                    if (stagingFile.length() > 0) throw new InterruptedIOException();
+                }
+                return super.read(buffer, off, length);
+            }
+        };
+        try {
+            PortableArchive.restore(target, key, interrupted);
+            throw new AssertionError("Interrupted document accepted");
+        } catch (InterruptedIOException expected) {
+            check(Objects.requireNonNull(target.list()).length == 0);
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -51,6 +85,7 @@ public final class PortableArchiveTest {
             for (byte[] archive : new byte[][]{first, second}) {
                 PortableArchive.verify(snapshot, key, new ByteArrayInputStream(archive));
             }
+            verifyStorageFailures(empty, key, first);
             rejectsRestore(empty, PortableArchive.newKey(), first);
             rejectsRestore(empty, "incomplete", first);
             rejectsRestore(empty, key, Arrays.copyOf(first, first.length + 1));
@@ -74,7 +109,7 @@ public final class PortableArchiveTest {
             rejectsRestore(target.toFile(), key, write(snapshot, key));
             Files.writeString(src.resolve("extra.txt"), "excluded");
             rejects(() -> write(snapshot, key));
-            System.out.println("PASS local backup round-trip, independent copies, integrity, staging and cleanup");
+            System.out.println("PASS local backup round-trip, independent copies, authentication, low storage, interrupted restore and cleanup");
         } finally {
             try (var paths = Files.walk(temp)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);

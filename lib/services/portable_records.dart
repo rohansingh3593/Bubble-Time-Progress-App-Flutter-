@@ -129,8 +129,7 @@ abstract final class PortableRecords {
 
   /// Only image slots are interpreted as file references. Preserve all
   /// unfamiliar list positions, including historical options and metadata.
-  static List _relocate(
-      String key, List row, String Function(String) resolve) {
+  static List _relocate(String key, List row, String Function(String) resolve) {
     final result = List<dynamic>.of(row);
 
     void field(List values, int index) {

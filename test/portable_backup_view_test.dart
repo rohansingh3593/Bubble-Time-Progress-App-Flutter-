@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:momentum/screens/portable_backup_view.dart';
@@ -88,6 +89,20 @@ void main() {
     expect(find.textContaining('all 64 characters'), findsOneWidget);
   });
 
+  testWidgets('edits during export require a fresh backup', (t) async {
+    final ops = await _open(t);
+    ops.result = const BackupResult(
+      records: 3,
+      images: 1,
+      changedDuringExport: true,
+    );
+    await _tap(t, 'Create backup');
+    await _enter(t);
+    await _tap(t, 'Save two copies');
+    expect(find.textContaining('include the latest edits'), findsOneWidget);
+    expect(find.text('Create backup'), findsOneWidget);
+  });
+
   testWidgets('inactive app hides the key and cancellation discards it',
       (t) async {
     final ops = await _open(t);
@@ -121,6 +136,8 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     await _enter(t);
     await _tap(t, 'Restore backup');
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.textContaining('empty planner'), findsWidgets);
     await _tap(t, 'Cancel');
     expect(ops.calls, ['verify']);
@@ -151,6 +168,49 @@ void main() {
       expect(find.byType(TextField), findsNothing);
     });
   }
+
+  testWidgets('back cannot reopen stale editors after restore', (t) async {
+    final ops = _Operations();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => PortableBackupView(
+                    service: HiveService.forTesting(boxName: 'unused'),
+                    operations: ops,
+                  ),
+                ),
+              ),
+              child: const Text('Old editor'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _tap(t, 'Old editor');
+    await _enter(t);
+    await _tap(t, 'Restore backup');
+    await _tap(t, 'Choose file to restore');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Old editor', skipOffstage: false), findsNothing);
+    expect(find.byType(PortableBackupView, skipOffstage: false), findsNothing);
+    final messenger = t.binding.defaultBinaryMessenger;
+    var closed = false;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemNavigator.pop') closed = true;
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    await _tap(t, 'Close Momentum');
+    expect(closed, isTrue);
+  });
 
   testWidgets('errors stay private and preserve the retry controls', (t) async {
     final ops = await _open(t);

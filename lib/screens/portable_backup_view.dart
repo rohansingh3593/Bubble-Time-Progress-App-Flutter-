@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 
 import '../services/hive_service.dart';
@@ -27,6 +28,7 @@ class _PortableBackupViewState extends State<PortableBackupView>
   String? _message;
   bool _visible = false;
   bool _busy = false;
+  bool _confirming = false;
   bool _restored = false;
 
   @override
@@ -83,6 +85,7 @@ class _PortableBackupViewState extends State<PortableBackupView>
     setState(() {
       _visible = false;
       _busy = true;
+      _confirming = action == _Action.restore;
       _message = null;
     });
     try {
@@ -109,6 +112,7 @@ class _PortableBackupViewState extends State<PortableBackupView>
       } else if (action == _Action.verify) {
         result = await _backup.verify(key);
       } else {
+        setState(() => _confirming = false);
         result = await _backup.restore(key);
       }
       if (result == null) {
@@ -120,14 +124,27 @@ class _PortableBackupViewState extends State<PortableBackupView>
       final counts = '${result.records} records, ${result.images} images.';
       if (action == _Action.save) {
         _generated = null;
-        _message = 'Both copies verified. $counts';
+        _message = result.changedDuringExport
+            ? 'Both copies verified. $counts Your planner changed while '
+                'saving. Create a new backup to include the latest edits.'
+            : 'Both copies verified. $counts';
       } else if (action == _Action.verify) {
         _message = 'Backup verified. $counts Your planner is unchanged.';
       } else {
         _restored = true;
         final label = result.alreadyRestored ? 'Already restored' : 'Restored';
-        _message = '$label. $counts Close and reopen Momentum, then check '
-            'your records and images before using this planner.';
+        final message = '$label. $counts Close and reopen Momentum, then '
+            'check your records and images before using this planner.';
+        _message = message;
+        if (mounted && !result.alreadyRestored) {
+          // Discard all tabs and their cached editors after replacing data.
+          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+            MaterialPageRoute<void>(
+              builder: (_) => _RestoreComplete(message: message),
+            ),
+            (_) => false,
+          );
+        }
       }
     } on FormatException {
       _message = 'Check the recovery key and backup file. The file may be '
@@ -139,7 +156,12 @@ class _PortableBackupViewState extends State<PortableBackupView>
       _message = 'Could not complete the operation. Check available storage '
           'and file access. Keep your original data and try again.';
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _confirming = false;
+        });
+      }
     }
   }
 
@@ -159,7 +181,10 @@ class _PortableBackupViewState extends State<PortableBackupView>
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Backup and restore')),
+        appBar: AppBar(
+          automaticallyImplyLeading: !_busy,
+          title: const Text('Backup and restore'),
+        ),
         body: SafeArea(
           child: Align(
             alignment: Alignment.topCenter,
@@ -173,7 +198,9 @@ class _PortableBackupViewState extends State<PortableBackupView>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (_busy)
+                        if (_confirming)
+                          const Text('Waiting for your confirmation.')
+                        else if (_busy)
                           const LinearProgressIndicator(
                             semanticsLabel: 'Working on your backup',
                           )
@@ -264,4 +291,38 @@ class _PortableBackupViewState extends State<PortableBackupView>
           TextButton(onPressed: _cancel, child: const Text('Cancel')),
         ],
       ];
+}
+
+class _RestoreComplete extends StatelessWidget {
+  const _RestoreComplete({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        child: Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Semantics(liveRegion: true, child: Text(message)),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: () => SystemNavigator.pop(),
+                        child: const Text('Close Momentum'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 }

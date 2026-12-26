@@ -16,11 +16,13 @@ class BackupResult {
     required this.records,
     required this.images,
     this.alreadyRestored = false,
+    this.changedDuringExport = false,
   });
 
   final int records;
   final int images;
   final bool alreadyRestored;
+  final bool changedDuringExport;
 }
 
 /// The native picker deals only with encrypted documents. Both export copies
@@ -87,6 +89,7 @@ class PortableBackup {
       _transfer(key, (stage, args) async {
         final version = await _channel.invokeMethod<String>('version');
         if (version == null) throw StateError('Unknown app version.');
+        late final String digest;
         final summary = await _service.withTransfer((box) async {
           await PortableRecords.export(box, stage, version);
           final images = DurableImageStore(box.path!).directory;
@@ -94,6 +97,7 @@ class PortableBackup {
           if (!_matches(box, restored) || restored.length != box.length) {
             throw const FormatException('Snapshot comparison failed.');
           }
+          digest = PortableRecords.digest(restored);
           return _summary(stage, restored);
         });
         final first = await _channel.invokeMethod<String>('save', args);
@@ -101,7 +105,15 @@ class PortableBackup {
         final second = await _channel.invokeMethod<String>('save', args);
         if (second == null) return null;
         if (first == second) throw StateError('Select two different files.');
-        return summary;
+        // Never hold the write queue across an Android activity transition.
+        // Today's tasks may have changed while the pickers were on screen.
+        final latest = await _service.withTransfer((box) async =>
+            PortableRecords.digest(box.toMap().cast<String, List>()));
+        return BackupResult(
+          records: summary.records,
+          images: summary.images,
+          changedDuringExport: latest != digest,
+        );
       });
 
   Future<BackupResult?> verify(String key) => _read(key, install: false);
@@ -117,7 +129,7 @@ class PortableBackup {
           final images = DurableImageStore(box.path!);
           final rows = await PortableRecords.verify(stage, images.directory);
           if (!install) return _summary(stage, rows);
-          final same = _matches(box, rows);
+          final same = _matches(box, rows) && _isFresh(box, except: rows);
           if (!same && !_isFresh(box)) {
             throw StateError('Restore requires a new, empty planner.');
           }
@@ -128,9 +140,9 @@ class PortableBackup {
             final name = file.uri.pathSegments.last;
             if (!_hex.hasMatch(name)) continue;
             final stored = await images.persistPickedImage(file.path);
-            if (stored != File(images.directory.path +
-                    Platform.pathSeparator +
-                    name).path) {
+            if (stored !=
+                File(images.directory.path + Platform.pathSeparator + name)
+                    .path) {
               throw const FormatException('Attachment comparison failed.');
             }
           }
@@ -149,10 +161,11 @@ class PortableBackup {
 
   // Hive creates empty category/delegate rows and a derived empty daily
   // snapshot at first launch. Only those exact defaults may be replaced.
-  bool _isFresh(Box<List> box) {
+  bool _isFresh(Box<List> box, {Map<String, List>? except}) {
     const prefix = '__productivity_snapshot__';
     for (final entry in box.toMap().entries) {
       final key = entry.key;
+      if (except?.containsKey(key) ?? false) continue;
       if (key == '__meta_schema_version__' &&
           sameHivePersistenceValue(entry.value, [currentHiveSchemaVersion])) {
         continue;
