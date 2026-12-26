@@ -149,8 +149,8 @@ the same actions, caller context, layouts, palette wallpapers and Today tint.
 | Android safe integration | 8 | 8 | 0 | 0 | Journey 1/1, Magic Todo 2/2, secure credentials 1/1 and voice commands 4/4 on the disposable API 37 AVD. Standard DDS harness, each suite exit 0. `android-matched-integration-summary.log` |
 | Conditional Android microphone lifecycle | 0 executed | 0 | 0 | 0 | Local headless AVD had audio disabled and lacked the CI synthetic microphone source |
 | Windows native Magic Todo integration | 0 executed | 0 | 0 | 0 | The CI path builds the Windows runner and GGUF bridge with Visual Studio's C++ toolchain |
-| Synthetic direct-offline APK upgrade | 1 scenario | 1 | 0 | 0 | In-place 101 → 103, schema 4 → 5, 1,501 tasks, matching record counts and content hashes, and verified secure credential on all four launches. [Receipt](phase07-evidence/synthetic-direct-offline.json) |
-| Synthetic consecutive APK upgrade | 1 scenario | 1 | 0 | 0 | Original runner. In-place 101 → 102 → 103, schema 4 → 5, expected incompatible-signer rejection and matching hashes, counts and secure credential on all eight launches. [Receipt](phase07-evidence/synthetic-consecutive.json) |
+| Synthetic direct-offline APK upgrade | 1 scenario | 1 | 0 | 0 | In-place 101 → 103, schema 4 → 5, 1,501 tasks, matching record counts and content hashes, and verified secure credential on all four launches. [Receipt](evidence/phase-07/synthetic-direct-offline.json) |
+| Synthetic consecutive APK upgrade | 1 scenario | 1 | 0 | 0 | Original runner. In-place 101 → 102 → 103, schema 4 → 5, expected incompatible-signer rejection and matching hashes, counts and secure credential on all eight launches. [Receipt](evidence/phase-07/synthetic-consecutive.json) |
 
 Local run logs and coverage artifacts are under
 `%TEMP%/momentum-phase07-evidence/`. Backend JUnit and coverage files are under
@@ -182,7 +182,7 @@ run `flutter pub get --enforce-lockfile`. Start with
 `flutter test --no-pub` and the affected suite when iterating. Use the CI
 command with both `--coverage` and `--branch-coverage` for coverage thresholds.
 Run the existing adapter regeneration, formatter allowance and workflow checks
-from [CI documentation](CI.md). Inventory the working tree with
+from [CI documentation](../../development/ci.md). Inventory the working tree with
 `dart run tool/ci/code_quality_inventory.dart`. Pass the baseline SHA as the
 last argument to measure the same scope from Git without switching branches.
 
@@ -197,7 +197,7 @@ tests should wait on observable UI or durable write outcomes. View state owns
 its controllers and subscriptions. Transport and native recording/inference
 objects should be closed by their existing owning service, with timeouts and
 cancellation preserved. The architecture overview documents ownership across
-the client and backend. [Architecture](architecture.md#current-system-and-boundaries)
+the client and backend. [Architecture](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/blob/30d1638658013da0a8d8e6ff1f3c1bce5135494a/docs/architecture.md#current-system-and-boundaries)
 
 The lifecycle review traced controller and focus disposal in the Calendar,
 Journal, Journey and Magic Todo views. MainScreen removes the reminder
@@ -211,12 +211,12 @@ block and uses scoped C++ ownership for the model, context and sampler.
 
 | Area | Previous verified rating or assessment | Current verified rating | Regression evidence |
 |---|---|---|---|
-| Data integrity | 8/10 local assessment in [Phase 01](DATA_INTEGRITY_PHASE_01.md) | No new numerical rating | Storage, cloud revision, migration transaction and IndexedDB suites passed |
-| Security | 8/10 repository assessment in [Phase 02](SECURITY_PHASE_02.md) | No new numerical rating | Authentication, owner isolation, secret scan, dependency checks and release guards exercised locally |
-| Backward compatibility | [Phase 04](PHASE_04_FUNCTIONAL_CORRECTNESS.md) cited 7/10. The Phase 03 target remained unverified | No new numerical rating | Hive adapters, package ID and signed release gates retained. Historical signed APK and production signer verification remain open |
-| Functional correctness | 7/10 local assessment in [Phase 02](SECURITY_PHASE_02.md). The Phase 04 target remained unverified | No new numerical rating | Date, task, period, schedule, and scoring regression evidence in Section F |
-| Error handling | [Phase 05](PHASE_05_ERROR_HANDLING.md) recorded the brief's 6/10 baseline and an unverified 8.5+/10 target | No new numerical rating | Tested rollback/retry cases and client cleanup on startup failure |
-| Feature completeness | [Phase 06](PHASE_06_FEATURE_COMPLETENESS.md) recorded the brief's 7/10 baseline and withheld a new rating | No new numerical rating | Host and device results in Section F, including prior Phase 06 fixtures |
+| Data integrity | 8/10 local assessment in [Phase 01](phase-01-data-integrity.md) | No new numerical rating | Storage, cloud revision, migration transaction and IndexedDB suites passed |
+| Security | 8/10 repository assessment in [Phase 02](phase-02-security.md) | No new numerical rating | Authentication, owner isolation, secret scan, dependency checks and release guards exercised locally |
+| Backward compatibility | [Phase 04](phase-04-functional-correctness.md) cited 7/10. The Phase 03 target remained unverified | No new numerical rating | Hive adapters, package ID and signed release gates retained. Historical signed APK and production signer verification remain open |
+| Functional correctness | 7/10 local assessment in [Phase 02](phase-02-security.md). The Phase 04 target remained unverified | No new numerical rating | Date, task, period, schedule, and scoring regression evidence in Section F |
+| Error handling | [Phase 05](phase-05-error-handling.md) recorded the brief's 6/10 baseline and an unverified 8.5+/10 target | No new numerical rating | Tested rollback/retry cases and client cleanup on startup failure |
+| Feature completeness | [Phase 06](phase-06-feature-completeness.md) recorded the brief's 7/10 baseline and withheld a new rating | No new numerical rating | Host and device results in Section F, including prior Phase 06 fixtures |
 
 ## H. Evaluation and PR summary
 

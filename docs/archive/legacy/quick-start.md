@@ -1,5 +1,9 @@
 # 🚀 Quick Start Guide - Task Management App
 
+> This guide describes the original dashboard and time-view layout. See the
+> [current navigation guide](../../guides/navigation.md) for Today, Plan, Progress,
+> and More.
+
 ## ✅ Implementation Complete!
 
 Your Flutter task management app is now fully implemented with all requested features working reactively.

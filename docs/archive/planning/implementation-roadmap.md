@@ -1,8 +1,8 @@
 # Momentum implementation roadmap
 
 > Historical reference. Backend procedures and cloud-sync results describe the
-> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
-> and [repository checks](CI.md) for the local-only branch.
+> code preserved on `feature/future-backend`. See [current architecture](../../architecture.md)
+> and [repository checks](../../development/ci.md) for the local-only branch.
 
 Task extraction follow-up: implemented conversational creation prefixes, selected
 offline natural-date parsing with chrono_dart, duration idioms and start delays.
@@ -14,16 +14,16 @@ Voice feedback follow-up: implemented a live microphone-volume trace and elapsed
 timer during recording. Recognition remains after Stop. See OFFLINE_VOICE.md for
 verification; real Android/Windows microphone trials remain an acceptance check.
 
-Current direction (2026-10-28): fully offline voice-to-task creation and edit/completion commands on Android and Windows, with Hindi, English and mixed speech. No external inference API dependency. The earlier hosted-provider AI plan is superseded by this constraint. See [offline voice implementation and validation](OFFLINE_VOICE.md).
+Current direction (2026-10-28): fully offline voice-to-task creation and edit/completion commands on Android and Windows, with Hindi, English and mixed speech. No external inference API dependency. The earlier hosted-provider AI plan is superseded by this constraint. See [offline voice implementation and validation](../../OFFLINE_VOICE.md).
 
-Implementation update (2026-10-28): immutable task/step IDs, Hive schema-v3 step migration, and exact positive-minute handling are now implemented. The AI tools and focus-session feature remain planned. See [verified foundation changes](details.md#j-implemented-foundations).
+Implementation update (2026-10-28): immutable task/step IDs, Hive schema-v3 step migration, and exact positive-minute handling are now implemented. The AI tools and focus-session feature remain planned. See [verified foundation changes](../../details.md#j-implemented-foundations).
 
 Status: plan, 2026-10-28. Foundation IDs/steps/durations and the offline voice implementation are present.
 The remaining roadmap below is not fully implemented; see OFFLINE_VOICE.md for the active delivery scope.
-Scope now includes the specified seven-tool expansion in [PRD.md](PRD.md), with
+Scope now includes the specified seven-tool expansion in [PRD.md](product-requirements.md), with
 an AI delivery track below; the original phases remain the reliability foundation.
-[design.md](design.md) supplies
-the file map and behavior; [details.md](details.md) records observed verification.
+[design.md](../../design.md) supplies
+the file map and behavior; [details.md](../../details.md) records observed verification.
 
 ## Effort and sequencing
 

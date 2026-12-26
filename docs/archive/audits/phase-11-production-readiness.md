@@ -1,8 +1,8 @@
 # Phase 11 production readiness
 
 > Historical reference. Backend procedures and cloud-sync results describe the
-> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
-> and [repository checks](CI.md) for the local-only branch.
+> code preserved on `feature/future-backend`. See [current architecture](../../architecture.md)
+> and [repository checks](../../development/ci.md) for the local-only branch.
 
 ## A. Executive summary
 
@@ -34,7 +34,7 @@ GitHub reported no visible releases, tags or `android-release-ledger` ref. Owner
 | Storage and upgrade | Existing Hive schema and adapters, guarded migrations, IndexedDB/native backups and synthetic APK acceptance | Preserves the existing schemas and adds a path to compare complete synthetic data seeded into genuine distributed binaries | Existing Flutter regressions, historical collector tests, and disposable recovery. Actual APK paths blocked |
 | CI | PR, branch, synthetic Android and manual preflight workflows. Full runs were event/scoped | Uses the common repository checks for qualification, requires full platform scope at merge, and provides a read-only evidence intake workflow | Exact baseline hosted run, scope tests, local workflow reference checks |
 | Backend deployment | FastAPI REST/WSS, MongoDB ownership/revisions, in-process socket fan-out | Production launcher validates config and enforces one worker, adds readiness separate from process liveness and gated structured diagnostics | Existing API/recovery tests plus new operational cases and an isolated restore drill |
-| Operations | Prior phases supplied migration, backup and device procedures | Shipping and incident checklists bind signer, staging, physical, alert, performance and restore evidence to the candidate | [Release checklist](PRODUCTION_RELEASE_CHECKLIST.md) and [known limitations](KNOWN_RELEASE_LIMITATIONS.md) |
+| Operations | Prior phases supplied migration, backup and device procedures | Shipping and incident checklists bind signer, staging, physical, alert, performance and restore evidence to the candidate | [Release checklist](../../operations/production-release-checklist.md) and [known limitations](phase-11-release-limitations.md) |
 
 ### Version history and genuine APK inventory
 
@@ -65,7 +65,7 @@ The read-only baseline commands included `git rev-parse HEAD develop main origin
 | Baseline backend and recovery coverage | 84 | 84 | 0 | 0 | Same backend and recovery pytest selection as the final run, under pinned coverage.py 7.13.1, in a `git archive origin/develop` checkout. Exit `0`, 14 subtests. Reports in `ci-results/phase11/backend-baseline.xml` and `ci-results/phase11/backend-baseline-coverage.json` |
 | Backend and recovery after implementation | 98 | 98 | 0 | 0 | `.venv_backend/Scripts/python.exe -m pytest -q backend tools/data_recovery/test_recover.py --junitxml=ci-results/phase11/backend.xml`, exit `0`, disposable standalone and replica, 14 subtests |
 | Live Flutter → FastAPI → MongoDB sync | 1 | 1 | 0 | 0 | `.venv_backend/Scripts/python.exe tool/ci/live_sync.py --flutter-sdk 'C:/development/flutter' --mongod 'C:/Program Files/MongoDB/Server/9.0/bin/mongod.exe' --results-dir ci-results/phase11/live-sync-direct`, exit `0`. The default Windows shell launcher timed out, and the direct SDK option completed the same test |
-| MongoDB restore drill | 1 | 1 | 0 | 0 | `.venv_backend/Scripts/python.exe tool/ci/mongo_recovery_drill.py --mongod 'C:/Program Files/MongoDB/Server/9.0/bin/mongod.exe' --output ci-results/phase11/mongo-recovery.json`, exit `0`. [Sanitized receipt](testing/phase11/mongo-recovery.json) |
+| MongoDB restore drill | 1 | 1 | 0 | 0 | `.venv_backend/Scripts/python.exe tool/ci/mongo_recovery_drill.py --mongod 'C:/Program Files/MongoDB/Server/9.0/bin/mongod.exe' --output ci-results/phase11/mongo-recovery.json`, exit `0`. [Sanitized receipt](../../testing/phase11/mongo-recovery.json) |
 | Historical receipt and collector | 13 | 13 | 0 | 0 | `python -m unittest discover -s tool/ci -p 'test_*upgrade*.py' -v`, exit `0`. Fixture inputs are synthetic |
 | Release and performance tooling | 84 | 84 | 0 | 0 | `.venv_backend/Scripts/python.exe -m pytest -q tool/ci tool/performance --junitxml=ci-results/phase11/release-tooling-final.xml`, exit `0`, 90 subtests. Includes 29 release tests, 4 signing integration tests with disposable keys, and 4 evidence-intake tests |
 | PowerShell guards | 3 suites | 3 suites | 0 | 0 | `.\tool\ci\test_powershell.ps1`, exit `0`, synthetic Android transport, filesystem cleanup and launch guards |
@@ -79,7 +79,7 @@ The read-only baseline commands included `git rev-parse HEAD develop main origin
 
 The exact hosted `develop` baseline had 87.90% Flutter line coverage, 74.82% Flutter branch coverage, 95.51% backend line coverage and 91.74% backend branch coverage. The local Flutter 3.50.2 final run measured 17,876/20,338 lines (87.89%) and 4,770/6,381 branches (74.75%). Both host floors and both Magic Todo scoped floors passed. `python tool/check_magic_todo_coverage.py ci-results/phase11/flutter-final.lcov.info --minimum-app-line 87 --minimum-app-branch 74 --json ci-results/phase11/flutter-final-coverage.json` exited `0`. The initial local runs overlapped edits and the stable-source final run supersedes those results.
 
-A local `develop` archive measured 95.65% backend lines and 92.17% branches with pinned coverage.py 7.13.1 and disposable MongoDB. The same local setup measured 755/787 lines (95.93%) and 231/252 branches (91.67%) for Phase 11. The branch percentage decreased by 0.50 points while the covered destinations increased from 212 to 231. The configured floors of 94% and 91% passed. `python tool/ci/check_test_results.py junit ci-results/phase11/backend.xml --backend-coverage ci-results/phase11/backend-coverage.json` exited `0`. [Phase 10 coverage denominators](testing/phase10/COVERAGE_COMPARISON.md)
+A local `develop` archive measured 95.65% backend lines and 92.17% branches with pinned coverage.py 7.13.1 and disposable MongoDB. The same local setup measured 755/787 lines (95.93%) and 231/252 branches (91.67%) for Phase 11. The branch percentage decreased by 0.50 points while the covered destinations increased from 212 to 231. The configured floors of 94% and 91% passed. `python tool/ci/check_test_results.py junit ci-results/phase11/backend.xml --backend-coverage ci-results/phase11/backend-coverage.json` exited `0`. [Phase 10 coverage denominators](../../testing/phase10/COVERAGE_COMPARISON.md)
 
 The hosted baseline reports contained zero Gitleaks findings and zero Python, Dart, Web, llama.cpp or Gradle advisories in the scanners' scope. Current `pip-audit` 2.10.1 runs using `--require-hashes` on `backend/requirements.txt` and `backend/requirements-ci.txt` each exited `0` with zero known vulnerabilities across 19 runtime and 29 test dependencies. The current `actionlint` 1.7.12 and pinned Ruff and Bandit checks exited `0`. Gitleaks 8.30.1 reported zero findings across 385 reachable commits and in the scanned change set. The runtime CycloneDX 1.6 file lists 19 components. [Archived baseline test and security artifacts](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/50872395424)
 
@@ -92,7 +92,7 @@ The baseline synthetic Windows benchmark recorded 49 metrics. At 10,000 records,
 | Genuine oldest supported, previous, and each intermediate release | No production candidate staged | Unknown | Unknown | Unknown | Blocked. Owner archives required |
 | Genuine consecutive and skipped upgrades, offline, pending sync, legacy data, recovery and insufficient storage | No production candidate staged | Unknown | Unknown | Unknown | Blocked. Exact staged bytes, isolated environments and full data comparisons required |
 | Genuine source with isolated incompatible-package and wrong-signer controls | No production candidate staged | Unknown | Unknown | Unknown | Blocked. Disposable matrix required |
-| Synthetic A → B → C and A → C | Phase 08 QA artifacts | Disposable QA identity | Tested on the prior synthetic fixture | Prior fixture scope only | Prior synthetic evidence. The Phase 11 collector unit tests passed. [Prior matrix](PHASE_08_PERFORMANCE.md) |
+| Synthetic A → B → C and A → C | Phase 08 QA artifacts | Disposable QA identity | Tested on the prior synthetic fixture | Prior fixture scope only | Prior synthetic evidence. The Phase 11 collector unit tests passed. [Prior matrix](../../performance/phase08/README.md) |
 
 ## F. Candidate metadata
 
@@ -109,22 +109,22 @@ The baseline synthetic Windows benchmark recorded 49 metrics. At 10,000 records,
 
 ## G. Monitoring and recovery
 
-Local app logs redact error messages, private content and local paths. The backend exposes separate readiness and liveness probes, optionally records operation and latency with a correlation ID, and reports socket counts and readiness transitions. The controlled tests exercised configured failure paths, including database initialization and readiness failures. The disposable MongoDB drill restored six synthetic tasks and verified canonical BSON, indexes, migration binding and two authorized account snapshots. A post-snapshot write was absent as expected. The restore took 3.59 seconds in that exercise. Provider backups, encryption, retention, restore authorization and external alert delivery remain unverified. The runbooks set proposed objectives and use a higher-code Android recovery release carrying compatible data support. Monitoring (archived on `feature/future-backend`) · [Recovery](DISASTER_RECOVERY.md)
+Local app logs redact error messages, private content and local paths. The backend exposes separate readiness and liveness probes, optionally records operation and latency with a correlation ID, and reports socket counts and readiness transitions. The controlled tests exercised configured failure paths, including database initialization and readiness failures. The disposable MongoDB drill restored six synthetic tasks and verified canonical BSON, indexes, migration binding and two authorized account snapshots. A post-snapshot write was absent as expected. The restore took 3.59 seconds in that exercise. Provider backups, encryption, retention, restore authorization and external alert delivery remain unverified. The runbooks set proposed objectives and use a higher-code Android recovery release carrying compatible data support. Monitoring (archived on `feature/future-backend`) · [Recovery](../../operations/disaster-recovery.md)
 
 ## H. Previous phase regression assessment
 
 | Phase | Quality area | Regression result | Evidence | Status |
 |---|---|---|---|---|
-| 01 | Data integrity | Host Hive and disposable MongoDB scenarios verified | [Prior Phase 01 scope](DATA_INTEGRITY_PHASE_01.md) | Partial. Genuine upgrades pending |
-| 02 | Security | Owner-scoped API and authorized socket tests, protected signing-tool regressions and baseline hosted security pass | [Phase 02](SECURITY_PHASE_02.md) | Partial. Live controls fail audit |
-| 03 | Backward compatibility | Synthetic receipt, legacy storage and backend contracts exercised | [Phase 03](PHASE_03_BACKWARD_COMPATIBILITY.md) | Fail. No genuine APK evidence |
-| 04 | Functional correctness | Flutter host and backend regressions exercised | [Phase 04](PHASE_04_FUNCTIONAL_CORRECTNESS.md) | Partial. Candidate journeys pending |
-| 05 | Error handling | Local Hive, IndexedDB and MongoDB failure paths exercised | [Phase 05](PHASE_05_ERROR_HANDLING.md) | Partial. Physical device and alert delivery pending |
-| 06 | Feature completeness | Existing features covered by host suites and prior platform records | [Phase 06](PHASE_06_FEATURE_COMPLETENESS.md) | Partial. Release-mode and native hardware matrix pending |
-| 07 | Code quality | Baseline CI analysis, runtime-configuration review and targeted policy tests | [Phase 07](PHASE_07_CODE_QUALITY.md) | Partial. Changed hosted pipeline unexecuted |
-| 08 | Performance | Prior profile samples and matching-configuration comparator reviewed. Hosted baseline Windows diagnostics passed | [Phase 08](PHASE_08_PERFORMANCE.md) | Partial. Candidate device budgets pending |
-| 09 | UI/UX | Host appearance, wallpaper and navigation regressions exercised. Phase 11 makes no visual design changes | [Phase 09](ui_ux/phase09/UI_UX_PHASE_09.md) | Partial. Physical accessibility sampling pending |
-| 10 | Test coverage | Report checks, branch floors, and host regression run preserved | [Phase 10](testing/phase10/TEST_COVERAGE_PHASE_10.md) | Partial. Fleet coverage and targets remain open |
+| 01 | Data integrity | Host Hive and disposable MongoDB scenarios verified | [Prior Phase 01 scope](phase-01-data-integrity.md) | Partial. Genuine upgrades pending |
+| 02 | Security | Owner-scoped API and authorized socket tests, protected signing-tool regressions and baseline hosted security pass | [Phase 02](phase-02-security.md) | Partial. Live controls fail audit |
+| 03 | Backward compatibility | Synthetic receipt, legacy storage and backend contracts exercised | [Phase 03](phase-03-backward-compatibility.md) | Fail. No genuine APK evidence |
+| 04 | Functional correctness | Flutter host and backend regressions exercised | [Phase 04](phase-04-functional-correctness.md) | Partial. Candidate journeys pending |
+| 05 | Error handling | Local Hive, IndexedDB and MongoDB failure paths exercised | [Phase 05](phase-05-error-handling.md) | Partial. Physical device and alert delivery pending |
+| 06 | Feature completeness | Existing features covered by host suites and prior platform records | [Phase 06](phase-06-feature-completeness.md) | Partial. Release-mode and native hardware matrix pending |
+| 07 | Code quality | Baseline CI analysis, runtime-configuration review and targeted policy tests | [Phase 07](phase-07-code-quality.md) | Partial. Changed hosted pipeline unexecuted |
+| 08 | Performance | Prior profile samples and matching-configuration comparator reviewed. Hosted baseline Windows diagnostics passed | [Phase 08](../../performance/phase08/README.md) | Partial. Candidate device budgets pending |
+| 09 | UI/UX | Host appearance, wallpaper and navigation regressions exercised. Phase 11 makes no visual design changes | [Phase 09](../../ui_ux/phase09/UI_UX_PHASE_09.md) | Partial. Physical accessibility sampling pending |
+| 10 | Test coverage | Report checks, branch floors, and host regression run preserved | [Phase 10](../../testing/phase10/TEST_COVERAGE_PHASE_10.md) | Partial. Fleet coverage and targets remain open |
 
 ## I. Quality reassessment
 
@@ -146,4 +146,4 @@ Scores are engineering assessments of the evidence above. A partial status recor
 
 ## J. Release recommendation
 
-**NO-GO** for production. The reviewed baseline SHA is `921e99f788156a6fd5561c38a9256ac68371981c`. A candidate SHA can be recorded after the owner enables protected staging and supplies the verified distribution baseline. Complete all mandatory rows in the [release checklist](PRODUCTION_RELEASE_CHECKLIST.md) before seeking explicit publication or deployment approval.
+**NO-GO** for production. The reviewed baseline SHA is `921e99f788156a6fd5561c38a9256ac68371981c`. A candidate SHA can be recorded after the owner enables protected staging and supplies the verified distribution baseline. Complete all mandatory rows in the [release checklist](../../operations/production-release-checklist.md) before seeking explicit publication or deployment approval.

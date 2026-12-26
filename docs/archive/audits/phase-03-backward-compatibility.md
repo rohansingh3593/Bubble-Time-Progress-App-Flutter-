@@ -33,7 +33,7 @@ The local synthetic APKs were built during implementation. Stage A predates the 
 
 ## C. Data integrity verification
 
-The preliminary offline synthetic run preserved the complete logical manifest across schema 4 → 5 and three cold launches. The manifest includes complete Hive records, stable identities, relationships, and attachment SHA-256 checksums. The secure credential was read and verified separately in the installed app. These results apply to the disposable QA package. Counts and content results for distributed APKs remain unverified. [Offline synthetic receipt](phase03-evidence/synthetic-direct-offline.json)
+The preliminary offline synthetic run preserved the complete logical manifest across schema 4 → 5 and three cold launches. The manifest includes complete Hive records, stable identities, relationships, and attachment SHA-256 checksums. The secure credential was read and verified separately in the installed app. These results apply to the disposable QA package. Counts and content results for distributed APKs remain unverified. [Offline synthetic receipt](evidence/phase-03/synthetic-direct-offline.json)
 
 | Data Category | Before Count | After Count | Content Verified | Data Loss | Status |
 |---|---:|---:|---|---|---|
@@ -63,7 +63,7 @@ The preliminary offline synthetic run preserved the complete logical manifest ac
 | Dart application analysis | 1 | 1 | 0 | 0 | `dart analyze lib` reported no issues |
 | Windows-host synthetic manifest | 1 | 1 | 0 | 0 | Schema 4 → 5, two reopens, 1,501 tasks, three attachments, two pending writes, same-count mutation detection |
 | Android preliminary synthetic offline path | 1 | 1 | 0 | 0 | API 37, `adb install -r`, Wi-Fi and mobile data off, three cold launches, identical data digests and verified credentials |
-| Android preliminary synthetic consecutive path | 1 | 1 | 0 | 0 | API 37, unchanged first-install timestamp, matching digests across eight launches, and a verified read after Android rejected the mismatched signer. [Consecutive synthetic receipt](phase03-evidence/synthetic-consecutive.json) |
+| Android preliminary synthetic consecutive path | 1 | 1 | 0 | 0 | API 37, unchanged first-install timestamp, matching digests across eight launches, and a verified read after Android rejected the mismatched signer. [Consecutive synthetic receipt](evidence/phase-03/synthetic-consecutive.json) |
 | Headless Chrome storage smoke | 1 | 1 | 0 | 0 | Compiled Dart storage helpers verified backup checksums and missing-box recovery against IndexedDB |
 | Flutter Chrome migration runner | 2 | 0 | 0 | 2 | Compiled, then the local Flutter 3.50.2 iframe timed out before either test ran |
 | Flutter web JavaScript release build | 1 | 1 | 0 | 0 | Compiled with local web resources. The SDK's separate WebAssembly dry run produced compatibility warnings. |
@@ -115,6 +115,6 @@ A higher-version signed rollback release has not been rehearsed. The isolated sn
 
 ## G. Release decision and PR summary
 
-**Not safe for production upgrades.** A trusted release inventory is needed for each distribution channel. The release owner must supply the original shipped APKs or the authorized distribution records that locate them. The protected key check and exact-candidate rehearsal then require explicit authorization. Resume production qualification only after passing the historical matrix and approving the evidence in the [Android release runbook](ANDROID_RELEASE.md). Follow the [storage recovery runbook](STORAGE_UPGRADE_AND_ROLLBACK.md) for failure and rollback rehearsals.
+**Not safe for production upgrades.** A trusted release inventory is needed for each distribution channel. The release owner must supply the original shipped APKs or the authorized distribution records that locate them. The protected key check and exact-candidate rehearsal then require explicit authorization. Resume production qualification only after passing the historical matrix and approving the evidence in the [Android release runbook](../../operations/android-release.md). Follow the [storage recovery runbook](../../operations/storage-upgrade-and-rollback.md) for failure and rollback rehearsals.
 
 Phase 03 extends the Phase 01 storage and sync safeguards and the Phase 02 identity and ledger controls. CI verifies broader synthetic content and protects publication with candidate-specific historical evidence. Review the migration defaults, staged release promotion, and tests together. `main` and `develop` required no direct changes for this work.

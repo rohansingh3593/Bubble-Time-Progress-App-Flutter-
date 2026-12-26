@@ -1,6 +1,6 @@
 # Phase 10 test coverage
 
-The implementation branch is `feature/test_coverage_1`. The pre-change baseline is `d95a18660ed77ce623d437a7ffb669c42bb7d762`, which matched the fetched `develop` ref. The baseline used the existing suites and freshly captured reports. The earlier local coverage assessment is available for historical context. [Previous coverage report](../../QA_COVERAGE.md)
+The implementation branch is `feature/test_coverage_1`. The pre-change baseline is `d95a18660ed77ce623d437a7ffb669c42bb7d762`, which matched the fetched `develop` ref. The baseline used the existing suites and freshly captured reports. The earlier local coverage assessment is available for historical context. [Previous coverage report](../../archive/audits/flutter-and-sync-qa.md)
 
 ## Review summary
 
@@ -28,14 +28,14 @@ The implementation branch is `feature/test_coverage_1`. The pre-change baseline 
 
 | Evaluation area | Latest prior assessment | Phase 10 reassessment | Regression evidence |
 | --- | --- | --- | --- |
-| Data integrity | 8/10 local | No new rating | Hive and MongoDB persisted-record assertions. [Phase 01](../../DATA_INTEGRITY_PHASE_01.md) |
-| Security | 8/10 repository | No new rating | Synthetic account and release-policy regressions. [Phase 02](../../SECURITY_PHASE_02.md) |
-| Backward compatibility | Production qualification open | No new rating | Historical Hive, synthetic upgrade and production APK qualification retain separate evidence. [Phase 03](../../PHASE_03_BACKWARD_COMPATIBILITY.md) |
-| Functional correctness | 7/10 local in the Phase 02 assessment | No new rating | Existing calendar, task and productivity suites. [Phase 04](../../PHASE_04_FUNCTIONAL_CORRECTNESS.md) |
-| Error handling | 6/10 starting assessment | No new rating | Existing and added fault-injection assertions. [Phase 05](../../PHASE_05_ERROR_HANDLING.md) |
-| Feature completeness | 7/10 starting assessment | No new rating | Existing feature suites and journey evidence. [Phase 06](../../PHASE_06_FEATURE_COMPLETENESS.md) |
-| Code quality | Release-wide score unverified | No new rating | Format, analysis and workflow checks. [Phase 07](../../PHASE_07_CODE_QUALITY.md) |
-| Performance | Bounded benchmark results | No new rating | Existing synthetic workload harness. [Phase 08](../../PHASE_08_PERFORMANCE.md) |
+| Data integrity | 8/10 local | No new rating | Hive and MongoDB persisted-record assertions. [Phase 01](../../archive/audits/phase-01-data-integrity.md) |
+| Security | 8/10 repository | No new rating | Synthetic account and release-policy regressions. [Phase 02](../../archive/audits/phase-02-security.md) |
+| Backward compatibility | Production qualification open | No new rating | Historical Hive, synthetic upgrade and production APK qualification retain separate evidence. [Phase 03](../../archive/audits/phase-03-backward-compatibility.md) |
+| Functional correctness | 7/10 local in the Phase 02 assessment | No new rating | Existing calendar, task and productivity suites. [Phase 04](../../archive/audits/phase-04-functional-correctness.md) |
+| Error handling | 6/10 starting assessment | No new rating | Existing and added fault-injection assertions. [Phase 05](../../archive/audits/phase-05-error-handling.md) |
+| Feature completeness | 7/10 starting assessment | No new rating | Existing feature suites and journey evidence. [Phase 06](../../archive/audits/phase-06-feature-completeness.md) |
+| Code quality | Release-wide score unverified | No new rating | Format, analysis and workflow checks. [Phase 07](../../archive/audits/phase-07-code-quality.md) |
+| Performance | Bounded benchmark results | No new rating | Existing synthetic workload harness. [Phase 08](../../performance/phase08/README.md) |
 | UI/UX | 8.23/10 sampled heuristic | No new rating | Appearance, wallpaper and interaction regressions. [Phase 09](../../ui_ux/phase09/UI_UX_PHASE_09.md) |
 
 ## Assessment

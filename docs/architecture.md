@@ -29,8 +29,8 @@ updating old records. Interrupted task date moves use an on-device recovery
 intent. Productivity snapshots and Journey entries derive from the local data.
 Old account and pending-operation records are kept for compatibility.
 
-Use the [storage upgrade and rollback guide](STORAGE_UPGRADE_AND_ROLLBACK.md)
-and [mobile data recovery](MOBILE_DATA_RECOVERY.md) to recover a copy of a
+Use the [storage upgrade and rollback guide](operations/storage-upgrade-and-rollback.md)
+and [mobile data recovery](operations/mobile-data-recovery.md) to recover a copy of a
 database with its matching attachments.
 
 ## Local Web
@@ -40,7 +40,7 @@ hotspot address selection, sharing lifetime and pairing. `LocalWebServer`
 serves the dashboard and its scoped routes on that address. Browser writes
 use the same storage rules as phone edits. Stale edits can be rejected and
 reviewed against the updated record. Pairing is session-scoped and shares a
-limited set of fields. See [Local Web](local-web.md) for connection, privacy
+limited set of fields. See [Local Web](guides/local-web.md) for connection, privacy
 and testing details.
 
 ## Offline assets

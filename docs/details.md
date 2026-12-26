@@ -2,7 +2,7 @@
 
 > Historical reference. Backend procedures and cloud-sync results describe the
 > code preserved on `feature/future-backend`. See [current architecture](architecture.md)
-> and [repository checks](CI.md) for the local-only branch.
+> and [repository checks](development/ci.md) for the local-only branch.
 
 Current direction (2026-10-28): fully offline voice-to-task creation and edit/completion commands on Android and Windows, with Hindi, English and mixed speech. No external inference API dependency. The earlier hosted-provider AI plan is superseded by this constraint. See [offline voice implementation and validation](OFFLINE_VOICE.md).
 
@@ -23,9 +23,9 @@ Evidence labels used here:
 - **Unverified**: environment, behavior or external decision not established here.
 - **Proposed**: future implementation, never a statement of current capability.
 
-Product scope is in [PRD.md](PRD.md), boundaries in [architecture.md](architecture.md),
+Product scope is in [PRD.md](archive/planning/product-requirements.md), boundaries in [architecture.md](architecture.md),
 implementation contracts in [design.md](design.md), execution order in
-[phases.md](phases.md), and coding guidance in [.cursorrules](../.cursorrules).
+[phases.md](archive/planning/implementation-roadmap.md), and coding guidance in [.cursorrules](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/blob/866699ccdbfe2bad208e2c49ef7d94dee0a1c81b/.cursorrules).
 
 ## A. Inventory and review scope
 
@@ -444,12 +444,12 @@ Key evidence anchors for follow-up:
 - [Local data and sync hooks](../lib/services/hive_service.dart): init,
   _runMigrationsIfNeeded, addTask/updateTask/updateTaskByReference,
   _handleRecurringIfNeeded, pullCloudTasks, _applyCloudTaskEvent, _syncCloudUpsert.
-- [Task identity/serialization](../lib/services/api_client.dart): taskCloudId,
+- [Task identity/serialization](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/blob/527defd27074ee306bf78724a13ebdd70b63ea35/lib/services/api_client.dart): taskCloudId,
   taskToPayload, taskFromPayload.
 - [Persistent task fields](../lib/models/task_model.dart) and
-  [legacy adapter](../lib/models/task_model.g.dart).
-- [REST and WebSocket endpoints](../backend/main.py), [payloads](../backend/models.py),
-  [database initialization](../backend/database.py), [fan-out](../backend/websocket_manager.py).
+  [legacy adapter](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/blob/527defd27074ee306bf78724a13ebdd70b63ea35/lib/models/task_model.g.dart).
+- [REST and WebSocket endpoints](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/blob/527defd27074ee306bf78724a13ebdd70b63ea35/backend/main.py), [payloads](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/blob/527defd27074ee306bf78724a13ebdd70b63ea35/backend/models.py),
+  [database initialization](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/blob/527defd27074ee306bf78724a13ebdd70b63ea35/backend/database.py), [fan-out](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/blob/527defd27074ee306bf78724a13ebdd70b63ea35/backend/websocket_manager.py).
 - [Current test coverage](../test/widget_test.dart), [check wrapper](../script/run.ps1),
   API smoke script (archived on `feature/future-backend`).
 - [Android release settings](../android/app/build.gradle.kts),
@@ -498,7 +498,7 @@ TaskStep and its adapter exist. AI/focus/export implementation files in design D
 
 The exact existing/new file table and tests are maintained in
 [design.md](design.md#d8-seven-tool-ai-extension-a1-a7ax). Execution order and hours
-are in [phases.md](phases.md#ai-delivery-track-implement-the-specified-seven-tools).
+are in [phases.md](archive/planning/implementation-roadmap.md#ai-delivery-track-implement-the-specified-seven-tools).
 Model SDK installation and live provider calls remain future work. The foundation
 adapters and schema-v3 migration are implemented; further hierarchy migrations are future work. No API key is present in these plans.
 

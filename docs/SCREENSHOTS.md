@@ -86,7 +86,7 @@ the light/dark mode selector, and `-Palette` accepts the same names and IDs.
 
 Screen IDs: 00-app-shell, 01-dashboard, 02-year, 03-month, 04-week, 05-day, 06-tasks, 07-streak, 08-instructions, 09-goals, 10-money, 11-motivation, 12-progress-reports, 13-log-earn, 14-journal, 15-journey, 16-voice, 17-today, 18-settings.
 
-`-Screen 00-app-shell` includes the four-destination shell, grouped More pages, Settings inside the shell, all four Plan scales, and Progress in light/dark themes. See [navigation review](NAVIGATION_REVIEW.md).
+`-Screen 00-app-shell` includes the four-destination shell, grouped More pages, Settings inside the shell, all four Plan scales, and Progress in light/dark themes. See [navigation review](guides/navigation.md).
 
 ## Requirements and fidelity
 
