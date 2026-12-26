@@ -1,12 +1,12 @@
 # Momentum product requirements
 
 > Historical reference. Backend procedures and cloud-sync results describe the
-> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
-> and [repository checks](CI.md) for the local-only branch.
+> code preserved on `feature/future-backend`. See [current architecture](../../architecture.md)
+> and [repository checks](../../development/ci.md) for the local-only branch.
 
-Current direction (2026-10-28): fully offline voice-to-task creation and edit/completion commands on Android and Windows, with Hindi, English and mixed speech. No external inference API dependency. The earlier hosted-provider AI plan is superseded by this constraint. See [offline voice implementation and validation](OFFLINE_VOICE.md).
+Current direction (2026-10-28): fully offline voice-to-task creation and edit/completion commands on Android and Windows, with Hindi, English and mixed speech. No external inference API dependency. The earlier hosted-provider AI plan is superseded by this constraint. See [offline voice implementation and validation](../../OFFLINE_VOICE.md).
 
-Implementation update (2026-10-28): immutable task/step IDs, Hive schema-v3 step migration, and exact positive-minute handling are now implemented. The AI tools and focus-session feature remain planned. See [verified foundation changes](details.md#j-implemented-foundations).
+Implementation update (2026-10-28): immutable task/step IDs, Hive schema-v3 step migration, and exact positive-minute handling are now implemented. The AI tools and focus-session feature remain planned. See [verified foundation changes](../../details.md#j-implemented-foundations).
 
 Assessment date: 2026-10-28. Status: proposed plan based on the current working tree.
 
@@ -16,7 +16,7 @@ decision support and time estimation. This replaces the original unfilled idea.
 The local reliability requirements below remain the foundation (F1-F5); the added
 AI feature contract is in the final section. Only the three foundation fixes are implemented so far; the remaining
 requirements are a plan. AI assistance and cloud task synchronization are separate features.
-See [repository evidence](details.md) and [technical design](design.md).
+See [repository evidence](../../details.md) and [technical design](../../design.md).
 
 ## Recommendation: BUILD incrementally on the existing app
 
@@ -127,11 +127,11 @@ Open decisions: AI provider/budget and privacy requirements; priority of cloud s
 primary Android/Windows devices; whether dates should float across time zones;
 desired behavior for same-name routine series; legal ownership/distribution terms;
 acceptable storage/backup UX; hosting budget and identity provider if S2 is pursued.
-The local plan can proceed using [design defaults](design.md); public sync cannot
+The local plan can proceed using [design defaults](../../design.md); public sync cannot
 be specified as production-ready until its identity and migration decisions close.
 
-See [phases.md](phases.md) for estimates and requirement traceability and
-[details.md](details.md) for severity/likelihood of repository risks.
+See [phases.md](implementation-roadmap.md) for estimates and requirement traceability and
+[details.md](../../details.md) for severity/likelihood of repository risks.
 
 ## Specified expansion: seven integrated assistance tools
 
@@ -201,7 +201,7 @@ Keep evaluation fixtures synthetic and collect feedback without private-text log
 Voice creation UX update: **Add by voice** is available in the main navigation and
 Master Tasks, with a microphone shortcut in Day. After a single spoken creation,
 Stop opens the filled task editor automatically; only **Save task** persists it.
-See [the voice guide](OFFLINE_VOICE.md) for commands and platform verification.
+See [the voice guide](../../OFFLINE_VOICE.md) for commands and platform verification.
 
 Recording feedback: show a heartbeat-style waveform driven by microphone volume,
 a listening label and elapsed recording time. Silence must not show invented

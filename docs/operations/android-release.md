@@ -69,9 +69,9 @@ gh auth login
 
 Review the exact commit and reservation when approving staging. Flutter and Gradle compile the unsigned APK on a runner without a deployment environment. The protected signing job checks the uploaded artifact ID, SHA-256 digests, source commit, package, reserved version, and pinned toolchain before aligning the APK and loading the existing key. The signing step removes the temporary keystore on exit. Separate steps then check alignment, signature, and the production certificate fingerprint before staging. `build-provenance.json` binds the unsigned artifact ID, unsigned APK and provenance digests, build attempt, signing run and attempt, and signed candidate identity to the ledger. The draft contains the APK, `SHA256SUMS.txt`, `release.json`, `build-provenance.json`, and release notes for authorized repository writers. Reviewers obtain the test APK from that draft and compare its SHA-256 to the ledger before installing on an authorized disposable device.
 
-For a performance-sensitive candidate, production reviewers must verify paired profile or release measurements for the affected flows before approving promotion. Attach the sanitized raw samples, tested commit and device, fixture and network settings, median and p95, and correctness checks to the release evidence. [Performance qualification and reproduction commands](PHASE_08_PERFORMANCE.md)
+For a performance-sensitive candidate, production reviewers must verify paired profile or release measurements for the affected flows before approving promotion. Attach the sanitized raw samples, tested commit and device, fixture and network settings, median and p95, and correctness checks to the release evidence. [Performance qualification and reproduction commands](../performance/phase08/README.md)
 
-Follow the [production release checklist](PRODUCTION_RELEASE_CHECKLIST.md) to archive the candidate's qualification artifacts and prepare the protected receipts while the candidate commit is the `main` tip. Independently review the source reports before setting `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` and `ANDROID_RELEASE_QUALIFICATION`. Dispatch promotion with the exact staged commit and both `stage_only` and `verify_only` clear. Obtain explicit owner approval for that deployment. The CLI equivalent is below.
+Follow the [production release checklist](production-release-checklist.md) to archive the candidate's qualification artifacts and prepare the protected receipts while the candidate commit is the `main` tip. Independently review the source reports before setting `ANDROID_HISTORICAL_UPGRADE_EVIDENCE` and `ANDROID_RELEASE_QUALIFICATION`. Dispatch promotion with the exact staged commit and both `stage_only` and `verify_only` clear. Obtain explicit owner approval for that deployment. The CLI equivalent is below.
 
 ```powershell
 .\script\pro.ps1 -Commit <reviewed-default-branch-sha>
@@ -103,9 +103,9 @@ Rehearse recovery in a restricted temporary environment. Restore a copy, derive 
 
 ## Upgrade acceptance
 
-The [Android upgrade QA workflow](../.github/workflows/android-upgrade-qa.yml) builds three versions on independent runners from the selected source and tests A → B → C and A → C with a disposable certificate. Staging and promotion require that workflow to pass. Promotion also requires reviewed test evidence for actual shipped APKs and the exact production candidate.
+The [Android upgrade QA workflow](../../.github/workflows/android-upgrade-qa.yml) builds three versions on independent runners from the selected source and tests A → B → C and A → C with a disposable certificate. Staging and promotion require that workflow to pass. Promotion also requires reviewed test evidence for actual shipped APKs and the exact production candidate.
 
-Archive previously distributed APKs and their package, code, certificate and checksums. Rehearse consecutive releases and a direct upgrade from the oldest supported release on disposable Android emulators with synthetic tasks, subtasks, Magic Todo, journals, productivity records, rewards, instructions, settings, attachments, and pending sync operations. Compare stable IDs, counts, contents and attachment bytes after each cold launch. Exercise a sync-disabled intermediate build and reconnect to a staging account. Use `adb install -r` so the test stays in the same app sandbox. Follow the [storage recovery procedure](STORAGE_UPGRADE_AND_ROLLBACK.md) if any fixture changes unexpectedly.
+Archive previously distributed APKs and their package, code, certificate and checksums. Rehearse consecutive releases and a direct upgrade from the oldest supported release on disposable Android emulators with synthetic tasks, subtasks, Magic Todo, journals, productivity records, rewards, instructions, settings, attachments, and pending sync operations. Compare stable IDs, counts, contents and attachment bytes after each cold launch. Exercise a sync-disabled intermediate build and reconnect to a staging account. Use `adb install -r` so the test stays in the same app sandbox. Follow the [storage recovery procedure](storage-upgrade-and-rollback.md) if any fixture changes unexpectedly.
 
 ### Historical evidence format
 
@@ -137,4 +137,4 @@ Compute the data hashes over complete canonical user-data manifests, including a
 | `incompatible-package` | Most recent release with a disposable incompatible package and verified sandbox isolation |
 | `direct-<version_code>` | Every additional supported inventory APK without an `oldest-to-candidate`, `previous-to-candidate`, or `skipped` direct path |
 
-Follow the [historical APK qualification procedure](STORAGE_UPGRADE_AND_ROLLBACK.md#historical-apk-qualification) to generate the candidate-bound receipt from an isolated emulator and synthetic data.
+Follow the [historical APK qualification procedure](storage-upgrade-and-rollback.md#historical-apk-qualification) to generate the candidate-bound receipt from an isolated emulator and synthetic data.

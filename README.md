@@ -11,7 +11,7 @@ A modern **Flutter-based mobile application** that visualizes **time progress** 
 
 Open **More → Local Web → Start Local Web** on your phone. On a laptop connected to the same trusted Wi-Fi or phone hotspot, open the displayed HTTP address and enter the eight-digit code. The phone serves the dashboard and saves your changes locally. Edit tasks and routines, plan to the minute, and check progress from your laptop. Open **More → Reflect → Daily trackers** on Android for the same water, mood, energy, daily note and focus timer. Your private Journal stays on the phone.
 
-Keep Momentum in the foreground. Use only a private network you trust because the connection is unencrypted. On Windows, double-click **Start-Momentum.cmd** to run the emulator build. Each tap on **Start Local Web** opens the pairing page in your default browser. If you launch the app through Android Studio, double-click **Local-Web.cmd** once per emulator session. See [setup, data limits and device checks](docs/local-web.md).
+Keep Momentum in the foreground. Use only a private network you trust because the connection is unencrypted. On Windows, double-click **Start-Momentum.cmd** to run the emulator build. Each tap on **Start Local Web** opens the pairing page in your default browser. If you launch the app through Android Studio, double-click **Local-Web.cmd** once per emulator session. See [setup, data limits and device checks](docs/guides/local-web.md).
 
 ### 📅 Year View
 
@@ -156,19 +156,20 @@ lib/
 
 ---
 
-## 📚 Documentation
+## Documentation
 
-- [Complete Task Management Guide](docs/COMPLETE_TASK_MANAGEMENT_GUIDE.md)
-- [Local Web architecture](docs/architecture.md#local-web)
-- [Dashboard theme palettes and color codes](docs/THEME_PALETTES.md)
+The [Momentum documentation index](docs/README.md) links to app guides,
+development and QA instructions, Android release and recovery runbooks, and
+historical reports.
 
 ---
 
-## ⚙️ Installation
+## Installation
+
+From the repository root, install the Flutter dependencies and run the
+standalone app in Chrome.
 
 ```bash
-git clone <your-repo-url>
-cd your-project
 flutter pub get
 flutter run -d chrome --no-web-resources-cdn
 ```
@@ -180,11 +181,11 @@ flutter run -d chrome --no-web-resources-cdn
 The theme picker includes 12 color palettes, each with documented primary,
 secondary, accent, surface, text, and status colors. Nine palettes also define
 explicit dark-mode colors; the other three derive dark surfaces at runtime.
-See the [complete palette and hex-color reference](docs/THEME_PALETTES.md).
+See the [complete palette and hex-color reference](docs/guides/theme-palettes.md).
 
 The selected palette's scenic wallpaper is fixed behind the content across
 the app, including detail screens. See the
-[palette reference](docs/THEME_PALETTES.md) for the exact wallpaper mapping and
+[palette reference](docs/guides/theme-palettes.md) for the exact wallpaper mapping and
 the note about labels and color swatches present in the supplied images.
 
 ---
@@ -194,7 +195,7 @@ the note about labels and color swatches present in the supplied images.
 Momentum stores data on the device. The installed app and the phone's Local Web
 dashboard work on a private Wi-Fi network or on the phone's hotspot with mobile
 data turned off. Open the complete address shown on the phone and pair from the
-laptop. See [Local Web setup and troubleshooting](docs/local-web.md).
+laptop. See [Local Web setup and troubleshooting](docs/guides/local-web.md).
 
 The Flutter toolchain, build dependencies and any speech model downloads are
 development setup. For the standalone Chrome app, use
@@ -247,14 +248,14 @@ Git-visible untracked files stay in both modes unless named explicitly with `-Ad
 
 ### Build an Android update
 
-Use the protected GitHub Actions workflow in the [Android release runbook](docs/ANDROID_RELEASE.md).
+Use the protected GitHub Actions workflow in the [Android release runbook](docs/operations/android-release.md).
 Once the production environment is configured, an authorized operator can stage
 a candidate from any computer with `.\script\pro.ps1 -Commit <full-sha> -Bump patch -StageOnly`
 or use the GitHub Actions web interface. After historical upgrade verification
 and production approval, promote the tested candidate and download the APK and
 checksum from GitHub Releases.
 
-See [storage upgrade and rollback](docs/STORAGE_UPGRADE_AND_ROLLBACK.md) for
+See [storage upgrade and rollback](docs/operations/storage-upgrade-and-rollback.md) for
 database snapshots, schema compatibility, and recovery.
 
 ---
@@ -286,7 +287,7 @@ and set `MOMENTUM_MAGIC_ANDROID_LIBS` to the directory containing the ABI subdir
 `libmomentum_magic_llm.so` files. On Windows, set `MOMENTUM_LLAMA_SOURCE` to the reviewed llama.cpp source
 directory before configuring the build. Use the audited llama.cpp revision pinned in the repository checks
 workflow and verify the packaged bridge, model import, and generation on each target ABI before distribution.
-[Repository checks](docs/CI.md) · [llama.cpp security advisories](https://github.com/ggml-org/llama.cpp/security/advisories)
+[Repository checks](docs/development/ci.md) · [llama.cpp security advisories](https://github.com/ggml-org/llama.cpp/security/advisories)
 
 In Magic Todo, choose up to three Rewrite tones, then compare the alternatives
 against the original. Select an alternative to edit, copy, or apply. You can reject
@@ -348,23 +349,3 @@ Container(
 * 🔄 Auto-refresh UI
 * 📱 Live wallpaper integration
 * ✨ Animations
-
----
-
-
-## Project documentation
-
-Current architecture, setup, and recovery guides are in [docs/](docs/). Earlier
-audit reports and plans describe the branch they tested. On this branch, use
-the Local Web guide for connectivity and the CI guide for runnable checks.
-
-- [Repository analysis and verified changes](docs/details.md)
-- [Product requirements](docs/PRD.md)
-- [Architecture](docs/architecture.md)
-- [Technical design](docs/design.md)
-- [Delivery phases](docs/phases.md)
-- [Quick start](docs/QUICK_START.md)
-
-Older implementation reports are retained in docs/ as historical references.
-
-Offline voice tasks: see [setup, commands and verification](docs/OFFLINE_VOICE.md).

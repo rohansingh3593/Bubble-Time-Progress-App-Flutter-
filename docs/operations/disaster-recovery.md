@@ -1,6 +1,6 @@
 # Momentum disaster recovery
 
-Use [storage upgrade and rollback](STORAGE_UPGRADE_AND_ROLLBACK.md) for Hive, attachment integrity and Android recovery. Preserve the original database, attachments and migration receipts. Restore into a fresh isolated data directory and compare stable keys, data hashes and post-upgrade writes before considering a return to service. Preserve the Android production app ID and compatible signer. Reserve a new higher version code for a forward recovery candidate and verify that its reader supports the schema already written by the failed version.
+Use [storage upgrade and rollback](storage-upgrade-and-rollback.md) for Hive, attachment integrity and Android recovery. Preserve the original database, attachments and migration receipts. Restore into a fresh isolated data directory and compare stable keys, data hashes and post-upgrade writes before considering a return to service. Preserve the Android production app ID and compatible signer. Reserve a new higher version code for a forward recovery candidate and verify that its reader supports the schema already written by the failed version.
 
 ## Isolated local restore
 
@@ -14,6 +14,6 @@ Use [storage upgrade and rollback](STORAGE_UPGRADE_AND_ROLLBACK.md) for Hive, at
    any changes made after the snapshot. Keep the original storage and APK
    until the recovery has been verified.
 
-Use [mobile data recovery](MOBILE_DATA_RECOVERY.md) when the source app
+Use [mobile data recovery](mobile-data-recovery.md) when the source app
 cannot open its database. The earlier server recovery runbook is available
 on `feature/future-backend`.

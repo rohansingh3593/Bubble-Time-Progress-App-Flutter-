@@ -27,9 +27,9 @@ More contains Tasks, Routines and streaks, Instructions, task commands, Magic To
 
 Eight navigation regression tests cover independent histories, back behavior, search and empty results, calendar/date continuity across a month boundary, resizing, saved start destination, journal draft retention, guarded task dialogs and 320 px calendars at 2x text. On 4 November, all **21 navigation and workflow tests passed**, including the eight navigation tests. The earlier full-suite run on 31 October passed 61 tests with 1 opt-in native voice test skipped. Focused analysis at that checkpoint reported no errors or warnings, with 10 style/deprecation information messages.
 
-Phone reference gallery: [light and dark navigation screenshots](../screenshots/phone/navigation-review-20261104/index.html). These use actual widgets, synthetic data and a 390 x 844 viewport. The 18 light/dark images recorded no rendering issues. Generated files are ignored by Git.
+The 4 November phone reference gallery was generated at `screenshots/phone/navigation-review-20261104/index.html`. Its 18 light and dark captures used actual widgets, synthetic data and a 390 × 844 viewport. The run recorded no rendering issues. Git ignores the generated bundle.
 
-Regenerate with:
+Use the [phone screenshot guide](../SCREENSHOTS.md) for prerequisites and run the shell capture from the repository root.
 
 ```powershell
 .\script\capture_screenshots.ps1 -Theme both -Screen 00-app-shell

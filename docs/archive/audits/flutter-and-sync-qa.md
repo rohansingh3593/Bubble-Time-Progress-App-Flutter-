@@ -1,8 +1,8 @@
 # Flutter and sync QA report
 
 > Historical reference. Backend procedures and cloud-sync results describe the
-> code preserved on `feature/future-backend`. See [current architecture](architecture.md)
-> and [repository checks](CI.md) for the local-only branch.
+> code preserved on `feature/future-backend`. See [current architecture](../../architecture.md)
+> and [repository checks](../../development/ci.md) for the local-only branch.
 
 ## Scope and evidence
 
@@ -19,7 +19,7 @@ Application coverage was measured by the Windows host suite on Flutter 3.50.2, u
 
 The original request quoted 45.72% branch coverage. The local baseline emitted 45.67%, which the report uses for before-and-after comparisons. Line coverage increased by 32.56 percentage points and branch coverage increased by 27.07 percentage points.
 
-The application passes the new CI floors of 85% line and 72% branch. The 85% line target passed. The 80% branch target failed by 7.26 percentage points and would require 407 additional branch hits with the measured denominator of 5,598. The [CI workflow](CI.md) retains a separate gate for the six-file Magic Todo scope.
+The application passes the new CI floors of 85% line and 72% branch. The 85% line target passed. The 80% branch target failed by 7.26 percentage points and would require 407 additional branch hits with the measured denominator of 5,598. The [CI workflow](../../development/ci.md) retains a separate gate for the six-file Magic Todo scope.
 
 ### Instrumentation inventory
 
@@ -42,7 +42,7 @@ The baseline also omitted `lib/recovery_main.dart` and `lib/services/magic_local
 | Coverage gates | CI floors passed. The requested target check returned exit code 1 for application branch coverage. | `ci-results/qa-coverage-gates.log`, `ci-results/qa-coverage-target.log`, `coverage/qa-target.json` |
 | Backend, recovery tooling and coverage checker | 30 tests and 14 subtests passed, including the real MongoDB REST and WebSocket scenario on a disposable loopback MongoDB 8.0.40 instance | `ci-results/backend-qa.xml` |
 | Android API 37 emulator | One safe-flavor Journey integration test passed against the final source | `ci-results/android-journey-qa.log` |
-| Physical devices | Hardware procedures recorded and pending execution | [Physical-device procedures](PHYSICAL_DEVICE_QA.md) |
+| Physical devices | Hardware procedures recorded and pending execution | [Physical-device procedures](../../development/physical-device-qa.md) |
 | Static checks | Dart analysis, formatting against the existing baseline, workflow path validation, Android script syntax, and diff whitespace checks passed | Local checks on the final workspace |
 
 Early host attempts caught rendering and controller-lifetime failures, listed below, and timeouts in test fixtures that observed Hive rows before their writes and derived-data refreshes completed. The verified cases wait for write completion or a terminal UI state. The host suite retains its existing opt-in native speech test.
@@ -69,7 +69,7 @@ Early host attempts caught rendering and controller-lifetime failures, listed be
 | `test/journey_timeline_history_test.dart` | Newest-first daily history, generated summaries and linked manual activity, missing attachment handling, and manual-entry removal controls |
 | `backend/test_sync.py` | Verified sync session ownership, calendar and payload boundaries, compare-and-swap retry and exhaustion, owner-scoped delete, migration collision reporting, WebSocket authentication and cleanup. The existing live MongoDB scenario covers durable REST and WebSocket behavior. |
 | `tool/ci/test_coverage.py` | Valid and malformed LCOV, duplicate source records, exact scoped floors, whole-app floors, and inventory of files missing instrumentation |
-| [Physical-device procedures](PHYSICAL_DEVICE_QA.md) | Upgrade, recovery, offline sync, recording permissions and interruptions, accessibility, and wallpaper behavior |
+| [Physical-device procedures](../../development/physical-device-qa.md) | Upgrade, recovery, offline sync, recording permissions and interruptions, accessibility, and wallpaper behavior |
 
 ## Defects exercised by the new regressions
 
@@ -97,4 +97,4 @@ python -m pytest -q backend/test_sync.py tools/data_recovery/test_recover.py too
 flutter test --no-pub -d <android-serial> --flavor safe integration_test/journey_persistence_test.dart
 ```
 
-Use the hash-locked backend requirements for the test command. Set `MOMENTUM_TEST_MONGO=1` and `MOMENTUM_TEST_MONGO_PORT` when running a disposable loopback MongoDB instance. See [CI](CI.md) for workflow artifacts and gate configuration.
+Use the hash-locked backend requirements for the test command. Set `MOMENTUM_TEST_MONGO=1` and `MOMENTUM_TEST_MONGO_PORT` when running a disposable loopback MongoDB instance. See [CI](../../development/ci.md) for workflow artifacts and gate configuration.

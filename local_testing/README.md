@@ -25,7 +25,7 @@ The first launch rebuilds a missing synthetic Hive baseline and seeds the platfo
 
 From the repository root, `.\local_testing\scripts\android_common.ps1` also starts the Android QA launcher and accepts the same switches as `run_android.ps1`.
 
-Use `.\scripts\run_android.ps1 -LocalWeb` to open Local Web for the seeded Android QA data. Tap **More → Local Web → Start Local Web** in the QA emulator and enter its pairing code in the browser. [Local Web QA instructions](../docs/local-web.md#use-the-seeded-qa-data)
+Use `.\scripts\run_android.ps1 -LocalWeb` to open Local Web for the seeded Android QA data. Tap **More → Local Web → Start Local Web** in the QA emulator and enter its pairing code in the browser. [Local Web QA instructions](../docs/guides/local-web.md#use-the-seeded-qa-data)
 
 Chrome watch mode rebuilds after you save a source, web, asset, or dependency file and refreshes the same QA window after a successful build. The page restarts and reloads the saved records from the same profile. If a build fails, the last successful build stays open while you correct the edit. Close the QA window to stop watching.
 

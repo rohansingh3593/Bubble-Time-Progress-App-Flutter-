@@ -122,14 +122,14 @@ The existing `.gitignore` edits for `/.archify/` and `/activate.ps1` came from t
 
 | Area | Latest previous assessment | Current verified rating | Regression assessment |
 | --- | --- | --- | --- |
-| Data integrity | 8/10 local, [Phase 01](../../DATA_INTEGRITY_PHASE_01.md) | No new rating | Hive formats and data services are unchanged. See the synthetic storage and migration suites. |
-| Security | 8/10 repository, [Phase 02](../../SECURITY_PHASE_02.md) | No new rating | Authentication service, owner boundaries, transport and signing configuration are unchanged. See backend and CI checks. |
-| Compatibility | Prior 7/10 cited by [Phase 04](../../PHASE_04_FUNCTIONAL_CORRECTNESS.md), broader [Phase 03](../../PHASE_03_BACKWARD_COMPATIBILITY.md) qualification open | No new rating | See the synthetic upgrade results. Production distribution still requires historical signed APK evidence. |
-| Functional correctness | 7/10 local, [Phase 02](../../SECURITY_PHASE_02.md) | No new rating | Calendar, scoring, recurrence and task behavior are covered by host regressions. |
-| Error handling | Baseline 6/10 in [Phase 05](../../PHASE_05_ERROR_HANDLING.md), target unverified | No new rating | Scoped draft, sync and recovery fixtures are exercised. |
-| Feature completeness | Baseline 7/10 in [Phase 06](../../PHASE_06_FEATURE_COMPLETENESS.md), target unverified | No new rating | Existing features remain available under their platform capabilities. See the validation limits. |
-| Code quality | Release-wide rating unverified in [Phase 07](../../PHASE_07_CODE_QUALITY.md) | No new rating | The changes use shared entry controls and existing service boundaries. |
-| Performance | Bounded results in [Phase 08](../../PHASE_08_PERFORMANCE.md), release-wide rating unverified | No new rating | Screen changes preserve existing loading and rendering paths. See the bounded navigation and device checks. |
+| Data integrity | 8/10 local, [Phase 01](../../archive/audits/phase-01-data-integrity.md) | No new rating | Hive formats and data services are unchanged. See the synthetic storage and migration suites. |
+| Security | 8/10 repository, [Phase 02](../../archive/audits/phase-02-security.md) | No new rating | Authentication service, owner boundaries, transport and signing configuration are unchanged. See backend and CI checks. |
+| Compatibility | Prior 7/10 cited by [Phase 04](../../archive/audits/phase-04-functional-correctness.md), broader [Phase 03](../../archive/audits/phase-03-backward-compatibility.md) qualification open | No new rating | See the synthetic upgrade results. Production distribution still requires historical signed APK evidence. |
+| Functional correctness | 7/10 local, [Phase 02](../../archive/audits/phase-02-security.md) | No new rating | Calendar, scoring, recurrence and task behavior are covered by host regressions. |
+| Error handling | Baseline 6/10 in [Phase 05](../../archive/audits/phase-05-error-handling.md), target unverified | No new rating | Scoped draft, sync and recovery fixtures are exercised. |
+| Feature completeness | Baseline 7/10 in [Phase 06](../../archive/audits/phase-06-feature-completeness.md), target unverified | No new rating | Existing features remain available under their platform capabilities. See the validation limits. |
+| Code quality | Release-wide rating unverified in [Phase 07](../../archive/audits/phase-07-code-quality.md) | No new rating | The changes use shared entry controls and existing service boundaries. |
+| Performance | Bounded results in [Phase 08](../../performance/phase08/README.md), release-wide rating unverified | No new rating | Screen changes preserve existing loading and rendering paths. See the bounded navigation and device checks. |
 
 ## K. Final evaluation
 

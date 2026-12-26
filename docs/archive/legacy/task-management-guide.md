@@ -1,5 +1,8 @@
 # 📘 Complete Task Management Guide (Flutter App)
 
+> This guide describes the original task-management interface. See the
+> [current navigation guide](../../guides/navigation.md) for today's app layout.
+
 This guide explains the full productivity workflow supported by the app, including task lifecycle management, calendar planning, dashboard insights, and hourly focus tracking.
 
 ## 🚀 Overview
