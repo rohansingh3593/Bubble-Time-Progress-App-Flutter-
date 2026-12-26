@@ -7,10 +7,9 @@ function Get-VoiceEmulatorIdentity($Adb, $Serial) {
     if ($Serial -cnotmatch '^emulator-[0-9]+$') {
         throw 'An explicit emulator serial is required for Android QA.'
     }
-    $row = @(& $Adb devices -l | Where-Object {
-        $_ -cmatch ('^' + [regex]::Escape($Serial) + '\s+device\s+.*\btransport_id:[0-9]+\b')
-    })
-    if ($LASTEXITCODE -ne 0 -or $row.Count -ne 1) {
+    $row = @(& $Adb devices -l | Where-Object { $_ -and $_ -cnotmatch '^List of devices attached\s*$' })
+    if ($LASTEXITCODE -ne 0 -or $row.Count -ne 1 -or
+        $row[0] -cnotmatch ('^' + [regex]::Escape($Serial) + '\s+device\s+')) {
         throw 'The selected emulator transport could not be verified.'
     }
     if ($row[0] -cnotmatch '\btransport_id:([1-9][0-9]*)\s*$') { throw 'Invalid emulator transport.' }

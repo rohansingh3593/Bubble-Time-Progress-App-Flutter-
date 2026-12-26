@@ -34,12 +34,12 @@ jobs:
         run: |
           shopt -s nullglob
           flutter test --no-pub --reporter expanded test/portable_*_test.dart test/play_*_test.dart \
-            test/hive_upgrade_regression_test.dart test/attachment_recovery_test.dart
+            test/hive_upgrade_regression_test.dart test/attachment_recovery_test.dart test/local_web_*_test.dart
       - name: Check formatting of Play additions
         if: always()
         run: |
           shopt -s nullglob
-          files=(lib/main.dart lib/screens/home_views.dart lib/services/local_web_tasks.dart lib/services/recovery_import_journal.dart lib/{screens,services}/{portable,play}_*.dart test/{portable,play}_*.dart)
+          files=(lib/main.dart lib/screens/home_views.dart lib/services/local_web_{controller,server,tasks}.dart lib/services/recovery_import_journal.dart lib/{screens,services}/{portable,play}_*.dart test/{portable,play}_*.dart)
           if (( ${#files[@]} )); then
             dart format "${files[@]}"
             git diff --exit-code -- "${files[@]}"

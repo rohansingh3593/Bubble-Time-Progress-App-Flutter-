@@ -31,3 +31,11 @@ Base `85d17b2`. See the [variant and signing matrix](PLAY_IDENTITY.md). Gradle a
 **PASS** for the local Python run after the identity changes, 142 tests and 168 subtests. **BLOCKED** for permanent identity, true signing continuity, version history and Play acceptance. No default public ID, signing credential or owner approval has been assumed. Next, enforce the public networking boundary and prepare the privacy disclosures.
 
 [Run 51992810337](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/51992810337) on the Phase 3 follow-up passed all 50 Flutter cases, analysis, formatting, Java and Windows tests. This is synthetic evidence for transfer integrity.
+
+## 5 · Offline privacy boundary
+
+Base `83de06c`. The release UI and server both block plaintext Local Web. The Play manifest explicitly removes network permissions and disables cleartext traffic. The daily trackers remain available. Local Web remains a debug-only tool for isolated synthetic testing. No cloud service has been added. Device and profile selection in the Windows guard also rejects multiple transports and no longer uses a real test driver in the synthetic guard tests.
+
+Android Play Settings contains an offline policy and an optional user-initiated browser link. See the [policy worksheet](PLAY_PRIVACY.md) and [HTML draft](play/privacy.html). **BLOCKED** for verified publisher, support details, live public policy URL, policy declarations and encrypted laptop pairing. Do not enable a LAN server in a public release until its client trust and transport are independently tested. Next, inspect a disposable Play-shaped bundle and its merged permissions.
+
+**PASS** for [Phase 4 Windows and Flutter checks](https://github.com/rohansingh3593/Bubble-Time-Progress-App-Flutter-/actions/runs/51993018832), hosted-runner guard syntax and 11 mocked preflight scenarios. The local Python suite including the Play overlay passed 143 tests and 168 subtests.

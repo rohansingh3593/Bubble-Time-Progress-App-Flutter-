@@ -4,9 +4,11 @@ $root = Join-Path ([System.IO.Path]::GetTempPath()) ('momentum-qa-' + [guid]::Ne
 New-Item -ItemType Directory -Path $root | Out-Null
 $apk = Join-Path $root 'debug.apk'
 Set-Content -LiteralPath $apk -Value 'synthetic APK fixture'
-$driver = Join-Path $PSScriptRoot '../integration_test/voice_assistant/driver.dart'
+$driver = Join-Path $root 'driver.dart'
+Set-Content -LiteralPath $driver -Value '// synthetic driver fixture'
 $script:package = 'com.example.momentum.dev'
 $script:transport = 4
+$script:extraDevice = $false
 $script:extraPackage = ''
 $script:extraProfile = $false
 $script:launched = 0
@@ -20,7 +22,11 @@ function Invoke-QaTestAapt {
 function Invoke-QaTestAdb {
     $global:LASTEXITCODE = 0
     switch ($args -join ' ') {
-        'devices -l' { "emulator-5554 device product:sdk transport_id:$script:transport" }
+        'devices -l' {
+            'List of devices attached'
+            "emulator-5554 device product:sdk transport_id:$script:transport"
+            if ($script:extraDevice) { 'physical-phone device transport_id:7' }
+        }
         "-t $script:transport shell getprop ro.boot.qemu" { '1' }
         '-s emulator-5554 emu avd name' { ''; 'MomentumQa'; ''; 'OK' }
         '-t 4 shell pm list users' {
@@ -70,7 +76,10 @@ $options = @{
 }
 
 Assert-Rejected { Get-VoiceEmulatorIdentity $adb 'physical-phone' } 'explicit emulator'
-Write-Output 'PASS physical device rejected'
+$script:extraDevice = $true
+Assert-Rejected { Get-VoiceEmulatorIdentity $adb 'emulator-5554' } 'transport could not be verified'
+$script:extraDevice = $false
+Write-Output 'PASS physical and ambiguous devices rejected'
 $script:package = 'com.example.momentum'
 Assert-Rejected { Invoke-VerifiedVoiceAndroidOperation @options } 'requires an APK'
 if ($script:launched -ne 0) { throw 'Wrong APK reached Flutter.' }

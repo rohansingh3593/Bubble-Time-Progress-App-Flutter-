@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
@@ -405,9 +405,10 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
-  late final LocalWebController? _localWeb = !kIsWeb && Platform.isAndroid
-      ? LocalWebController(widget.hiveService)
-      : null;
+  late final LocalWebController? _localWeb =
+      kDebugMode && !kIsWeb && Platform.isAndroid
+          ? LocalWebController(widget.hiveService)
+          : null;
   int _selectedIndex = 0;
   final _navigators = List.generate(4, (_) => GlobalKey<NavigatorState>());
   final _visited = <int>{};

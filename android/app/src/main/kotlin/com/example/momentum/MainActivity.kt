@@ -3,6 +3,7 @@ package com.example.momentum
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
@@ -22,6 +23,30 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         backups.register(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "momentum/policy",
+        ).setMethodCallHandler { call, reply ->
+            if (call.method != "open") {
+                reply.notImplemented()
+                return@setMethodCallHandler
+            }
+            val url = (call.arguments as? String)?.let { Uri.parse(it) }
+            if (url == null || url.scheme != "https" || url.host.isNullOrBlank() ||
+                url.userInfo != null || url.toString().any { it.isWhitespace() || it == '\\' }
+            ) {
+                reply.success(false)
+                return@setMethodCallHandler
+            }
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+                reply.success(true)
+            } catch (_: android.content.ActivityNotFoundException) {
+                reply.success(false)
+            } catch (_: SecurityException) {
+                reply.success(false)
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "momentum/local_web",
