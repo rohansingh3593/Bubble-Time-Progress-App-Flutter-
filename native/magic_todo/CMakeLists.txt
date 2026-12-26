@@ -25,6 +25,10 @@ set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${MOMENTUM_LLAMA_SOURCE}" llama-build EXCLUDE_FROM_ALL)
+if(GGML_RPC OR GGML_BACKEND_DL OR TARGET ggml-rpc OR TARGET ggml-rpc-server)
+  message(FATAL_ERROR "The Magic Todo bridge must exclude the llama.cpp RPC backend and server.")
+endif()
+
 add_library(momentum_magic_llm SHARED magic_llm.cpp)
 target_compile_features(momentum_magic_llm PRIVATE cxx_std_17)
 target_link_libraries(momentum_magic_llm PRIVATE llama)

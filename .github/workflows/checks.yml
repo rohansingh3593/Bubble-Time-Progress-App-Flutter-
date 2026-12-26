@@ -225,19 +225,44 @@ jobs:
           bash tool/ci/install_linux_tool.sh osv-scanner
           "$RUNNER_TEMP/osv-scanner" scan source -L pubspec.lock -L tool/ci/web/package-lock.json --format json \
             > ci-results/dart-and-web-audit.json
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        if: '!cancelled()'
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ env.LLAMA_REVISION }}
+          path: .dart_tool/ci-llama
+          sparse-checkout: |
+            /*
+            !/ui/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Audit the pinned llama.cpp revision
         if: '!cancelled()'
         run: |
           mkdir -p ci-results
+          test "$(git -C .dart_tool/ci-llama rev-parse HEAD)" = "$LLAMA_REVISION"
+          cmake -S native/magic_todo -B "$RUNNER_TEMP/llama-audit" \
+            "-DMOMENTUM_LLAMA_SOURCE=$PWD/.dart_tool/ci-llama" 2>&1 \
+            | tee ci-results/native-audit-configure.log
           query=$(jq -cn --arg commit "$LLAMA_REVISION" '{commit: $commit}')
           curl --fail --silent --show-error --max-time 30 --json "$query" https://api.osv.dev/v1/query \
-            | jq -e --arg commit "$LLAMA_REVISION" \
-              'if type == "object" and ((keys - ["vulns"]) == [])
-                  and ((.vulns // []) | type == "array" and all(.[]; (.id | type == "string"))) then
-                {component: "llama.cpp", commit: $commit, advisories: [.vulns[]?.id]}
+            | jq -es --arg commit "$LLAMA_REVISION" \
+              'if length == 1 then .[0] else error("Unexpected OSV response") end
+               | if type == "object" and ((keys - ["vulns"]) == [])
+                  and (if has("vulns") then
+                         (.vulns | type == "array" and all(.[]; (.id | type == "string")))
+                       else true end) then
+                # Both advisories affect the RPC server excluded by the bridge configuration.
+                (if $commit == "7b923e60af99239b876f33c192b736623ab573cf" then
+                   ["CVE-2026-155920", "CVE-2026-158483"]
+                 else [] end) as $rpc_only
+                | [.vulns[]?.id] as $advisories
+                | {component: "llama.cpp", commit: $commit, advisories: $advisories,
+                   excluded_rpc_advisories: [$advisories[] | select(IN($rpc_only[]))],
+                   unresolved_advisories: ($advisories - $rpc_only)}
                else error("Unexpected OSV response") end' \
             | tee ci-results/native-audit.json
-          jq -e '.advisories == []' ci-results/native-audit.json
+          jq -e '.unresolved_advisories == []' ci-results/native-audit.json
       - name: Audit the pinned Gradle distribution
         if: '!cancelled()'
         run: |
