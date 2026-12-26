@@ -147,3 +147,6 @@ private-key.pem
 *.sqlite3[.-]*
 *.isar
 *.isar[.-]*
+
+# Portable recovery archives belong outside the checkout
+*.mtb

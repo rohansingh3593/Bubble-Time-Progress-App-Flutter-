@@ -11,7 +11,7 @@ extension LocalWebTasks on HiveService {
     'Urgent (Now)'
   ];
 
-  bool get localWebAllowed => _localStoreReady && _box.isOpen;
+  bool get localWebAllowed => _localStoreReady && !_transferring && _box.isOpen;
 
   void _requireLocalWeb() {
     if (!localWebAllowed) {

@@ -7,3 +7,11 @@ These phase notes cover the review branch. A successful test applies only to the
 Base `fa661bc2fd08721cf3dd184d3af73f5320f99338`. **PASS** for source inventory. [Device support and CI](PLAY_ANDROID_BASELINE.md), [Hive and image inventory](PLAY_STORAGE_INVENTORY.md) and [Windows read-only tool and instructions](PLAY_DEVICE_INVENTORY.md) describe the evidence. The synthetic PowerShell test is included in tool/ci/test_powershell.ps1. No writes to a phone, package or signing configuration.
 
 **PASS** for 140 Python tests and 152 subtests in tool/ci, tools/data_recovery and tool/performance/test_android_safety.py using local pytest 9.1.1 and defusedxml 0.7.1. The workflow paths check passed. **NOT RUN** for PowerShell locally. **BLOCKED** for installed identity, Play ownership, signer continuity and actual device support. Keep the source installation intact. Next, implement portable backup on isolated data.
+
+## 2 · Portable Android backup
+
+Base `0a67a5c`. The branch now has isolated Play readiness checks. The Windows synthetic inventory assertions passed in the first run, but the expected bad-signer fixture leaked exit code 1 to the runner. The test now restores the prior exit code. Flutter analysis and existing upgrade tests passed before adding the new transfer code.
+
+Settings → Backup and restore uses two user-selected local documents, a separate random recovery key, a verified snapshot of live records, and authenticated encryption. Keep the two copies on independent storage media. Each is reopened and compared. Two distinct URIs cannot prove the media are independent. Keep the key elsewhere. Never send the key or backups to support. The process never packages model caches. Reimport optional personal model files separately.
+
+**PASS** for the host Java format test with a 48 MiB heap, two independently encrypted copies, rejected damage and failed extraction cleanup. **NOT RUN** locally for Flutter and the physical Android file picker. **BLOCKED** for a backup from an existing installation. New source does not give a separately installed app access to its data. Restore only targets a clean planner. The original copy remains essential. Next, exercise the snapshot and import flow across isolated stores.

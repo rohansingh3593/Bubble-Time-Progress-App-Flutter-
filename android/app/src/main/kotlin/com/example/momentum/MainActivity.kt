@@ -15,11 +15,13 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterActivity() {
     private data class ChecklistExport(val bytes: ByteArray, val reply: MethodChannel.Result)
 
+    private val backups = BackupChannel(this)
     private var checklistExport: ChecklistExport? = null
     private var permissionReply: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        backups.register(flutterEngine)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "momentum/local_web",
@@ -130,6 +132,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (backups.onActivityResult(requestCode, resultCode, data)) return
         if (requestCode != CHECKLIST_EXPORT_REQUEST) {
             super.onActivityResult(requestCode, resultCode, data)
             return

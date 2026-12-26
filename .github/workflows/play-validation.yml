@@ -19,6 +19,11 @@ jobs:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
+      - name: Check portable archive interoperability and recovery
+        run: |
+          javac -source 17 -target 17 -d "$RUNNER_TEMP" \
+            android/app/src/main/java/com/example/momentum/PortableArchive.java tool/ci/PortableArchiveTest.java
+          java -Xmx48m -cp "$RUNNER_TEMP" PortableArchiveTest
       - uses: ./.github/actions/flutter
         with:
           version: '3.50.3'
@@ -34,7 +39,7 @@ jobs:
         if: always()
         run: |
           shopt -s nullglob
-          files=(lib/{screens,services}/{portable,play}_*.dart test/{portable,play}_*.dart)
+          files=(lib/main.dart lib/screens/home_views.dart lib/services/local_web_tasks.dart lib/services/recovery_import_journal.dart lib/{screens,services}/{portable,play}_*.dart test/{portable,play}_*.dart)
           if (( ${#files[@]} )); then
             dart format "${files[@]}"
             git diff --exit-code -- "${files[@]}"

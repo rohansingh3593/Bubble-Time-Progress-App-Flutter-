@@ -1,6 +1,7 @@
 # Local command fakes only. No real device or Android SDK is used.
 $ErrorActionPreference = 'Stop'
 $inspect = Join-Path $PSScriptRoot '../script/Inspect-Momentum.ps1'
+$previousExitCode = $global:LASTEXITCODE
 $fixture = @{ full = $false; bad = $false; apk = $null; called = 0 }
 function adb {
     $global:LASTEXITCODE = 0
@@ -63,4 +64,6 @@ if ($rows[0].SignerSHA256 -cne ('B' * 64) -or $fixture.called -ne 2 -or
 $fixture.bad = $true
 Assert-InventoryRejected { & $inspect -Serial FAKE01 -ReadApkCertificate } 'Inventory incomplete'
 if (Test-Path -LiteralPath $fixture.apk) { throw 'Failed verification kept a local APK.' }
+# The simulated signer failure must not fail the surrounding CI shell.
+$global:LASTEXITCODE = $previousExitCode
 Write-Output 'PASS device selection, redaction, variants, multiple profiles, signing and cleanup'
